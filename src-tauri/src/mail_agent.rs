@@ -1016,7 +1016,16 @@ pub fn senders_named(message: &str, senders: &[String]) -> Vec<String> {
         "make", "create", "draw", "build", "generate", "haz", "hazme", "crea", "creame", "dibuja", "dibujame", "genera", "fes", "fesme", "dibuixa", "prepara", "preparame",
         "give", "dame", "summarize", "summarise", "translate", "traduce", "tradueix", "resumeix", "play", "pon", "ponme", "posa", "put",
     ];
-    if about_the_world(message) || plain.split_whitespace().next().is_some_and(|w| MAKES.contains(&w)) {
+    // Document/text creation ("write a guide...", "draft a checklist...") is not an inbox lookup,
+    // unlike "write to Pablo..." / "escribe a Ana...".
+    const WRITES_DOC: &[&str] = &["write", "draft", "outline", "escribe", "escribeme", "redacta", "redactame", "escriu", "escriume"];
+    let mut top_words = plain.split_whitespace();
+    let first_word = top_words.next();
+    let second_word = top_words.next();
+    let creates_text = first_word.is_some_and(|w| MAKES.contains(&w))
+        || (first_word.is_some_and(|w| WRITES_DOC.contains(&w))
+            && !matches!(second_word, Some("to" | "back" | "a" | "al")));
+    if about_the_world(message) || creates_text {
         return Vec::new();
     }
     // "el tech brief ese de qué iba": "Daily Tech Brief <newsletter@techbrief-example.com>" keeps only
@@ -1026,15 +1035,20 @@ pub fn senders_named(message: &str, senders: &[String]) -> Vec<String> {
     // "bro what's the deal con el mail de Laura": a word for mail and a sender is their mail (fresh
     // set d, m36, 24 Nov: it read the newest ten, without Laura's).
     let names_a_mail = [" mail", " email", " correo", " correu", " e mail", " factura", " invoice", " recibo", " receipt", " rebut"].iter().any(|m| plain.contains(m));
-    // A sender's name typed with a capital, past the first word, is that sender: "si acepto lo de
-    // Galerías cuánto saco a la semana y con eso y La Pàgina me llega?" read no email (set g, m40c).
+    // A sender's name typed with a capital, past the first word, is that sender when the message
+    // is a question or about their own life/mail ("si acepto lo de Galerías cuánto saco a la semana?").
+    // Skip acronyms ending in uppercase (e.g. JSON, NASA, SaaS) so general technical prose never
+    // collides with newsletter/domain sender names.
     let mut joined = joined;
-    for raw in message.split_whitespace().skip(1) {
-        let word = raw.trim_matches(|c: char| !c.is_alphanumeric());
-        if word.chars().count() >= 4 && word.chars().next().is_some_and(char::is_uppercase) {
-            let plain_word = crate::routing::normalize(word);
-            if senders.iter().any(|s| *s == plain_word) && !joined.contains(&plain_word) {
-                joined.push(plain_word);
+    if about_themselves(message) || names_a_mail || message.contains('?') {
+        for raw in message.split_whitespace().skip(1) {
+            let word = raw.trim_matches(|c: char| !c.is_alphanumeric());
+            let is_acronym = word.chars().last().is_some_and(char::is_uppercase);
+            if word.chars().count() >= 4 && !is_acronym && word.chars().next().is_some_and(char::is_uppercase) {
+                let plain_word = crate::routing::normalize(word);
+                if senders.iter().any(|s| *s == plain_word) && !joined.contains(&plain_word) {
+                    joined.push(plain_word);
+                }
             }
         }
     }
@@ -1068,11 +1082,32 @@ pub fn could_name_a_sender(message: &str) -> bool {
     !senders_named(message, &words).is_empty()
 }
 
+/// Automated digests, newsletters and bulk notification senders: never matched by loose
+/// subject-word overlap so a general question cannot be hijacked by digest mail.
+pub fn is_automated_list_sender(from: &str) -> bool {
+    let lower = from.to_lowercase();
+    let address = address_of(from).unwrap_or_else(|| lower.clone()).to_lowercase();
+    let (local, domain) = address.split_once('@').unwrap_or((address.as_str(), ""));
+    const AUTO_LOCAL: &[&str] = &[
+        "noreply", "no-reply", "donotreply", "do-not-reply", "digest", "newsletter",
+        "notifications", "notification", "mailer", "mailer-daemon", "news", "updates",
+        "marketing", "promo", "deals", "offers",
+    ];
+    const AUTO_DOMAIN: &[&str] = &[
+        "quora.com", "substack.com", "medium.com", "redditmail.com", "linkedin.com",
+    ];
+    let local_tokens = local.replace(['.', '+', '-', '_'], " ");
+    local_tokens.split_whitespace().any(|t| AUTO_LOCAL.contains(&t))
+        || AUTO_LOCAL.iter().any(|p| local.contains(p))
+        || AUTO_DOMAIN.iter().any(|d| domain == *d || domain.ends_with(&format!(".{d}")))
+        || lower.contains("digest")
+}
+
 /// A question that names what an email's subject says: "qué me toca hacer en el trabajo de fisiología
 /// vegetal?" against "Proyecto Fisiología Vegetal: reparto de tareas" read no email (set g, m40c,
 /// 25 Nov). Two words of five letters or more, in either language, both in the subject. Best first.
 pub fn by_subject_words(message: &str, mails: &[Mail]) -> Vec<Mail> {
-    if is_material(message) || is_advice(message) || about_the_world(message) {
+    if is_material(message) || is_advice(message) || about_the_world(message) || !about_themselves(message) {
         return Vec::new();
     }
     let plain = crate::routing::normalize(message);
@@ -1082,6 +1117,7 @@ pub fn by_subject_words(message: &str, mails: &[Mail]) -> Vec<Mail> {
     words.extend(twins);
     let mut scored: Vec<(usize, &Mail)> = mails
         .iter()
+        .filter(|m| !is_automated_list_sender(&m.from))
         .map(|m| {
             let subject = format!(" {} ", crate::routing::normalize(&m.subject));
             (words.iter().filter(|w| subject.contains(&format!(" {w}"))).count(), m)
@@ -1182,7 +1218,10 @@ pub fn about_the_world(message: &str) -> bool {
     let plain = format!(" {} ", crate::routing::normalize(message));
     const KNOWLEDGE: &[&str] = &[
         " who was ", " who is ", " who were ", " quien fue ", " quien era ", " quien es ", " qui era ", " qui va ser ", " qui es ", " explain ", " explica ", " explicame ",
-        " what is ", " what was ", " que es ", " que fue ", " history of ", " historia de ", " biography ", " biografia ",
+        " what is ", " what was ", " what are the ", " what were the ", " what causes ", " what caused ", " what conclusions ", " why did ", " how did ",
+        " que es ", " que fue ", " que conclusiones ", " que consecuencias ", " cuales fueron ", " cuales son las ", " cuales son los ", " por que ocurrio ", " por que fracaso ",
+        " quines conclusions ", " quelles conclusions ", " quelles sont les ", " quais foram ",
+        " history of ", " historia de ", " biography ", " biografia ",
     ];
     const MINE: &[&str] = &[" me ", " my ", " mi ", " mis ", " tengo ", " tinc ", " em ", " meu ", " meva ", " i ", " im "];
     let starts_past = [" was ", " were ", " fue ", " era ", " va ser "].iter().any(|w| plain.starts_with(w));
@@ -2241,6 +2280,36 @@ mod tests {
         assert_eq!(super::senders_named("no puedo entrar en la app de bancomed, que hago", &senders), vec!["bancomed".to_string()]);
         assert!(super::senders_named("what is the best banking app for students?", &senders).is_empty());
         assert!(super::senders_named("is amazon a good company to work for?", &senders).is_empty());
+    }
+
+    #[test]
+    fn general_questions_and_writing_tasks_never_hijack_the_inbox() {
+        let digest = Mail {
+            uid: 1,
+            from: "Daily Digest <digest@quora.com>".into(),
+            subject: "Debate sobre la Guerra Civil y la sociedad europea".into(),
+            date: "2026-12-18".into(),
+            text: "Summary of answers...".into(),
+        };
+        let colleague = Mail {
+            uid: 2,
+            from: "Marta Lopez <marta@uni.edu>".into(),
+            subject: "Proyecto Fisiología Vegetal: reparto de tareas".into(),
+            date: "2026-12-18".into(),
+            text: "Te toca la introducción.".into(),
+        };
+        assert!(super::is_automated_list_sender(&digest.from));
+        assert!(!super::is_automated_list_sender(&colleague.from));
+        assert!(super::about_the_world("¿Qué consecuencias tuvo la crisis económica europea?"));
+        assert!(super::by_subject_words("¿Qué consecuencias tuvo la Guerra Civil en la sociedad europea?", &[digest.clone()]).is_empty());
+        assert!(super::by_subject_words("¿Qué me toca del debate sobre la guerra y la sociedad?", &[digest]).is_empty(), "digests never hijack");
+        assert_eq!(super::by_subject_words("qué me toca hacer en el trabajo de fisiología vegetal?", &[colleague]).len(), 1);
+
+        let senders = vec!["json".to_string(), "pablo".to_string(), "galerias".to_string()];
+        assert!(super::senders_named("Write a quarterly playbook for a small B2B team using JSON pipelines.", &senders).is_empty());
+        assert!(super::senders_named("Draft a training schedule for new hires using REST and JSON.", &senders).is_empty());
+        assert_eq!(super::senders_named("si acepto lo de Galerías cuánto saco a la semana?", &senders), vec!["galerias".to_string()]);
+        assert_eq!(super::senders_named("write to Pablo about Tuesday", &senders), vec!["pablo".to_string()]);
     }
 
     use super::*;

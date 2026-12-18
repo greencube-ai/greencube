@@ -63630,8 +63630,9 @@ pub fn send_message_streaming(
         Some(crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt)))
     } else if let Some(found) = {
         // "qué me toca hacer en el trabajo de fisiología vegetal?": an email's subject, named.
+        // Only when the message is about the user's own life/tasks (never impersonal general questions).
         let has_mail = state.db.lock().ok().is_some_and(|db| connected_mail_address(&db).is_some());
-        let asks = prompt.contains('?') || crate::mail_agent::about_themselves(&prompt);
+        let asks = crate::mail_agent::about_themselves(&prompt);
         if has_mail && asks {
             let recent: Vec<crate::mail_agent::Mail> = match gmail_token(&state) {
                 Some(token) => crate::mail_agent::gmail_recent(&token, 60).unwrap_or_default(),
