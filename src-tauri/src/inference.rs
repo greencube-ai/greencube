@@ -307,10 +307,9 @@ pub(crate) fn holds_resident_context() -> bool {
 }
 
 /// Drop the cached resident context (called before a resident LlamaModel drops).
+/// Drops any cached resident LlamaContext unconditionally so it can never
+/// outlive the LlamaModel it borrows from.
 pub(crate) fn drop_resident_context() {
-    if is_force_processor_only() {
-        return;
-    }
     if let Ok(mut slot) = resident_context().lock() {
         *slot = None;
     }

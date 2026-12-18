@@ -24,7 +24,20 @@ impl AccelerationMode {
     }
 }
 
+/// Drops any cached resident `LlamaContext` strictly before `LoadedLlama::model`
+/// is freed (Rust drops struct fields in declaration order), preventing
+/// use-after-free crashes when callers drop a `LoadedLlama` directly (e.g.
+/// startup benchmarks, vision checks, or multi-model test probes).
+struct ResidentDropGuard;
+
+impl Drop for ResidentDropGuard {
+    fn drop(&mut self) {
+        crate::inference::drop_resident_context();
+    }
+}
+
 pub struct LoadedLlama {
+    _resident_guard: ResidentDropGuard,
     pub backend: &'static LlamaBackend,
     pub model: LlamaModel,
     pub acceleration: AccelerationMode,
@@ -1421,6 +1434,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                 FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
                 log::info!("Loaded model with Metal acceleration ({on_card}/{total} layers)");
                 return Ok(LoadedLlama {
+                    _resident_guard: ResidentDropGuard,
                     backend,
                     model,
                     acceleration: AccelerationMode::Metal,
@@ -1573,6 +1587,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                         );
                     }
                     return Ok(LoadedLlama {
+                        _resident_guard: ResidentDropGuard,
                         backend,
                         model,
                         acceleration: AccelerationMode::Vulkan,
@@ -1854,6 +1869,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {
+                _resident_guard: ResidentDropGuard,
                 backend,
                 model,
                 acceleration: AccelerationMode::Cpu,
@@ -1895,6 +1911,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {
+                _resident_guard: ResidentDropGuard,
                 backend,
                 model,
                 acceleration: AccelerationMode::Cpu,
