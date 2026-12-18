@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "Говоріть замість того, щоб друкувати",
   "Read aloud": "Прочитати вголос",
   "Stop reading": "Зупинити читання",
-  "Bring your own": "Свій агент"
+  "Bring your own": "Свій агент",
+  "Context window": "Вікно контексту",
+  "on this PC": "на цьому ПК",
+  "Compacting…": "Стиснення…",
+  "Compacting earlier messages": "Стиснення попередніх повідомлень",
+  "Compacting earlier messages…": "Стиснення попередніх повідомлень…",
+  "Compact chat now": "Стиснути чат зараз",
+  "Available after a few turns in this chat.": "Доступно після кількох повідомлень у чаті.",
+  "{used} / {limit} tokens": "{used} / {limit} токенів",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "Вікно контексту: {pct}% ({used} / {limit} токенів) · Автостиснення на {threshold}%",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Автоматично підлаштовується під вільну ОЗП на цьому ПК. На {threshold}% попередні повідомлення стискаються автоматично, щоб пам'ятати розмову.",
+  "Earlier {count} messages compacted into memory": "Стиснуто {count} попередніх повідомлень у пам'ять",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "Стиснуто {count} попередніх повідомлень, щоб і далі пам'ятати цей чат.",
+  "Chat compacted — {count} earlier messages folded into memory.": "Чат стиснуто — {count} попередніх повідомлень збережено в пам'яті."
 }

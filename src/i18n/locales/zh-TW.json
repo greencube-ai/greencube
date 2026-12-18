@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "用說話代替打字",
   "Read aloud": "朗讀",
   "Stop reading": "停止朗讀",
-  "Bring your own": "自備工具"
+  "Bring your own": "自備工具",
+  "Context window": "上下文視窗",
+  "on this PC": "此電腦",
+  "Compacting…": "正在壓縮…",
+  "Compacting earlier messages": "正在壓縮較早訊息",
+  "Compacting earlier messages…": "正在壓縮較早訊息…",
+  "Compact chat now": "立即壓縮對話",
+  "Available after a few turns in this chat.": "在此對話交流幾輪後即可使用。",
+  "{used} / {limit} tokens": "{used} / {limit} tokens",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "上下文視窗：{pct}%（{used} / {limit} tokens）· 達到 {threshold}% 時自動壓縮",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "根據此電腦的可用記憶體自動調整。達到 {threshold}% 時，較早訊息會自動壓縮以持續記住對話內容。",
+  "Earlier {count} messages compacted into memory": "已將較早的 {count} 則訊息壓縮進記憶",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "已壓縮較早的 {count} 則訊息，以便持續記住此對話。",
+  "Chat compacted — {count} earlier messages folded into memory.": "對話已壓縮 — 已將較早的 {count} 則訊息歸入記憶。"
 }

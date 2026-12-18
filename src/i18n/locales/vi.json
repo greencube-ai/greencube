@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "Nói thay vì gõ",
   "Read aloud": "Đọc to",
   "Stop reading": "Dừng đọc",
-  "Bring your own": "Dùng của bạn"
+  "Bring your own": "Dùng của bạn",
+  "Context window": "Cửa sổ ngữ cảnh",
+  "on this PC": "trên PC này",
+  "Compacting…": "Đang nén…",
+  "Compacting earlier messages": "Đang nén các tin nhắn trước",
+  "Compacting earlier messages…": "Đang nén các tin nhắn trước…",
+  "Compact chat now": "Nén cuộc trò chuyện ngay",
+  "Available after a few turns in this chat.": "Khả dụng sau vài lượt tin nhắn trong cuộc trò chuyện này.",
+  "{used} / {limit} tokens": "{used} / {limit} token",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "Cửa sổ ngữ cảnh: {pct}% ({used} / {limit} token) · Tự động nén ở {threshold}%",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Tự động điều chỉnh theo RAM trống trên PC này. Ở mức {threshold}%, các tin nhắn cũ được tự động nén để tiếp tục ghi nhớ cuộc trò chuyện.",
+  "Earlier {count} messages compacted into memory": "Đã nén {count} tin nhắn trước vào bộ nhớ",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "Đã nén {count} tin nhắn trước để tiếp tục ghi nhớ cuộc trò chuyện này.",
+  "Chat compacted — {count} earlier messages folded into memory.": "Đã nén cuộc trò chuyện — {count} tin nhắn trước được lưu vào bộ nhớ."
 }
