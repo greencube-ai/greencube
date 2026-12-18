@@ -33,6 +33,7 @@ export interface ModelStatus {
   downloaded: boolean;
   path: string;
   coding_specialist: boolean;
+  agent_coding: boolean;
   vision_captioner: boolean;
   /** Screen-reading model for computer use — never a chat choice. */
   vision_action: boolean;

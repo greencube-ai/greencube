@@ -7,15 +7,17 @@
 import { readFileSync, existsSync, statSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+// Cargo's build folder: CARGO_TARGET_DIR when the build sets one (the Windows release does).
+const target = process.env.CARGO_TARGET_DIR || "src-tauri/target";
 const DEFAULT_CANDIDATES = [
-  "src-tauri/target/release/app.exe",
-  "src-tauri/target/release/app",
-  "src-tauri/target/x86_64-pc-windows-msvc/release/app.exe",
-  "src-tauri/target/x86_64-unknown-linux-gnu/release/app",
-  "src-tauri/target/release/bundle/macos/GreenCube.app/Contents/MacOS/app",
-  "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/GreenCube.app/Contents/MacOS/app",
-  "src-tauri/target/x86_64-apple-darwin/release/bundle/macos/GreenCube.app/Contents/MacOS/app",
-];
+  "release/app.exe",
+  "release/app",
+  "x86_64-pc-windows-msvc/release/app.exe",
+  "x86_64-unknown-linux-gnu/release/app",
+  "release/bundle/macos/GreenCube.app/Contents/MacOS/app",
+  "aarch64-apple-darwin/release/bundle/macos/GreenCube.app/Contents/MacOS/app",
+  "x86_64-apple-darwin/release/bundle/macos/GreenCube.app/Contents/MacOS/app",
+].map((path) => join(target, path));
 
 function findBinary() {
   for (const candidate of DEFAULT_CANDIDATES) {

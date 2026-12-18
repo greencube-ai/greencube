@@ -301,6 +301,11 @@ pub fn load_mtp_companion(
     }
 }
 
+/// Whether a conversation is kept loaded between messages right now (in use counts as kept).
+pub(crate) fn holds_resident_context() -> bool {
+    resident_context().try_lock().map_or(true, |slot| slot.is_some())
+}
+
 /// Drop the cached resident context (called before a resident LlamaModel drops).
 pub(crate) fn drop_resident_context() {
     if is_force_processor_only() {

@@ -1,4 +1,5 @@
 import { isWebImage } from "../lib/webImage";
+import { htmlTablesAsMarkdown } from "../lib/htmlTables";
 import { Children, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -287,7 +288,7 @@ export function tidyBold(text: string): string {
 }
 
 function tidyProse(text: string): string {
-  return ruleOnItsOwnLine(promoteInlineMath(tidyBold(text)));
+  return ruleOnItsOwnLine(promoteInlineMath(tidyBold(htmlTablesAsMarkdown(text))));
 }
 
 /** The rule a sentence introduces gets its own line, centred and full size, as a textbook

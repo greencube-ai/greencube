@@ -86,14 +86,15 @@ pub trait ModelHost: Send + Sync + 'static {
     fn lend(&self, reply: &mut dyn FnMut(&Served)) -> Result<(), String>;
 }
 
-/// The app's chat model: the one the person picked, loaded on first use. The
-/// model lock is held for the reply, so the chat and agents take turns.
+/// The app's model for coding agents (`coding_agents::coding_model`): the one chosen
+/// for coding, else the chat's own, loaded on first use. The model lock is held for
+/// the reply, so the chat and agents take turns.
 struct AppModel(AppHandle);
 
 impl ModelHost for AppModel {
     fn lend(&self, reply: &mut dyn FnMut(&Served)) -> Result<(), String> {
         let state = self.0.state::<AppState>();
-        let path = commands::active_chat_model_path(&state)
+        let (path, _) = crate::coding_agents::coding_model(&state)
             .ok_or("No model is installed yet. Open GreenCube and download one first.")?;
         commands::ensure_model_loaded(&state.loaded, &path).map_err(|error| format!("The model could not be loaded: {error}"))?;
         let guard = state.loaded.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -383,6 +384,19 @@ struct Sent {
     calls: Vec<(String, bool, String)>,
 }
 
+/// Where the next request of this conversation will part from `prompt`: the end of
+/// its messages, before the opening the template adds for the reply. An agent's next
+/// request repeats every message, then adds the reply and the tool's result, so a
+/// checkpoint here leaves it only those to read. Engines that cannot rewind (Qwen3.5,
+/// any hybrid) depend on it: without it every second request read the whole prompt
+/// again, ~10,700 tokens and about 160 s on the laptop (night of 17 Dec).
+fn next_request_parts_at<'a>(prompt: &'a str, generation_prompt: &str) -> Option<&'a str> {
+    if generation_prompt.is_empty() {
+        return None;
+    }
+    prompt.strip_suffix(generation_prompt)
+}
+
 /// The new part of `now` after `sent`, when `now` only grew. A reader may still
 /// change its mind about text it has not closed (a tool call's first marks look
 /// like words), so anything that did not simply grow waits for the final read.
@@ -520,6 +534,10 @@ fn reply(served: &Served, request: &Value, for_template: &str, stream: &mut TcpS
         events.send(&chunk(json!({ "role": "assistant", "content": "" }), None));
     }
 
+    if let Some(head) = next_request_parts_at(&prompt, rendered.get("generation_prompt").and_then(Value::as_str).unwrap_or_default()) {
+        inference::next_message_parts_after(head.to_string());
+    }
+
     let alive = AtomicBool::new(true);
     let mut text = String::new();
     let mut written = 0usize;
@@ -639,6 +657,17 @@ fn reply(served: &Served, request: &Value, for_template: &str, stream: &mut TcpS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_request_parts_where_the_reply_opens() {
+        let prompt = "<|im_start|>user\nfix it<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        let opening = "<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        assert_eq!(next_request_parts_at(prompt, opening), Some("<|im_start|>user\nfix it<|im_end|>\n"));
+        // A template whose prompt does not end in the opening it reported gives no point to keep.
+        assert_eq!(next_request_parts_at(prompt, "<start_of_turn>model\n"), None);
+        // A template that reported no opening gives none either: the whole prompt is no parting point.
+        assert_eq!(next_request_parts_at(prompt, ""), None);
+    }
 
     #[test]
     fn text_streams_only_as_it_grows() {

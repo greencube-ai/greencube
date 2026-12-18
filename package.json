@@ -1,7 +1,7 @@
 {
   "name": "greencube",
   "private": true,
-  "version": "0.1.54",
+  "version": "0.1.55",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -28,7 +28,8 @@
     "cargo:check:cpu": "npm run build:whatsapp && cargo check --manifest-path src-tauri/Cargo.toml",
     "cargo:check:vulkan": "npm run build:whatsapp && cargo check --manifest-path src-tauri/Cargo.toml --features vulkan",
     "test:documents": "node scripts/test-documents.mjs",
-    "test:math-in-html": "node scripts/test-math-in-html.mjs"
+    "test:math-in-html": "node scripts/test-math-in-html.mjs",
+    "test:html-tables": "node scripts/test-html-tables.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Check, Copy, FolderOpen, Plug, SquareTerminal } from "lucide-react";
+import { ArrowLeft, Check, Copy, Download, FolderOpen, Plug, SquareTerminal } from "lucide-react";
 import ProjectTerminal from "../workbench/ProjectTerminal";
 import TurtleWorking from "../TurtleWorking";
 import { t } from "../../i18n";
@@ -19,6 +20,16 @@ interface AgentInfo {
   installed: boolean;
   can_install: boolean;
   needs: string;
+}
+
+// The model GreenCube recommends for coding agents on this PC (coding_agents.rs
+// coding_pick): offered where agents run the model it was measured against.
+interface CodingPick {
+  id: string;
+  name: string;
+  installed: boolean;
+  size_bytes: number;
+  in_use: boolean;
 }
 
 interface ServerInfo {
@@ -49,19 +60,76 @@ const serif = { fontFamily: "var(--serif)", fontWeight: 400, letterSpacing: "-0.
 export default function CodingAgents({ visible = true }: { visible?: boolean }) {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [model, setModel] = useState<string | null>(null);
+  const [chatModel, setChatModel] = useState<string | null>(null);
+  const [pick, setPick] = useState<CodingPick | null>(null);
+  const [pickProgress, setPickProgress] = useState<number | null>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
   const [stored, setStored] = useState<Stored>(readCoding);
   const [view, setView] = useState<View>({ kind: "pick" });
   const [copied, setCopied] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
-    invoke<{ agents: AgentInfo[]; model: string | null }>("coding_agents_list")
+    invoke<{ agents: AgentInfo[]; model: string | null; chat_model: string | null; pick: CodingPick | null }>("coding_agents_list")
       .then((info) => {
         setAgents(info.agents);
         setModel(info.model);
+        setChatModel(info.chat_model);
+        setPick(info.pick);
       })
       .catch(() => {});
   }, []);
-  useEffect(refresh, [refresh]);
+  // The tab stays mounted behind the others: read again each time it is shown, so a
+  // model changed or downloaded in Settings meanwhile shows here.
+  useEffect(() => {
+    if (visible) refresh();
+  }, [visible, refresh]);
+
+  const chooseModel = useCallback(
+    (id: string | null) => {
+      setPickError(null);
+      invoke("coding_model_choose", { id })
+        .then(refresh)
+        .catch((error) => setPickError(String(error).replace(/^Error:\s*/, "")));
+    },
+    [refresh],
+  );
+
+  // The recommended model downloads here, and agents switch to it once it is in.
+  const pickId = pick?.id;
+  useEffect(() => {
+    if (!pickId) return;
+    const stops = [
+      listen<{ model_id: string; downloaded_bytes: number; total_bytes: number }>("download-progress", (event) => {
+        if (event.payload.model_id === pickId && event.payload.total_bytes > 0) {
+          setPickProgress(Math.round((event.payload.downloaded_bytes / event.payload.total_bytes) * 100));
+        }
+      }),
+      listen<{ model_id: string }>("download-complete", (event) => {
+        if (event.payload.model_id === pickId) {
+          setPickProgress(null);
+          chooseModel(pickId);
+        }
+      }),
+      listen<{ model_id: string; error: string }>("download-error", (event) => {
+        if (event.payload.model_id === pickId) {
+          setPickProgress(null);
+          setPickError(event.payload.error);
+        }
+      }),
+    ];
+    return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
+  }, [pickId, chooseModel]);
+
+  const takePick = () => {
+    if (!pick) return;
+    if (pick.installed) return chooseModel(pick.id);
+    setPickError(null);
+    setPickProgress(0);
+    invoke("download_model", { modelId: pick.id }).catch((error) => {
+      setPickProgress(null);
+      setPickError(String(error));
+    });
+  };
 
   const remember = useCallback((change: Partial<Stored>) => {
     setStored((current) => {
@@ -275,6 +343,40 @@ export default function CodingAgents({ visible = true }: { visible?: boolean }) 
         <p className="mt-1.5 text-center text-[13.5px] text-ink-soft">
           {t("Which one is yours? GreenCube sets it up in the terminal and runs {model} for it, on this PC.", { model: modelName })}
         </p>
+
+        {pick && !pick.in_use && (
+          <div className="mt-6 flex items-center gap-3 rounded-xl border border-[var(--accent)] bg-[var(--accent-tint)] px-4 py-3 text-[13px] leading-5 text-[var(--accent-ink)]">
+            <div className="min-w-0 flex-1">
+              <span className="font-medium">{t("Recommended for coding agents: {model}.", { model: pick.name })}</span>{" "}
+              {chatModel && t("Your chat keeps {model}.", { model: chatModel })}
+              {pickProgress !== null && <div className="mt-0.5">{t("Downloading… {percent}%", { percent: pickProgress })}</div>}
+              {pickError && <div className="mt-0.5 text-[var(--danger,#b4472b)]">{pickError}</div>}
+            </div>
+            {pickProgress === null && (
+              <button
+                type="button"
+                onClick={takePick}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-[var(--accent)] px-3 py-1.5 text-[12.5px] text-white"
+              >
+                {pick.installed ? (
+                  t("Use it")
+                ) : (
+                  <>
+                    <Download size={13} /> {t("Download, {size} GB", { size: (pick.size_bytes / 1_000_000_000).toFixed(1) })}
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        )}
+        {pick?.in_use && chatModel && chatModel !== model && (
+          <p className="mt-3 text-center text-[12.5px] text-ink-soft">
+            {t("Agents run on {model}, recommended for coding. Your chat keeps {chat}.", { model: pick.name, chat: chatModel })}{" "}
+            <button type="button" onClick={() => chooseModel(null)} className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] text-[var(--accent-ink)] underline">
+              {t("Use {model} instead", { model: chatModel })}
+            </button>
+          </p>
+        )}
 
         <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-3">
           {agents.map((agent) => (

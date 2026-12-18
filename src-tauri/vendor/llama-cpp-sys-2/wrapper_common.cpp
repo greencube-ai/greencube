@@ -468,6 +468,7 @@ extern "C" llama_rs_status llama_rs_chat_oai_init(
 
         common_json info = common_json::object();
         info["prompt"]           = applied.prompt.str();
+        info["generation_prompt"] = applied.generation_prompt;
         info["grammar"]          = applied.grammar;
         info["grammar_lazy"]     = applied.grammar_lazy;
         info["trigger_patterns"] = patterns;

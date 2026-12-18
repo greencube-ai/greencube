@@ -1001,6 +1001,7 @@ pub fn run() {
             model_server::model_server_status,
             coding_agents::coding_agents_list,
             coding_agents::coding_agent_setup,
+            coding_agents::coding_model_choose,
             terminal::terminal_start,
             terminal::terminal_write,
             terminal::terminal_resize,

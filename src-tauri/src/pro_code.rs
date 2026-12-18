@@ -637,7 +637,10 @@ fn code_model_prompt_for_model(
     if allow_thinking && crate::models::ChatFormat::for_model_path(model_path).is_gemma() {
         system.insert_str(0, "<|think|>\n");
     }
+    // An engine's own template can fail in llama.cpp's renderer (Gemma 4's does on
+    // every prompt); chat then writes the turns with GreenCube's adapter, and so does Code.
     crate::models::render_chat_prompt(model, model_path, &system, &[], instruction)
+        .or_else(|_| crate::models::render_chat_prompt(None, model_path, &system, &[], instruction))
         .expect("fallback chat adapters are infallible")
 }
 

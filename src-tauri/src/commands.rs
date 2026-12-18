@@ -12992,10 +12992,16 @@ fn with_brackets_balanced(json: &str) -> String {
 /// broken" and a stray "]}" (robot, 2026-10-28). Only when the cells fill
 /// whole rows.
 fn table_from_its_texts(body: &str) -> Option<serde_json::Value> {
-    // Every string in the body, and whether it is a key (a ':' follows).
+    // Every string in the body, and whether it is a key (a ':' follows); and whether a bracket came before it.
     let mut texts: Vec<(String, bool)> = Vec::new();
+    let mut after_bracket: Vec<bool> = Vec::new();
+    let mut bracket = false;
     let mut chars = body.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
+        if ch == '[' || ch == ']' {
+            bracket = true;
+            continue;
+        }
         if ch != '"' {
             continue;
         }
@@ -13016,10 +13022,12 @@ fn table_from_its_texts(body: &str) -> Option<serde_json::Value> {
         let text = serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw[1..raw.len() - 1].to_string());
         let key = body[end + 1..].trim_start().starts_with(':');
         texts.push((text, key));
+        after_bracket.push(std::mem::take(&mut bracket));
     }
     let after = |name: &str| texts.iter().position(|(text, key)| *key && text == name);
-    let kind = after("type").and_then(|at| texts.get(at + 1)).filter(|(_, key)| !key)?;
-    if kind.0 != "table" {
+    // With no "type", the columns and rows make it a table, as on screen (`inferArtifactType`): E4B left the type out
+    // of a table whose rows it kept opening with "rows" again, every cell there (Cube 4B, 18 Dec).
+    if after("type").is_some_and(|at| texts.get(at + 1).map_or(true, |(text, key)| *key || text != "table")) {
         return None;
     }
     let title = after("title").and_then(|at| texts.get(at + 1)).filter(|(_, key)| !key).map(|(text, _)| text.clone()).unwrap_or_default();
@@ -13029,22 +13037,33 @@ fn table_from_its_texts(body: &str) -> Option<serde_json::Value> {
         return None;
     }
     let columns: Vec<String> = texts[columns_at + 1..rows_at].iter().take_while(|(_, key)| !key).map(|(text, _)| text.clone()).collect();
-    // A "rows" written again is skipped; any other key ends the rows.
-    let cells: Vec<String> = texts[rows_at + 1..]
-        .iter()
-        .take_while(|(text, key)| !key || text == "rows")
-        .filter(|(_, key)| !key)
-        .map(|(text, _)| text.clone())
-        .collect();
-    let width = columns.len();
-    if width < 2 || cells.is_empty() || cells.len() % width != 0 {
-        return None;
+    // The cells as the engine bracketed them. A "rows" written again is skipped; any other key ends the rows.
+    let end_at = texts[rows_at + 1..].iter().position(|(text, key)| *key && text != "rows").map_or(texts.len(), |at| rows_at + 1 + at);
+    let mut bracketed: Vec<Vec<String>> = vec![Vec::new()];
+    for at in rows_at + 1..end_at {
+        let (text, key) = &texts[at];
+        if after_bracket[at] || *key {
+            bracketed.push(Vec::new());
+        }
+        if !key {
+            bracketed.last_mut().expect("never empty").push(text.clone());
+        }
     }
+    bracketed.retain(|row| !row.is_empty());
+    let width = columns.len();
+    let is_gap = |cell: &String| cell.trim().is_empty();
+    // Read by its brackets first: rows with no comma between them, most closed by an empty cell
+    // ('["a","b","c",""] ["d",…', Cube 4B, 18 Dec). Else every cell in order, a row's width at a time.
+    let rows = rows_cut_to_width(&bracketed, width, is_gap).or_else(|| {
+        let cells = bracketed.concat();
+        let cells = cells_between_gaps(&cells, width, is_gap).unwrap_or(cells);
+        (width >= 2 && !cells.is_empty() && cells.len() % width == 0).then(|| cells.chunks(width).map(<[String]>::to_vec).collect())
+    })?;
     Some(serde_json::json!({
         "type": "table",
         "title": title,
         "columns": columns,
-        "rows": cells.chunks(width).map(|row| row.to_vec()).collect::<Vec<_>>(),
+        "rows": rows,
     }))
 }
 
@@ -13220,6 +13239,38 @@ fn with_runaway_text_dropped(response: &str) -> Option<String> {
     changed.then_some(out)
 }
 
+/// A table's cells with the empty ones between its rows left out, when rows were run together with gaps of any length
+/// between them (and perhaps one at the end): only when there is a gap and every stretch between the gaps is exactly a row
+/// wide, so a real empty cell inside a row is never taken for one.
+fn cells_between_gaps<T: Clone>(cells: &[T], width: usize, is_gap: impl Fn(&T) -> bool) -> Option<Vec<T>> {
+    if width == 0 || !cells.iter().any(&is_gap) {
+        return None;
+    }
+    let stretches: Vec<&[T]> = cells.split(|cell| is_gap(cell)).filter(|stretch| !stretch.is_empty()).collect();
+    (!stretches.is_empty() && stretches.iter().all(|stretch| stretch.len() == width)).then(|| stretches.concat())
+}
+
+/// Rows closed with empty cells past the table's width, each cut back to it: only when every row then is exactly the
+/// table's width, so a row short of a cell is never padded or merged.
+fn rows_cut_to_width<T: Clone>(rows: &[Vec<T>], width: usize, is_gap: impl Fn(&T) -> bool) -> Option<Vec<Vec<T>>> {
+    let cut: Vec<Vec<T>> = rows
+        .iter()
+        .map(|row| {
+            let mut row = row.clone();
+            while row.len() > width && row.last().is_some_and(&is_gap) {
+                row.pop();
+            }
+            row
+        })
+        .collect();
+    (width >= 2 && !cut.is_empty() && cut.iter().all(|row| row.len() == width)).then_some(cut)
+}
+
+/// The shape the screen reads as a table when no type is given (`inferArtifactType`).
+fn is_table_shaped(card: &serde_json::Value) -> bool {
+    card.get("columns").is_some_and(serde_json::Value::is_array) && card.get("rows").is_some_and(serde_json::Value::is_array)
+}
+
 fn with_table_cards_repaired(response: &str) -> Option<String> {
     const OPEN: &str = "<greencube_artifact>";
     const CLOSE: &str = "</greencube_artifact>";
@@ -13252,7 +13303,12 @@ fn with_table_cards_repaired(response: &str) -> Option<String> {
             })
             .or_else(|| table_from_its_texts(body).map(|value| (value, true)));
         let mut replaced = None;
-        if let Some((mut card, rebalanced)) = parsed {
+        if let Some((mut card, mut mended)) = parsed {
+            // A table that left out its type gets it, so what reads the card after (rows counted, the card saved) sees one.
+            if card.get("type").is_none() && is_table_shaped(&card) {
+                card["type"] = serde_json::Value::from("table");
+                mended = true;
+            }
             if card.get("type").and_then(|t| t.as_str()) == Some("table") {
                 let width = card.get("columns").and_then(|c| c.as_array()).map_or(0, |c| c.len());
                 let mut regrouped = false;
@@ -13266,23 +13322,18 @@ fn with_table_cards_repaired(response: &str) -> Option<String> {
                             })
                             .collect();
                         let misshapen = rows.iter().any(|row| row.as_array().map_or(true, |items| items.len() != width));
-                        // Rows run together with an empty cell between them:
+                        // Rows run together with empty cells between them:
                         // '["Purpose","Growth","Gametes","","Divisions",…]'
-                        // (E4B, mitosis, 2026-10-26). Only an empty cell after
-                        // every row's worth is taken as the gap.
-                        let gap_every = width + 1;
+                        // (E4B, mitosis, 2026-10-26), and two at a time with one at the end, or one closing every row
+                        // (Cube 4B, 18 Dec). See `cells_between_gaps`.
                         let is_gap = |cell: &serde_json::Value| cell.as_str().is_some_and(|text| text.trim().is_empty());
-                        if misshapen
-                            && cells.len() % width != 0
-                            && (cells.len() + 1) % gap_every == 0
-                            && cells.iter().skip(width).step_by(gap_every).all(is_gap)
-                        {
-                            cells = cells
-                                .into_iter()
-                                .enumerate()
-                                .filter(|(index, _)| (index + 1) % gap_every != 0)
-                                .map(|(_, cell)| cell)
-                                .collect();
+                        if misshapen {
+                            let arrays: Option<Vec<Vec<serde_json::Value>>> = rows.iter().map(|row| row.as_array().cloned()).collect();
+                            if let Some(cut) = arrays.and_then(|arrays| rows_cut_to_width(&arrays, width, is_gap)) {
+                                cells = cut.concat();
+                            } else if let Some(kept) = cells_between_gaps(&cells, width, is_gap) {
+                                cells = kept;
+                            }
                         }
                         if misshapen && !cells.is_empty() && cells.len() % width == 0 {
                             let fixed: Vec<serde_json::Value> =
@@ -13292,7 +13343,7 @@ fn with_table_cards_repaired(response: &str) -> Option<String> {
                         }
                     }
                 }
-                if rebalanced || regrouped {
+                if mended || regrouped {
                     replaced = serde_json::to_string(&card).ok();
                 }
             }
@@ -20696,6 +20747,9 @@ pub(crate) fn ensure_model_loaded(
             );
             let mut guard = e.into_inner();
             *guard = None;
+            // Reset once: a lock left marked poisoned would drop and reload the
+            // engine on every message after a single panic.
+            loaded.clear_poison();
             guard
         }
     };
@@ -52460,7 +52514,7 @@ fn open_surface_native(
 /// or the app ends up quoting one engine's speed while another writes the reply.
 #[cfg(test)]
 mod kept_documents_tests {
-    use super::{asks_to_change_a_card, file_blocks, only_thinking, table_title_from_columns, with_card_labels_removed, with_table_cards_repaired};
+    use super::{asks_to_change_a_card, cells_between_gaps, file_blocks, only_thinking, table_title_from_columns, with_card_labels_removed, with_table_cards_repaired};
 
     #[test]
     fn a_greeting_card_is_no_flashcard() {
@@ -52543,9 +52597,55 @@ mod kept_documents_tests {
         assert_eq!(rows_of(energy), [["Solar", "Limpia.", "Intermitente."], ["Nuclear", "Constante.", "Residuos radiactivos."]]);
         let dna = r#"<greencube_artifact>{"type":"table","title":"DNA and RNA","columns":["Feature","DNA","RNA"],"rows":[["Sugar","Deoxyribose","Ribose"],"rows":[["Bases","A, G, C, T","A, G, C, U"],"rows":[["Strands","Double","Single"]}]}</greencube_artifact>"#;
         assert_eq!(rows_of(dna), [["Sugar", "Deoxyribose", "Ribose"], ["Bases", "A, G, C, T", "A, G, C, U"], ["Strands", "Double", "Single"]]);
+        // Cube 4B, 18 Dec: no "type", and "rows" again before every row. Columns and rows make it a table.
+        let untyped = r#"<greencube_artifact>{"title":"Planets","columns":["Planet","Moons"],"rows":[["Earth","1"],"rows": [["Mars","2"],"rows": [["Venus","0"]]}</greencube_artifact>"#;
+        assert_eq!(rows_of(untyped), [["Earth", "1"], ["Mars", "2"], ["Venus", "0"]]);
+        // Another kind named is not read as a table.
+        let quiz = r#"<greencube_artifact>{"type":"quiz","title":"Q","columns":["A","B"],"rows":[["1","2"],"rows": [["3","4"]]}</greencube_artifact>"#;
+        assert!(with_table_cards_repaired(quiz).is_none());
+        // Cube 4B, 18 Dec: no type, rows run together outside their brackets with four empty texts between them, and the
+        // card cut short after the third row: the rows that are whole are shown.
+        let gaps = r#"<greencube_artifact>{"title":"T","columns":["F","A","B"],"rows":[["p","1","2"],"","","","","q","3","4"],"","","","","r","5","6"},</greencube_artifact>"#;
+        assert_eq!(rows_of(gaps), [["p", "1", "2"], ["q", "3", "4"], ["r", "5", "6"]]);
+        // Cube 4B, 18 Dec: no comma between rows, and an empty cell closing all but the first: read by its brackets.
+        let spaced = r#"<greencube_artifact>{"type":"table","title":"T","columns":["F","A","B"],"rows":[["p","1","2"],["q","3","4",""] ["r","5","6",""]}</greencube_artifact>"#;
+        assert_eq!(rows_of(spaced), [["p", "1", "2"], ["q", "3", "4"], ["r", "5", "6"]]);
         // Cells that do not fill whole rows are a guess: left as written.
         let short = r#"<greencube_artifact>{"type":"table","title":"T","columns":["A","B","C"],"rows":[["1","2","3"],["4","5"}]}</greencube_artifact>"#;
         assert!(with_table_cards_repaired(short).is_none());
+    }
+
+    #[test]
+    fn a_table_that_left_out_its_type_is_saved_as_a_table() {
+        let reply = r#"<greencube_artifact>{"title":"T","columns":["A","B"],"rows":[["1","2"]]}</greencube_artifact>"#;
+        let fixed = with_table_cards_repaired(reply).expect("typed");
+        let body = fixed.trim_start_matches("<greencube_artifact>").trim_end_matches("</greencube_artifact>");
+        let card: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(card["type"], "table");
+        assert_eq!(card["rows"], serde_json::json!([["1", "2"]]));
+        // A card of another shape with no type is left to the screen to read.
+        let notes = r#"<greencube_artifact>{"title":"T","markdown":"Some notes."}</greencube_artifact>"#;
+        assert!(with_table_cards_repaired(notes).is_none());
+    }
+
+    #[test]
+    fn rows_run_together_with_gaps_of_any_length_are_split_back() {
+        let rows_after = |reply: &str| {
+            let fixed = with_table_cards_repaired(reply).expect("repaired");
+            let body = fixed.trim_start_matches("<greencube_artifact>").trim_end_matches("</greencube_artifact>");
+            serde_json::from_str::<serde_json::Value>(body).unwrap()["rows"].clone()
+        };
+        // Cube 4B, 18 Dec: no type, a bracket short, one long row with two empty cells between rows and one at the end.
+        let doubled = r#"<greencube_artifact>{"title":"T","columns":["F","A","B"],"rows":[["p","1","2","","","q","3","4","","","r","5","6",""]}</greencube_artifact>"#;
+        assert_eq!(rows_after(doubled), serde_json::json!([["p", "1", "2"], ["q", "3", "4"], ["r", "5", "6"]]));
+        // An empty cell closing every row, or only some.
+        let closed = r#"<greencube_artifact>{"type":"table","title":"T","columns":["F","A","B"],"rows":[["p","1","2",""],["q","3","4",""]]}</greencube_artifact>"#;
+        assert_eq!(rows_after(closed), serde_json::json!([["p", "1", "2"], ["q", "3", "4"]]));
+        let some = r#"<greencube_artifact>{"type":"table","title":"T","columns":["F","A","B"],"rows":[["p","1","2"],["q","3","4",""]]}</greencube_artifact>"#;
+        assert_eq!(rows_after(some), serde_json::json!([["p", "1", "2"], ["q", "3", "4"]]));
+        // A real empty cell inside a row is not a gap: the stretches would not be a row wide.
+        assert_eq!(cells_between_gaps(&["p", "", "2", "q", "3", "4"], 3, |cell: &&str| cell.is_empty()), None);
+        assert_eq!(cells_between_gaps(&["p", "1", "2", "q", "3", "4"], 3, |cell: &&str| cell.is_empty()), None);
     }
 
     #[test]
@@ -62549,6 +62649,12 @@ fn read_ahead_next_message(app: &tauri::AppHandle, conversation_id: &str) {
     let Ok(guard) = state.loaded.try_lock() else { return };
     let Some(ls) = guard.as_ref() else { return };
     let window = crate::inference::window_now(ls.model(), ls.context_size());
+    // A head start on the next message, never at the cost of the PC's free memory: the
+    // read-ahead opens a second window beside the one kept loaded.
+    if crate::inference::holds_resident_context() && !crate::runtime::second_window_fits(ls.path(), window) {
+        log::info!("No read-ahead: a second {window}-token window would not leave the margin free");
+        return;
+    }
     // Any next message: what it shares is everything before its own turn notes.
     let fitted = apply_chat_template_with_summary(None, &history, "ok", &[], &[], ls.path(), PromptFlavor::General, window, false, Some(ls.model()));
     let Some(prefix) = fitted.turn_notes_at.and_then(|at| fitted.prompt.get(..at)) else { return };
@@ -64636,6 +64742,7 @@ pub fn send_message_streaming(
                     log::warn!("Loaded-model lock was poisoned by a previous panic — resetting model state");
                     let mut g = e.into_inner();
                     *g = None;
+                    loaded.clear_poison();
                     g
                 }
             };

@@ -1616,6 +1616,25 @@ pub(crate) struct RamCost {
     /// The most the device allows beside the engine: on built-in graphics, what llama.cpp
     /// fitted into the chip's share of memory. `u32::MAX` on the processor.
     cap: u32,
+    /// Kept free for the engine's own saved states (`snapshot_room`); zero for an engine
+    /// that can rewind.
+    snapshots: u64,
+}
+
+/// An engine that cannot rewind (a hybrid such as Qwen3.5) picks a conversation up only
+/// from a saved state, and one is kept only while all saved states stay under a quarter
+/// of the free memory (`inference::remember_checkpoint`). With its window sized to every
+/// byte free, Qwen3.5 4B left 500-800 MB, turned down every state, and a coding agent's
+/// turns read the whole ~10,700-token prompt again, ~160 s each (night of 17 Dec). Room
+/// for four states of an agent-sized prompt (16,384 tokens) keeps one.
+const SNAPSHOT_ROOM_TOKENS: u64 = 4 * 16_384;
+
+fn snapshot_room(can_rewind: bool, per_token: u64) -> u64 {
+    if can_rewind {
+        0
+    } else {
+        SNAPSHOT_ROOM_TOKENS * per_token
+    }
 }
 
 static RAM_COST: std::sync::Mutex<Option<RamCost>> = std::sync::Mutex::new(None);
@@ -1629,7 +1648,7 @@ fn ram_margin(total: u64) -> u64 {
 /// over the measured cost per token. Never under `MIN_FIT_CONTEXT`: below it the context's
 /// own step-down decides, as before.
 fn window_from_cost(cost: &RamCost, available: u64, total: u64) -> u32 {
-    let budget = available.saturating_sub(ram_margin(total) + cost.fixed + cost.mapped);
+    let budget = available.saturating_sub(ram_margin(total) + cost.fixed + cost.mapped + cost.snapshots);
     let window = budget / cost.per_token.max(1);
     let window = u32::try_from(window).unwrap_or(u32::MAX).min(cost.cap) / 256 * 256;
     window.max(MIN_FIT_CONTEXT)
@@ -1646,6 +1665,23 @@ pub fn window_in_ram() -> Option<u32> {
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     Some(steady_window_in_ram(&cost, crate::hardware::available_memory_bytes(&sys), sys.total_memory()))
+}
+
+/// Whether a second window of `window` tokens fits in the memory free now, with the
+/// margin left free. The read-ahead opens one beside the conversation kept loaded between
+/// messages; with that window sized to fill free memory less the margin, the second one
+/// took the margin and more: a 120,832-token Cube 2B window put the app 2.8 GB higher at
+/// each read-ahead and left 0.4 GB free (18 Dec). Not measured for this engine (one on a
+/// card): it fits, as before.
+pub fn second_window_fits(path: &str, window: u32) -> bool {
+    let Some(cost) = ram_cost().filter(|cost| cost.path == path) else { return true };
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    second_window_fits_in(&cost, window, crate::hardware::available_memory_bytes(&sys), sys.total_memory())
+}
+
+fn second_window_fits_in(cost: &RamCost, window: u32, available: u64, total: u64) -> bool {
+    available >= cost.fixed + cost.per_token * u64::from(window) + ram_margin(total)
 }
 
 /// The window decided at load, while the PC keeps at least half its margin free. The
@@ -1732,15 +1768,17 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
         _ => (0, 0),
     };
     let mapped = file.saturating_sub(copied).saturating_sub(read_in);
-    let mut cost = RamCost { path: path.to_string(), fixed, per_token, q8, mapped, window: 0, cap };
+    let snapshots = snapshot_room(crate::inference::can_rewind(model), per_token);
+    let mut cost = RamCost { path: path.to_string(), fixed, per_token, q8, mapped, window: 0, cap, snapshots };
     let window = window_from_cost(&cost, available, sys.total_memory());
     cost.window = window;
     log::info!(
-        "Window cost in memory: {} KB a token with a {} cache, {} MB fixed, {} MB of the engine still to read in; {} tokens fit now ({} MB free)",
+        "Window cost in memory: {} KB a token with a {} cache, {} MB fixed, {} MB of the engine still to read in, {} MB kept for saved states; {} tokens fit now ({} MB free)",
         per_token / 1024,
         if q8 { "Q8_0" } else { "16-bit" },
         fixed / MB,
         cost.mapped / MB,
+        snapshots / MB,
         window,
         available / MB
     );
@@ -2566,7 +2604,7 @@ mod tests {
         const GB: u64 = 1 << 30;
         // Cube 4B on a 16 GB laptop (17 Dec): 29 KB a token (8-bit, sliding layers at full size),
         // 640 MB of work buffers, 1.7 GB of weights still to read in.
-        let mut cost = RamCost { path: "e4b".into(), fixed: 640 << 20, per_token: 29 * 1024, q8: true, mapped: 1_700 << 20, window: 0, cap: u32::MAX };
+        let mut cost = RamCost { path: "e4b".into(), fixed: 640 << 20, per_token: 29 * 1024, q8: true, mapped: 1_700 << 20, window: 0, cap: u32::MAX, snapshots: 0 };
         let window = window_from_cost(&cost, 6 * GB, 16 * GB);
         let used = u64::from(window) * cost.per_token + cost.fixed + cost.mapped;
         assert!(6 * GB - used >= ram_margin(16 * GB), "the margin stays free");
@@ -2584,6 +2622,41 @@ mod tests {
         // Built-in graphics: never past what the chip's share of memory was fitted for.
         let chip = RamCost { cap: 20_000, ..cost };
         assert_eq!(window_from_cost(&chip, 6 * GB, 16 * GB), 19_968);
+    }
+
+    #[test]
+    fn a_second_window_needs_its_own_room_and_the_margin() {
+        const GB: u64 = 1 << 30;
+        const MB: u64 = 1 << 20;
+        // Cube 2B on built-in graphics, 16 GB laptop (18 Dec): 18 KB a token, 678 MB fixed, 4.4 GB free at load.
+        let cost = RamCost { path: "e2b".into(), fixed: 678 * MB, per_token: 18 * 1024, q8: true, mapped: 0, window: 0, cap: u32::MAX, snapshots: 0 };
+        let window = window_from_cost(&cost, 4_439 * MB, 16 * GB);
+        assert!(second_window_fits_in(&cost, window, 4_439 * MB, 16 * GB), "alone, the window fits by construction");
+        let after_one = 4_439 * MB - cost.fixed - u64::from(window) * cost.per_token;
+        assert!(!second_window_fits_in(&cost, window, after_one, 16 * GB), "a second one beside it would take the margin");
+        assert!(second_window_fits_in(&cost, window, 8 * GB, 16 * GB), "with room for both it still reads ahead");
+    }
+
+    #[test]
+    fn an_engine_that_cannot_rewind_keeps_room_for_its_saved_states() {
+        const GB: u64 = 1 << 30;
+        const MB: u64 = 1 << 20;
+        assert_eq!(snapshot_room(true, 14 * 1024), 0, "an engine that rewinds needs none");
+        // Qwen3.5 4B on built-in graphics, 16 GB laptop (17 Dec): 14 KB a token, 897 MB fixed, 5.68 GB free.
+        let per_token = 14 * 1024;
+        let hybrid = RamCost {
+            path: "qwen".into(), fixed: 897 * MB, per_token, q8: true, mapped: 0, window: 0, cap: u32::MAX,
+            snapshots: snapshot_room(false, per_token),
+        };
+        let available = 5_680 * MB;
+        let window = window_from_cost(&hybrid, available, 16 * GB);
+        let used = u64::from(window) * per_token + hybrid.fixed;
+        // Free after the window: the margin plus the room, so one agent-sized state passes the quarter rule.
+        let free_after = available - used;
+        assert!(free_after >= ram_margin(16 * GB) + hybrid.snapshots - 256 * per_token);
+        assert!(free_after / 4 >= 16_384 * per_token, "a 16,384-token state can be kept: {} MB free", free_after / MB);
+        let without = RamCost { snapshots: 0, ..hybrid.clone() };
+        assert!(window_from_cost(&without, available, 16 * GB) > window);
     }
 
     #[test]

@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::commands::AppState;
 use crate::model_server::{self, ServerInfo, MODEL_ID};
+use crate::models;
 
 /// GreenCube's name inside each agent's provider list.
 const PROVIDER_ID: &str = "greencube";
@@ -86,6 +87,76 @@ pub struct CodingAgents {
     agents: Vec<AgentInfo>,
     /// The model agents get, by its name, when one is there.
     model: Option<String>,
+    /// The chat's own model, by its name: agents may run another one.
+    chat_model: Option<String>,
+    /// The catalog's model for coding agents, when it applies here (`coding_pick`).
+    pick: Option<CodingPick>,
+}
+
+/// The model GreenCube recommends for coding agents on this PC.
+#[derive(Serialize)]
+pub struct CodingPick {
+    id: &'static str,
+    name: &'static str,
+    installed: bool,
+    size_bytes: u64,
+    /// Agents run on it already.
+    in_use: bool,
+}
+
+/// The app setting for the model chosen for coding agents: a catalog id. None
+/// means the chat's own model.
+const CODING_MODEL_KEY: &str = "coding_model";
+
+/// The model agents get, with its name: the one chosen for coding while it is still
+/// installed, else the chat's own. The server lends it for every agent request, so
+/// the chat keeps its model (and its voice) and the two take turns.
+pub(crate) fn coding_model(state: &AppState) -> Option<(String, String)> {
+    chosen_coding_model(state).or_else(|| crate::commands::active_chat_model(state))
+}
+
+fn chosen_coding_model(state: &AppState) -> Option<(String, String)> {
+    let id = state.db.lock().ok()?.get_app_setting_value(CODING_MODEL_KEY).ok().flatten()?;
+    let entry = models::MODELS.iter().find(|model| model.id == id)?;
+    let path = models::installed_path(entry)?;
+    Some((path.to_string_lossy().into_owned(), entry.display_name.to_string()))
+}
+
+/// The catalog's model for coding agents when agents run the one it was measured
+/// against (`ModelEntry::agent_coding_over`), or when they run it already. Any other
+/// model, from the catalog or brought, gets no suggestion: nothing was measured there.
+fn coding_pick(state: &AppState) -> Option<CodingPick> {
+    let (path, _) = coding_model(state)?;
+    let file = Path::new(&path).file_name()?.to_str()?;
+    let current = models::lookup_by_filename(file)?;
+    let pick = if current.agent_coding_over.is_some() {
+        current
+    } else {
+        models::MODELS.iter().find(|model| model.agent_coding_over == Some(current.id))?
+    };
+    let in_use = pick.id == current.id;
+    Some(CodingPick {
+        id: pick.id,
+        name: pick.display_name,
+        installed: models::installed_path(pick).is_some(),
+        size_bytes: pick.size_bytes,
+        in_use,
+    })
+}
+
+/// Choose the model for coding agents (a catalog id, installed), or none to give
+/// them the chat's own model again.
+#[tauri::command]
+pub fn coding_model_choose(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if let Some(id) = id.as_deref() {
+        let entry = models::MODELS.iter().find(|model| model.id == id).ok_or("That model is not in the catalog.")?;
+        models::installed_path(entry).ok_or_else(|| format!("{} is not downloaded yet.", entry.display_name))?;
+    }
+    let db = state.db.lock().map_err(|_| "The settings are busy. Try again.".to_string())?;
+    db.set_app_setting_value(CODING_MODEL_KEY, id.as_deref()).map_err(|error| error.to_string())?;
+    log::info!("Model for coding agents: {}", id.as_deref().unwrap_or("the chat's own"));
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -151,14 +222,20 @@ pub fn coding_agents_list(app: AppHandle) -> CodingAgents {
             needs: NEEDS,
         })
         .collect();
-    CodingAgents { agents, model: model_name(&app) }
+    let state = app.state::<AppState>();
+    CodingAgents {
+        agents,
+        model: model_name(&app),
+        chat_model: crate::commands::active_chat_model(&state).map(|(_, name)| name),
+        pick: coding_pick(&state),
+    }
 }
 
-/// The chosen model's name as people see it in GreenCube (a catalog name, or
+/// The agents' model's name as people see it in GreenCube (a catalog name, or
 /// the file name of a model they brought).
 fn model_name(app: &AppHandle) -> Option<String> {
     let state = app.state::<AppState>();
-    crate::commands::active_chat_model(&state).map(|(_, name)| name)
+    coding_model(&state).map(|(_, name)| name)
 }
 
 /// The window the running model really has, so agents plan their context to it.
@@ -187,8 +264,7 @@ fn setup(app: AppHandle, id: &str) -> Result<AgentSetup, String> {
     // window told to the agent is the one this PC really gives the model.
     let path = {
         let state = app.state::<AppState>();
-        let path = crate::commands::active_chat_model_path(&state)
-            .ok_or("No model is installed yet. Download one in Settings first.")?;
+        let (path, _) = coding_model(&state).ok_or("No model is installed yet. Download one in Settings first.")?;
         crate::commands::ensure_model_loaded(&state.loaded, &path)?;
         path
     };

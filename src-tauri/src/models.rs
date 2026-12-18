@@ -36,6 +36,13 @@ pub struct ModelEntry {
     pub context_size: u32,
     pub reasoning_pair_id: Option<&'static str>,
     pub coding_specialist: bool,
+    /// The catalog model this one is suggested over for coding agents (OpenCode, Pi, any
+    /// agent on the local server): measured against that one, and offered only where agents
+    /// would run it. Qwen3.5 4B over Cube 4B: on a failing-test fix with OpenCode and Pi,
+    /// 6 tries each, 12 of 12 against 9 of 12; Cube 4B stopped after announcing a step and
+    /// repeated tool calls (night of 17-18 Dec, 16 GB laptop). Nothing is suggested over a
+    /// model no measurement covered.
+    pub agent_coding_over: Option<&'static str>,
     pub vision_captioner: bool,
     /// True when this entry is used for the computer-use agent loop (vision + action JSON).
     /// Excluded from general-purpose and coding model selection paths.
@@ -75,6 +82,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -105,6 +113,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: Some("gemma-4-E2B-it-mmproj-F16.gguf"),
@@ -125,6 +134,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -143,6 +153,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 262_144,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: Some("gemma4-e4b"),
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -161,6 +172,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -179,6 +191,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 262_144,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -202,6 +215,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 128_000,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -233,6 +247,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         // Gemma E4B is natively multimodal: this projector (vision + audio
@@ -270,6 +285,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: Some("gemma-4-12B-it-mmproj-F16.gguf"),
@@ -294,6 +310,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: Some("gemma-4-12B-it-mmproj-F16.gguf"),
@@ -312,6 +329,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 32_768,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -334,6 +352,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 262_144,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -357,6 +376,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -378,6 +398,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 262_144,
         reasoning_pair_id: Some("gemma4-31b"),
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: Some("gemma-4-26B-A4B-it-mmproj-F16.gguf"),
@@ -396,6 +417,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 32_768,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: Some("gemma-4-31B-it-mmproj-F16.gguf"),
@@ -429,6 +451,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 131_072,
         reasoning_pair_id: None,
         coding_specialist: true,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -447,6 +470,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 32_768,
         reasoning_pair_id: None,
         coding_specialist: true,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: false,
         mmproj_filename: None,
@@ -465,6 +489,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 2_048,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: true,
         vision_action: false,
         mmproj_filename: Some("moondream2-mmproj-f16.gguf"),
@@ -487,6 +512,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 8_192,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: true,
         mmproj_filename: Some("mmproj-Qwen_Qwen2.5-VL-3B-Instruct-f16.gguf"),
@@ -505,6 +531,7 @@ pub static MODELS: &[ModelEntry] = &[
         context_size: 8_192,
         reasoning_pair_id: None,
         coding_specialist: false,
+        agent_coding_over: None,
         vision_captioner: false,
         vision_action: true,
         mmproj_filename: Some("mmproj-Qwen_Qwen2.5-VL-7B-Instruct-f16.gguf"),
@@ -1570,6 +1597,7 @@ pub struct ModelStatus {
     pub downloaded: bool,
     pub path: String,
     pub coding_specialist: bool,
+    pub agent_coding: bool,
     pub vision_captioner: bool,
     pub vision_action: bool,
     /// True when this general model carries its own multimodal projector —
@@ -1650,6 +1678,7 @@ fn build_model_statuses(recommended_id: Option<&str>) -> Vec<ModelStatus> {
                 downloaded,
                 path: path.to_string_lossy().to_string(),
                 coding_specialist: m.coding_specialist,
+                agent_coding: m.agent_coding_over.is_some(),
                 vision_captioner: m.vision_captioner,
                 vision_action: m.vision_action,
                 native_vision: m.mmproj_filename.is_some()
@@ -1688,6 +1717,7 @@ fn build_model_statuses(recommended_id: Option<&str>) -> Vec<ModelStatus> {
             downloaded: true,
             path: custom.path.to_string_lossy().to_string(),
             coding_specialist: false,
+            agent_coding: false,
             vision_captioner: false,
             vision_action: false,
             native_vision: false,
@@ -1724,6 +1754,16 @@ pub fn context_size_for_path(path: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_coding_suggestion_names_another_catalog_model() {
+        for model in MODELS {
+            if let Some(over) = model.agent_coding_over {
+                assert_ne!(over, model.id, "{} is suggested over itself", model.id);
+                assert!(MODELS.iter().any(|other| other.id == over), "{} is suggested over {over}, which is not in the catalog", model.id);
+            }
+        }
+    }
 
     /// Engines in a folder the person chose are found, by name and by size.
     /// GC_MODEL_FOLDER=<folder with gemma-4-E2B…gguf> cargo test --lib
