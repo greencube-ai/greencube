@@ -121,7 +121,7 @@ pub fn chat_asks_for_a_web(request: &str) -> bool {
     }
     const NAMES: &[&str] = &[
         " website ", " websites ", " web site ", " web page ", " webpage ", " site ", " landing page ", " landing ", " homepage ", " home page ", " portfolio ",
-        " sitio web ", " sitio ", " pagina web ", " web ", " portafolio ", " tienda online ", " online store ", " online shop ",
+        " sitio web ", " sitio ", " pagina web ", " una web ", " mi web ", " la web ", " tu web ", " su web ", " nuestra web ", " portafolio ", " tienda online ", " online store ", " online shop ",
         // "Una página" alone may be of a book; one where people do something is a site.
         " una pagina donde ", " una pagina para ", " una pagina que ", " una pagina con ",
         // The kinds of page by name: "página de aterrizaje para una academia" was text on
@@ -131,7 +131,16 @@ pub fn chat_asks_for_a_web(request: &str) -> bool {
         " a page where ", " a page that ", " a page to ", " a page with ",
     ];
     let for_a_purpose = page_named_for_a_purpose(&plain);
-    if !for_a_purpose && !NAMES.iter().any(|name| spaced.contains(name)) {
+    let opens_with_web = plain.starts_with("web ");
+    if !for_a_purpose && !opens_with_web && !NAMES.iter().any(|name| spaced.contains(name)) {
+        return false;
+    }
+    // Asking for advice, tips, pricing or negotiation guidance is prose, not a request to build a live page.
+    const ADVICE_TALK: &[&str] = &[
+        " tips ", " advice ", " consejos ", " recomendaciones ", " negotiating ", " negotiate ", " negociar ",
+        " pricing ", " rate ", " rates ", " tarifas ", " reasons ",
+    ];
+    if ADVICE_TALK.iter().any(|cue| spaced.contains(cue)) {
         return false;
     }
     const QUESTIONS: &[&str] = &[
@@ -449,6 +458,9 @@ mod chat_asks_tests {
             "make a cover page for my science report",
             "a colouring page for my daughter, a cat",
             "write a facebook page post for my shop",
+            "give me tips for setting a freelance web design rate",
+            "advice on negotiating web development pricing with a client",
+            "explain how web servers handle concurrent connections",
         ] {
             assert!(!chat_asks_for_a_web(not), "{not}");
         }

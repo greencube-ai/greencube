@@ -1241,9 +1241,71 @@ fn pole_between(expr: &Expr, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) -> Opti
     (!near.is_finite() || near > 1e6).then_some(x)
 }
 
+/// Parse an explicit x-range written by the user ("entre -3 y 3", "from 0 to 2π",
+/// "on [-3, 3]", "between -2 and 4") so the graph never relies on the model to copy
+/// bounds without clipping them.
+pub fn named_range(message: &str) -> Option<(f64, f64)> {
+    // 1. Explicit interval in square brackets: [-3, 3], [0, 2pi], [-π, π].
+    let mut rest = message;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else { break };
+        let inside = &after[..close];
+        if let Some((a_raw, b_raw)) = inside.split_once(',').or_else(|| inside.split_once(';')) {
+            if let (Some(mut lo), Some(mut hi)) = (read_bound(a_raw.trim()), read_bound(b_raw.trim())) {
+                if lo.is_finite() && hi.is_finite() && (hi - lo).abs() > 1e-9 {
+                    if lo > hi {
+                        std::mem::swap(&mut lo, &mut hi);
+                    }
+                    return Some((lo, hi));
+                }
+            }
+        }
+        rest = &after[close + 1..];
+    }
+
+    // 2. Cued numeric pair: "entre -3 y 3", "from 0 to 2π", "between -5 and 5", "de -2 a 2".
+    let normalized = message.replace(['−', '–', '—'], "-");
+    let tokens: Vec<String> = normalized
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '.' | 'π' | '/'))
+        .filter(|w| !w.is_empty())
+        .map(|w| crate::routing::normalize(w).replace("pi", "pi"))
+        .collect();
+    // Preserve π from the original split so read_bound sees it cleanly.
+    let raw_tokens: Vec<&str> = normalized
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '.' | 'π' | '/'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    const CUES: &[&str] = &["from", "between", "entre", "desde", "interval", "intervalo", "domain", "dominio", "range", "rango", "en", "de"];
+    const JOINERS: &[&str] = &["to", "and", "y", "a", "hasta", "et", "e", "bis", "tot"];
+    for i in 0..tokens.len() {
+        if !CUES.contains(&tokens[i].as_str()) {
+            continue;
+        }
+        // Look up to 3 tokens after the cue for the lower bound (handles "en el intervalo -2 a 2").
+        for start in (i + 1)..(i + 4).min(raw_tokens.len()) {
+            let Some(mut lo) = read_bound(raw_tokens[start]) else { continue };
+            if start + 2 < raw_tokens.len() && JOINERS.contains(&tokens[start + 1].as_str()) {
+                if let Some(mut hi) = read_bound(raw_tokens[start + 2]) {
+                    if lo.is_finite() && hi.is_finite() && (hi - lo).abs() > 1e-9 {
+                        if lo > hi {
+                            std::mem::swap(&mut lo, &mut hi);
+                        }
+                        return Some((lo, hi));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Whether the person named the range themselves: "from 0 to 2π", "entre -3
 /// y 3", "on [0, 10]". Then the engine's range is theirs and is kept.
 pub fn names_a_range(message: &str) -> bool {
+    if named_range(message).is_some() {
+        return true;
+    }
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '.').filter(|w| !w.is_empty()).collect();
     const CUES: &[&str] = &["from", "between", "entre", "desde", "interval", "intervalo", "domain", "dominio", "range", "rango"];
@@ -2246,6 +2308,12 @@ The vertex is (1, 2).").is_none());
         }
         assert!((read_bound("2π").unwrap() - 2.0 * std::f64::consts::PI).abs() < 1e-12);
         assert!(read_bound("x").is_none());
+        assert_eq!(named_range("plot f(x) = x^3 - 3x between -3 and 3"), Some((-3.0, 3.0)));
+        assert_eq!(named_range("hazme una gráfica de f(x) = x^2 entre -4 y 4"), Some((-4.0, 4.0)));
+        assert_eq!(named_range("graph x^2 on [-2.5, 2.5]"), Some((-2.5, 2.5)));
+        let (lo, hi) = named_range("plot sin(x) from 0 to 2π").unwrap();
+        assert!((lo - 0.0).abs() < 1e-12 && (hi - 2.0 * std::f64::consts::PI).abs() < 1e-12);
+        assert_eq!(named_range("graph y = x^2"), None);
     }
 
     #[test]

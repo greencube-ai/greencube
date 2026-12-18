@@ -3299,6 +3299,12 @@ fn wants_a_deck(message: &str) -> bool {
     if asks_about_slides(message) {
         return false;
     }
+    // Asking "why ...?" asks for an explanation/reasons, never for a slide deck
+    // (mirrors direct_artifact_request_given's why-guard).
+    let opening = crate::routing::normalize(message);
+    if ["why ", "por que ", "pourquoi ", "warum ", "perche ", "porque "].iter().any(|w| opening.starts_with(w)) {
+        return false;
+    }
     // Another card named, and no slides: "hazme flashcards de mis apuntes de fotosintesis" was asked
     // "build the slides, or answer in chat?" (devil set, m32, 22 Nov).
     if names_another_card(message) && !names_slides_plainly(message) {
@@ -3495,6 +3501,7 @@ fn asks_for_slides(message: &str) -> bool {
     let lookalike = only_deck && NOT_SLIDES.iter().any(|cue| plain.contains(cue));
     DECK.iter().any(|deck| plain.contains(deck))
         && !lookalike
+        && !opens_as_question
         && (MAKE.iter().any(|verb| plain.contains(verb)) || asked_plainly || counted)
         && !ADVICE.iter().any(|cue| plain.contains(cue))
 }
@@ -3934,7 +3941,7 @@ fn flashcards_asked_by_words(message: &str) -> bool {
     }
     // "faz-me cartões de estudo" made no cards: the second check knew only Spanish and English (v155, d19).
     // On the text without accents, so "fiches de revision" counts like "révision".
-    let lower = crate::routing::normalize(message);
+    let lower = normalize_card_noun_typos(&crate::routing::normalize(message));
     let Some(at) = ["flash", "falsh", "flasc", "flip card", "tarjetas", "fichas", "fiches", "fisz", "cartoes", "targetes", "cartes", "karteikarten", "lernkarten", "carte di"]
         .iter()
         .filter_map(|cue| lower.find(cue))
@@ -3953,8 +3960,26 @@ fn asks_to_make(message: &str) -> bool {
     MAKE_CUES.iter().any(|verb| contains_phrase(&lower, verb) || contains_phrase(&plain, &crate::routing::normalize(verb))) || asked_item_count(message).is_some()
 }
 
+/// Collapse accidental doubled trailing 's' on study-card plural nouns ("tarjetass" -> "tarjetas",
+/// "flashcardss" -> "flashcards") without touching normal English -ss words like "class" or "process".
+fn normalize_card_noun_typos(text: &str) -> String {
+    const PLURAL_CARD_NOUNS: &[&str] = &["tarjetas", "flashcards", "fichas", "targetes", "fiches", "cartoes", "cartes"];
+    text.split_whitespace()
+        .map(|w| {
+            let trimmed = w.trim_end_matches('s');
+            let single_s = format!("{trimmed}s");
+            if w.ends_with("ss") && PLURAL_CARD_NOUNS.contains(&single_s.as_str()) {
+                single_s
+            } else {
+                w.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn direct_artifact_request_by_words(message: &str) -> Option<&'static str> {
-    let lower = crate::text_safe::lower(&message);
+    let lower = normalize_card_noun_typos(&crate::text_safe::lower(&message));
     const FLASHCARD_CUES: &[&str] = &[
         "flashcard",
         "flash card",
@@ -12909,13 +12934,16 @@ fn is_closing_slide_title(title: &str) -> bool {
     CLOSING.contains(&plain.as_str())
 }
 
-/// A slide about presenting the deck, not about the subject.
+/// A slide about presenting the deck, or a model's meta/completion loop slide, not about the subject.
 fn is_slide_about_the_deck(title: &str) -> bool {
     let plain = slide_title_plain(title);
     const ABOUT: &[&str] = &[
         "sugerencia para la presentacion", "sugerencias para la presentacion", "consejos para la presentacion", "ajustes", "notas para el presentador",
         "tips for presenting", "presentation tips", "presenter notes", "speaker notes", "suggestions for the presentation", "adjustments",
         "conseils pour la presentation", "dicas para a apresentacao", "consells per a la presentacio",
+        "end of artifact", "end of process", "end of presentation", "end of slides", "end of deck", "end of output",
+        "final check", "final review", "self check", "artifact complete", "task complete", "output complete",
+        "fin del artefacto", "fin del proceso", "verificacion final", "revision final",
     ];
     ABOUT.contains(&plain.as_str())
 }
@@ -68644,17 +68672,24 @@ pub fn send_message_streaming(
                         }
                     }
                     card_check!("if let Some((template card)) = fixed.filter(_ drawing_wanted && genera");
-                    let range_named = crate::graph::names_a_range(&understood);
+                    let typed_range = crate::graph::named_range(&understood);
+                    let range_named = typed_range.is_some() || crate::graph::names_a_range(&understood);
                     card_check!("let range_named = crate::graph::names_a_range(&understood)");
                     let drawn = if !drawing_wanted {
                         None
                     } else if crate::graph::asks_for_a_graph(&understood) {
-                        // The functions the person typed win over the form's.
+                        // The functions and explicit range the person typed win over the form's.
                         let typed = crate::graph::functions_in(&understood);
                         Some(("graph", crate::graph::FORM_GRAMMAR, Box::new(move |form: &serde_json::Value| {
                             let mut form = form.clone();
                             if !typed.is_empty() && form.is_object() {
                                 form["functions"] = serde_json::json!(typed);
+                            }
+                            if let Some((lo, hi)) = typed_range {
+                                if form.is_object() {
+                                    form["from"] = serde_json::json!(lo);
+                                    form["to"] = serde_json::json!(hi);
+                                }
                             }
                             crate::graph::card_from_form(&form, range_named)
                         }) as Box<dyn Fn(&serde_json::Value) -> Option<serde_json::Value>>))
@@ -85633,6 +85668,29 @@ mod slide_counts_asked {
             assert_eq!(super::asked_slide_count(asked), Some(n), "{asked}");
         }
         assert_eq!(super::asked_slide_count("a ppt on rome for 2nd year"), None);
+    }
+
+    #[test]
+    fn lookalike_questions_meta_slides_and_card_typos() {
+        assert!(!super::asks_for_slides("Why was the presentation of the bridge proposal criticized? Give me three design reasons."));
+        assert!(!super::wants_a_deck("Why was the presentation of the bridge proposal criticized? Give me three design reasons."));
+        assert!(!super::wants_a_deck("Por qué falló la presentación del proyecto? Dame tres razones."));
+        assert!(super::asks_for_slides("can you make a presentation on renewable energy?"));
+        let mut deck = serde_json::json!({
+            "type": "slides",
+            "title": "Solar Energy",
+            "slides": [
+                {"title": "Solar Energy", "subtitle": "Overview"},
+                {"title": "How Panels Work", "bullets": ["Photons free electrons", "Inverters produce AC"]},
+                {"title": "End of Artifact", "bullets": ["All requirements met"]},
+                {"title": "Final Check", "bullets": ["Verified output"]},
+                {"title": "End of Process", "bullets": ["Done"]}
+            ]
+        });
+        assert!(super::clean_slide_points(&mut deck));
+        assert_eq!(deck["slides"].as_array().unwrap().len(), 2);
+        assert_eq!(super::direct_artifact_request_by_words("hazme 6 tarjetass de estudio sobre la celula"), Some("flashcards"));
+        assert_eq!(super::direct_artifact_request_by_words("make 5 flashcardss on organic chemistry"), Some("flashcards"));
     }
 }
 

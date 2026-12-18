@@ -172,8 +172,35 @@ export function plainTextCommands(text: string): string {
     .replace(/\\(textsterling|pounds|texteuro|euro|textyen|textcent|textdegree)(?![a-zA-Z])(?:\{\}|[ \t]+(?=\d))?/g, (_m, name: string) => SIGN[name]);
 }
 
+// Bare LaTeX math environments ("\begin{cases}...\end{cases}", "\begin{aligned}...\end{aligned}")
+// emitted outside any $$, \[...\], \(...\), or $...$ delimiters render as literal raw text unless
+// wrapped in math delimiters before Markdown parses escapes.
+const BARE_MATH_ENV = /\\begin\{(cases|dcases|rcases|aligned|align\*?|equation\*?|gather\*?|split|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|array)\}([\s\S]*?)\\end\{\1\}/g;
+const MULTIROW_ENV = /^(?:cases|dcases|rcases|aligned|align\*?|gather\*?|split|.*matrix|array)$/;
+
+export function wrapBareMathEnvironments(text: string): string {
+  if (!text.includes("\\begin{")) return text;
+  // Leave already-delimited math and inline code untouched.
+  return text
+    .split(/(`[^`\n]*`|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<![\\$])\$[^$\n]+?\$(?!\$))/g)
+    .map((part, i) => {
+      if (i % 2 === 1 || !part.includes("\\begin{")) return part;
+      return part.replace(BARE_MATH_ENV, (whole, env: string, body: string) => {
+        let fixedBody = body;
+        // If a multi-row environment has no `\\` at all and contains a stray `\ ` row separator
+        // (e.g. `3x + 2y = 16 \ x - y = 2`), restore `\\` so KaTeX stacks the rows cleanly.
+        if (MULTIROW_ENV.test(env) && !body.includes("\\\\") && /(?<!\\)\\[ \t]+(?=[A-Za-z0-9(\-+])/.test(body)) {
+          fixedBody = body.replace(/(?<!\\)\\[ \t]+(?=[A-Za-z0-9(\-+])/g, "\\\\ ");
+        }
+        const rebuilt = `\\begin{${env}}${fixedBody}\\end{${env}}`;
+        return whole.includes("\n") ? `\n$$\n${rebuilt}\n$$\n` : `$$${rebuilt}$$`;
+      });
+    })
+    .join("");
+}
+
 function normalizeMathOutsideFences(text: string): string {
-  const math = closeHalfClosedMath(bareLatexAsMath(latexListsAsMarkdown(plainTextCommands(text))))
+  const math = closeHalfClosedMath(bareLatexAsMath(wrapBareMathEnvironments(latexListsAsMarkdown(plainTextCommands(text)))))
     .replace(/\\\[((?:.|\n)+?)\\\]/g, (_m, body: string, at: number, whole: string) => {
       const line = whole.slice(whole.lastIndexOf("\n", at - 1) + 1, at);
       return `\n${displayBlock(contentIndent(line), body)}\n`;
