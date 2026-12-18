@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../whatsapp-bridge/dist/bridge.cjs": "whatsapp-bridge/bridge.cjs",
+      "../licenses/": "licenses/"
+    }
+  }
+}

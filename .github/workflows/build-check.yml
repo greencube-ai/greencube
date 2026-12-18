@@ -1,0 +1,52 @@
+# A1 — the smallest possible proof that a CLEAN Windows toolchain can build
+# GreenCube's native stack (llama.cpp via llama-cpp-sys-2's CMake build.rs).
+# This exists because the local dev machine's VS/SDK now miscompiles the
+# vision loader; GitHub's windows-latest has a known-good MSVC + Windows SDK.
+# `cargo check` runs build scripts, so it actually compiles the native lib —
+# a real toolchain test, not just a type-check.
+#
+# Runs only when this workflow file changes, or on manual dispatch, so it
+# never fires on every code push (Windows runners bill 2x minutes).
+
+name: build-check
+
+on:
+  workflow_dispatch:
+  push:
+    # Branches only: a release tag has no list of changed files, so the path
+    # filter let it through and this ran on v0.1.47 and failed (it predates
+    # the picture engine the app now needs).
+    branches: ["**"]
+    paths:
+      - ".github/workflows/build-check.yml"
+
+concurrency:
+  group: build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo + native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend deps
+        run: npm install --no-audit --no-fund
+
+      - name: Cargo check (CPU — exercises the native llama.cpp build)
+        run: npm run cargo:check:cpu

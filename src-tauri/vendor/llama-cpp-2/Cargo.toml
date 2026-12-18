@@ -1,0 +1,49 @@
+# GreenCube vendored copy of llama-cpp-2 from utilityai/llama-cpp-rs main 8057364c (9 Dec 2026),
+# with llama.cpp b13129 (79fb307, 9 Dec 2026) in ../llama-cpp-sys-2. Workspace keys written out.
+[package]
+edition = "2021"
+name = "llama-cpp-2"
+version = "0.1.162"
+description = "llama.cpp bindings for Rust"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/utilityai/llama-cpp-rs"
+
+[lib]
+name = "llama_cpp_2"
+path = "src/lib.rs"
+
+[dependencies]
+enumflags2 = "0.7.12"
+llama-cpp-sys-2 = { path = "../llama-cpp-sys-2", version = "0.1.162" }
+thiserror = "2"
+tracing = "0.1"
+tracing-core = "0.1"
+llguidance = { version = "1.7.5", optional = true }
+toktrie = { version = "1.7.5", optional = true }
+
+[features]
+default = ["openmp", "android-shared-stdcxx", "common"]
+common = ["llama-cpp-sys-2/common"]
+cuda = ["llama-cpp-sys-2/cuda"]
+cuda-no-vmm = ["cuda", "llama-cpp-sys-2/cuda-no-vmm"]
+metal = ["llama-cpp-sys-2/metal"]
+dynamic-link = ["llama-cpp-sys-2/dynamic-link"]
+vulkan = ["llama-cpp-sys-2/vulkan"]
+opencl = ["llama-cpp-sys-2/opencl"]
+openmp = ["llama-cpp-sys-2/openmp"]
+webgpu = ["llama-cpp-sys-2/webgpu"]
+static-openmp = ["llama-cpp-sys-2/static-openmp"]
+rocm = ["llama-cpp-sys-2/rocm"]
+mkl = ["llama-cpp-sys-2/mkl"]
+sampler = []
+android-shared-stdcxx = ["llama-cpp-sys-2/shared-stdcxx"]
+android-static-stdcxx = ["llama-cpp-sys-2/static-stdcxx"]
+static-stdcxx = ["llama-cpp-sys-2/static-stdcxx"]
+mtmd = ["llama-cpp-sys-2/mtmd"]
+system-ggml = ["llama-cpp-sys-2/system-ggml"]
+system-ggml-static = ["llama-cpp-sys-2/system-ggml-static"]
+llguidance = ["dep:llguidance", "dep:toktrie"]
+dynamic-backends = ["llama-cpp-sys-2/dynamic-backends"]
+
+[target.'cfg(all(target_os = "macos", any(target_arch = "aarch64", target_arch = "arm64")))'.dependencies]
+llama-cpp-sys-2 = { path = "../llama-cpp-sys-2", version = "0.1.162", features = ["metal"] }

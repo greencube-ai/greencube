@@ -1,0 +1,174 @@
+[package]
+name = "app"
+version = "0.1.54"
+description = "GreenCube - Private local AI desktop app"
+authors = ["GreenCube Team <support@greencube.app>"]
+license = "LicenseRef-GreenCube-EULA"
+repository = "https://github.com/greencube-ai/greencube"
+edition = "2021"
+rust-version = "1.77.2"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[features]
+# Vulkan is an opt-in compile-time feature, NOT default. Building with
+# --features vulkan requires llama-cpp-sys-2's Vulkan shader compiler
+# (vulkan-shaders-gen) to find MSVC's cl.exe via CMake — most easily done
+# from a "Developer Command Prompt for VS" or with Ninja on PATH. Many
+# dev machines don't have that set up, so the dev build defaults to CPU.
+#
+# DXGI-based runtime detection in `hardware::detect_gpu_vram_gb_inner`
+# still picks the right path correctly — when shipped installers are
+# built with --features vulkan in CI (which has the right env), users
+# with discrete GPUs get the Vulkan path automatically, and everyone
+# else falls through to CPU. One distribution-binary for everyone; just
+# build it in CI, not locally.
+default = []
+vulkan = ["llama-cpp-2/vulkan"]
+
+# Dynamic backends (chosen at startup by engine_backends.rs):
+# llama.dll and ggml*.dll beside app.exe, every CPU variant (AVX2/AVX-VNNI/AVX-512/etc.)
+# and Vulkan in engine/, plus downloadable CUDA pack on NVIDIA PCs.
+dynamic-backends = ["vulkan", "llama-cpp-2/dynamic-backends"]
+# Only for .github/workflows/build-cuda-engine.yml (builds ggml-cuda.dll without Vulkan).
+cuda = ["llama-cpp-2/dynamic-backends", "llama-cpp-2/cuda"]
+
+# Computer use — screen capture, synthetic mouse/keyboard input, and UI
+# Automation. OFF by default, and deliberately not shipped.
+#
+# Two reasons, both real:
+#
+# 1. ANTIVIRUS. Injecting keystrokes + capturing the screen + driving other
+#    apps' windows + a registry autostart entry + large downloads is the exact
+#    behavioural fingerprint of a remote-access trojan. Windows Defender's ML
+#    heuristics flagged a GreenCube install as a trojan on a real user's laptop.
+#    COMPUTER_USE_ENABLED = false stops the FEATURE running, but a runtime flag
+#    does nothing about the imports a scanner reads — the only fix is for the
+#    code not to be in the binary.
+# 2. PORTABILITY. enigo's Key enum is platform-specific (no `Insert` on macOS),
+#    so this code alone broke every Mac build.
+#
+# Nothing a user can reach today is lost: the feature is already disabled at
+# runtime. Turn this on to develop computer use; never for a release build.
+computer-use = ["dep:enigo", "dep:windows-capture"]
+
+[lib]
+name = "app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.5.6", features = [] }
+serde_json = "1.0"
+
+[dependencies]
+# Splitting letters from their accents, for reading any Latin alphabet (routing::normalize).
+unicode-normalization = "0.1.25"
+# Audio decode for Gemma's ears: wav/mp3/m4a(aac)/ogg -> PCM f32 for
+# MtmdBitmap::from_audio_data. Pure Rust, no system codecs.
+symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4"] }
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+libc = "0.2"
+tauri = { version = "2.10.3", features = ["tray-icon"] }
+tauri-plugin-log = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+# Native folder picker for the Code workspace's project folders — its dialog
+# already supports creating a new folder from within it, so one "Choose
+# project folder" button covers both "create folder" and "select folder".
+tauri-plugin-dialog = "2"
+anyhow = "1.0"
+# Keep MTMD enabled for vision support. Vulkan is opt-in at the app level
+# because forcing it on Windows pulls in a fragile native shader build.
+llama-cpp-2 = { version = "0.1", features = ["mtmd"] }
+base64 = "0.22"
+encoding_rs = "0.8"
+sysinfo = "0.30"
+reqwest = { version = "0.12", features = ["blocking"] }
+# The computer's time zone for Calendar events (already in the lock through chrono).
+iana-time-zone = "0.1.65"
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+portable-pty = "0.9"
+pdf-extract = "0.12"
+scraper = "0.22"
+# .docx ingestion: unzip the OOXML package + stream-parse word/document.xml.
+zip = { version = "9.5", default-features = false, features = ["deflate"] }
+quick-xml = "0.41"
+png = "0.17"
+enigo = { version = "0.6", optional = true }
+tauri-plugin-single-instance = "2.4.2"
+tauri-plugin-notification = "2.3.3"
+# iCloud Mail (IMAP, app-specific password — Apple offers no OAuth for it).
+imap = "2.4"
+imap-proto = "0.10"
+mail-parser = "0.9"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls"] }
+native-tls = "0.2"
+sha2 = "0.10"
+oxc_allocator = "=0.139.0"
+oxc_parser = "=0.139.0"
+oxc_semantic = "=0.139.0"
+oxc_span = "=0.139.0"
+oxc_diagnostics = "=0.139.0"
+time = { version = "0.3", features = ["local-offset", "formatting", "macros"] }
+
+# Metal is available for both Apple Silicon and Intel Mac targets.
+[target.'cfg(target_os = "macos")'.dependencies]
+llama-cpp-2 = { version = "0.1", features = ["metal"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-capture = { version = "1", optional = true }
+# Registry access for the boot-time autostart entry (HKCU\...\Run).
+winreg = "0.52"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Dependencies must be compiled with optimizations or inference is unusably
+# slow (~1 token/sec). Our own crate stays in fast-recompile dev mode.
+# See llama-cpp-2 docs: "standard debug builds will suffer greatly from the
+# lack of optimisations."
+# debug = false is load-bearing: it makes the native C/C++ deps (llama.cpp)
+# build with NDEBUG + the RELEASE C runtime. The debug CRT (/MDd) fires a
+# deterministic assertion (ucrt osfinfo.cpp:261, fd double-close) inside
+# llama.cpp's vision/mtmd loader on this toolchain - a modal dialog that
+# killed every debug build the moment an image was attached. Release builds
+# never had the bug; this makes dev builds match them.
+[profile.release]
+# Strip debug/unwind symbols and enable thin LTO: smaller app.exe + faster hot loops
+# with fast CI link times and zero runtime behavior change.
+lto = "thin"
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# The probe reaches into `app_lib::uia`, which only exists behind
+# `computer-use`. Without this, a plain `cargo test` or `cargo build` fails on
+# the example alone while every real target compiles — so say what it needs.
+[[example]]
+name = "uia_probe"
+required-features = ["computer-use"]
+
+[patch.crates-io]
+# llama.cpp b13129 (79fb307, 2026-12-09) with llama-cpp-rs main 8057364c (0.1.162, not on crates.io yet):
+# the sys crate packed with its own file list, the wrapper plus set_n_threads/with_no_host. Drop both once a
+# release carries this llama.cpp.
+llama-cpp-sys-2 = { path = "vendor/llama-cpp-sys-2" }
+llama-cpp-2 = { path = "vendor/llama-cpp-2" }

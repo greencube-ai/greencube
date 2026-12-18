@@ -1,0 +1,53 @@
+GreenCube third-party model and software notices
+================================================
+
+GreenCube is developed by Edunexis SL. The model weights and open-source
+libraries listed below are third-party materials and are not owned by
+GreenCube unless expressly stated.
+
+Core open-source runtime libraries
+----------------------------------
+- llama.cpp (MIT License)
+- Tauri (MIT / Apache-2.0 License)
+- Symphonia (MPL-2.0 License)
+
+Apache License 2.0 model families
+---------------------------------
+- Google Gemma 4 E2B, E4B, 12B, 26B-A4B, and 31B
+- Alibaba Cloud Qwen3.5 4B/9B, Qwen3 14B, Qwen4 35B-A3B, Qwen2.5-Coder 32B,
+  and Qwen2.5-VL 3B/7B
+- Thinking Machines Lab Inkling 2 Mini
+- JetBrains Mellum 2 / Mellum 2.1
+- Z-Image Turbo
+- Moondream 2
+
+These materials are distributed under Apache License 2.0. See Apache-2.0.txt
+and the original model repositories linked in GreenCube's Licenses screen.
+Quantized GGUF conversions retain the upstream model license.
+
+Google Gemma Terms of Use
+-------------------------
+- EmbeddingGemma 300M (distributed under the Gemma Terms of Use)
+
+Microsoft Phi-4 Mini Instruct
+-----------------------------
+Copyright (c) Microsoft Corporation.
+Distributed under the MIT License. See MIT-Phi-4.txt.
+
+Meta Llama
+----------
+Built with Llama.
+- Llama 3.1 is licensed under the Llama 3.1 Community License,
+  Copyright © Meta Platforms, Inc. All Rights Reserved.
+- Llama 3.2 is licensed under the Llama 3.2 Community License,
+  Copyright © Meta Platforms, Inc. All Rights Reserved.
+
+Liquid AI LFM2.5 8B A1B
+-----------------------
+Distributed under the LFM Open License v1.0. Commercial use is licensed only
+while the user or legal entity remains below the license's revenue threshold,
+unless a separate license applies. See LFM-Open-License-1.0.txt.
+
+Fonts
+-----
+Geist and Literata are distributed under the SIL Open Font License 1.1.

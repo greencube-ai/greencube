@@ -1,0 +1,237 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { ModelStatus } from "../types";
+import { t } from "../i18n";
+import TurtleMood from "./brand/TurtleMood";
+
+interface UpgradeOffer {
+  newModel: ModelStatus;
+  oldModel: ModelStatus;
+  dismissKey: string;
+}
+
+type Phase = "idle" | "downloading" | "done" | "error";
+
+function formatGb(bytes: number): string {
+  return `${(bytes / (1024 ** 3)).toFixed(1)} GB`;
+}
+
+function inOwnFolder(path: string): boolean {
+  const p = path.replace(/\\/g, "/").toLowerCase();
+  return p.startsWith("c:/models/") || p.includes("/.greencube/models/") || p.includes("/share/greencube/models/");
+}
+
+// Automatic safe model upgrade after an app update unlocks a faster or smarter
+// engine for this PC. Starts downloading & verifying the new model (+ speed
+// helper) automatically in the background while the current model stays usable,
+// then switches and removes the old GGUF to free disk space. Silent when
+// offline, already up to date, or when the user chose "Later".
+export default function ModelUpgradeBanner() {
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [offer, setOffer] = useState<UpgradeOffer | null>(null);
+  const [pct, setPct] = useState(0);
+  const [errMsg, setErrMsg] = useState("");
+  const startedRef = useRef(false);
+
+  async function runUpgrade(candidate: UpgradeOffer) {
+    setOffer(candidate);
+    setPhase("downloading");
+    setPct(0);
+    setErrMsg("");
+    try {
+      await invoke("replace_model", {
+        newModelId: candidate.newModel.id,
+        oldModelId: candidate.oldModel.id,
+      });
+    } catch (err) {
+      setErrMsg(String(err));
+      setPhase("error");
+    }
+  }
+
+  useEffect(() => {
+    if (import.meta.env.VITE_DISABLE_AUTO_UPDATE === "1") return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          if (startedRef.current || cancelled) return;
+          const models = await invoke<ModelStatus[]>("list_models");
+          if (cancelled) return;
+          const chat = models.filter((m) => !m.vision_action && !m.vision_captioner);
+          // Only consider GreenCube-managed models so we never auto-replace a
+          // user's custom model from LM Studio / Ollama / their own folder.
+          const installedOwn = chat.filter(
+            (m) => m.downloaded && !m.id.startsWith("custom:") && inOwnFolder(m.path),
+          );
+          if (installedOwn.length === 0) return;
+
+          const recommended = chat.find((m) => m.recommended);
+          if (!recommended) return;
+
+          let candidate: UpgradeOffer | null = null;
+          if (!recommended.downloaded) {
+            // Hardware tier unlocked a better model (e.g. 6/8/16/24 GB GPU moving to 12B / 35B / 26B).
+            const oldModel = installedOwn[0];
+            const dismissKey = `gc_model_upgrade_dismissed_${recommended.id}_${recommended.filename}`;
+            candidate = { newModel: recommended, oldModel, dismissKey };
+          } else if (recommended.upgrade_available && inOwnFolder(recommended.path)) {
+            // Same model tier, newer verified quant (e.g. old E2B -> faster Q4_K_M).
+            const dismissKey = `gc_model_upgrade_dismissed_${recommended.id}_${recommended.filename}`;
+            candidate = { newModel: recommended, oldModel: recommended, dismissKey };
+          }
+
+          if (!candidate) return;
+          if (localStorage.getItem(candidate.dismissKey) === "1") return;
+          startedRef.current = true;
+          await runUpgrade(candidate);
+        } catch {
+          /* never disrupt startup */
+        }
+      })();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "downloading" || !offer) return;
+    const targetId = offer.newModel.id;
+    const unlistenProgress = listen<{
+      model_id: string;
+      downloaded_bytes: number;
+      total_bytes: number;
+    }>("download-progress", (ev) => {
+      if (ev.payload.model_id !== targetId) return;
+      const p = ev.payload.total_bytes > 0
+        ? Math.min(99, Math.round((ev.payload.downloaded_bytes / ev.payload.total_bytes) * 100))
+        : 0;
+      setPct(p);
+    });
+    const unlistenReplaced = listen<{ model_id: string; freed_bytes: number }>(
+      "model-replaced",
+      (ev) => {
+        if (ev.payload.model_id !== targetId) return;
+        setPct(100);
+        setPhase("done");
+        window.dispatchEvent(new Event("gc-model-changed"));
+      },
+    );
+    const unlistenError = listen<{ model_id: string; error: string }>(
+      "download-error",
+      (ev) => {
+        if (ev.payload.model_id !== targetId) return;
+        setErrMsg(ev.payload.error || t("Download interrupted. Your current model was kept."));
+        setPhase("error");
+      },
+    );
+    return () => {
+      void unlistenProgress.then((u) => u());
+      void unlistenReplaced.then((u) => u());
+      void unlistenError.then((u) => u());
+    };
+  }, [phase, offer]);
+
+  useEffect(() => {
+    if (phase !== "done") return;
+    const tmr = window.setTimeout(() => setPhase("idle"), 9000);
+    return () => window.clearTimeout(tmr);
+  }, [phase]);
+
+  if (phase === "idle" || !offer) return null;
+
+  function dismiss() {
+    if (offer) localStorage.setItem(offer.dismissKey, "1");
+    setPhase("idle");
+  }
+
+  return (
+    <div className="fixed bottom-4 right-4 z-[9990] w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-4 shadow-xl">
+      {phase === "downloading" && (
+        <div className="flex items-start gap-3">
+          <div className="w-10 shrink-0 pt-0.5">
+            <TurtleMood mood="calm" width={40} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[14px] text-ink" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
+                {t("Upgrading to {engine}…", { engine: offer.newModel.display_name })}
+              </span>
+              <span className="text-[12px] font-medium text-[var(--m-sage-deep)]">{pct}%</span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-sunken)]">
+              <div
+                className="h-full rounded-full bg-[var(--m-sage)] transition-all duration-300"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <p className="mt-2 text-[11.5px] leading-snug text-ink-soft">
+              {t(
+                "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.",
+                { size: formatGb(offer.newModel.size_bytes) },
+              )}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {phase === "done" && (
+        <div className="flex items-start gap-3">
+          <div className="w-10 shrink-0 pt-0.5">
+            <TurtleMood mood="calm" width={40} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] text-ink" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
+              {t("Upgraded to {engine}", { engine: offer.newModel.display_name })}
+            </div>
+            <p className="mt-1 text-[12px] leading-snug text-ink-soft">
+              {t("Your new engine is active and the old file was cleaned up to save space.")}
+            </p>
+            <div className="mt-2.5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPhase("idle")}
+                className="rounded-lg border border-[var(--ink-rich)] bg-ink-rich px-3 py-1 text-[12px] font-medium text-white hover:brightness-110 cursor-pointer"
+              >
+                {t("Got it")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {phase === "error" && (
+        <>
+          <div className="text-[14px] text-ink" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
+            {t("Model upgrade paused")}
+          </div>
+          <p className="mt-1 text-[12px] leading-snug text-ink-soft">
+            {errMsg || t("Could not finish downloading. Your current engine is untouched.")}
+          </p>
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={dismiss}
+              className="rounded-lg px-3 py-1.5 text-[12px] text-ink-soft hover:bg-[var(--surface-sunken)] cursor-pointer"
+            >
+              {t("Later")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void runUpgrade(offer)}
+              className="rounded-lg border border-[var(--ink-rich)] bg-ink-rich px-3 py-1.5 text-[12px] font-medium text-white hover:brightness-110 cursor-pointer"
+            >
+              {t("Try again")}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

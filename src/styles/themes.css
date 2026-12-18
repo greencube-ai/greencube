@@ -1,0 +1,78 @@
+/* Themes (18-19 Nov). Plain looks (Light, Dark) are tokens on <html> (themes/themes.ts).
+   Pictures show on the HOME screen only (Hector, 19 Nov): their tokens are scoped to the
+   home view's <main> (main.justify-center.bg-cream) by themes.ts, and this file makes
+   that one view see-through and readable. Every other screen stays opaque and normal.
+   Nothing here applies under Paper. */
+
+/* ---- The picture layer ------------------------------------------------------ */
+.gc-backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.gc-backdrop--inline { position: relative; inset: auto; z-index: auto; }
+.gc-backdrop .gcs-art { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; }
+.gc-backdrop .hero { position: absolute; transform-origin: 0 0; }
+.gc-backdrop .hero > .in { position: absolute; width: 1280px; height: 720px; }
+/* A hero's picture is not cut at the drawing's edge: the cherry tree's canopy ended in a straight line (8 Dec). */
+.gc-backdrop .hero svg { overflow: visible; }
+.gc-wallpaper { position: absolute; inset: 0; background-size: cover; background-position: center; }
+
+/* The app sits above the picture; the sidebar and every screen but home cover it. */
+[data-gc-scene] .gc-app > aside,
+[data-gc-scene] .gc-app > .flex-1 { position: relative; z-index: 1; }
+
+/* ---- The home screen ---------------------------------------------------------- */
+[data-gc-scene] main.justify-center.bg-cream { background-color: transparent; }
+/* A soft calm patch behind the column (greeting, box, status line, water), so small
+   text reads on any picture, including your own photo. No blur: a plain gradient. */
+[data-gc-scene] main.justify-center.bg-cream > .max-w-\[720px\] { position: relative; isolation: isolate; }
+[data-gc-scene] main.justify-center.bg-cream > .max-w-\[720px\]::before {
+  content: "";
+  position: absolute;
+  inset: -56px -110px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(closest-side, var(--gc-veil) 0%, var(--gc-veil) 58%, transparent 100%);
+}
+/* The box floats straight on the picture, so it is near-solid. No backdrop blur: on
+   busy pictures WebView2 drew it as a square box behind the rounded field (18 Nov). */
+[data-gc-scene] main.justify-center .gc-composer { background-color: var(--gc-solid); }
+/* The water counter gets its own little backing: it sat on trees and mountains (19 Nov). */
+[data-gc-scene] main.justify-center .gc-water { background-color: var(--gc-pill); }
+[data-gc-scene] main.justify-center .gc-water:hover { background-color: var(--gc-solid); }
+
+/* ---- Light text on the home screen (night pictures, dark wallpapers) ---------- */
+[data-gc-homedark] main.justify-center .bg-white { background-color: var(--surface-card) !important; }
+[data-gc-homedark] main.justify-center .text-black { color: var(--ink) !important; }
+[data-gc-homedark] main.justify-center .bg-ink-rich.text-white,
+[data-gc-homedark] main.justify-center .bg-ink.text-white,
+[data-gc-homedark] main.justify-center .bg-ink-rich .text-white { color: var(--gc-on-ink) !important; }
+[data-gc-homedark] main.justify-center ::placeholder { color: var(--ink-faint); }
+/* The water drawings are outlined in a fixed dark ink; at night only the water showed,
+   as a blue box (19 Nov). */
+[data-gc-homedark] main.justify-center svg g[stroke="#3A3936"] { stroke: var(--ink); }
+
+/* ---- Plain Dark: light text everywhere ------------------------------------------ */
+[data-gc-dark] .bg-white { background-color: var(--surface-card) !important; }
+[data-gc-dark] .text-black { color: var(--ink) !important; }
+[data-gc-dark] .bg-ink-rich.text-white,
+[data-gc-dark] .bg-ink.text-white,
+[data-gc-dark] .bg-ink-rich .text-white { color: var(--gc-on-ink) !important; }
+[data-gc-dark] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); }
+[data-gc-dark] ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); }
+[data-gc-dark] ::placeholder { color: var(--ink-faint); }
+[data-gc-dark] svg g[stroke="#3A3936"] { stroke: var(--ink); }
+
+/* ---- The picker in Settings ------------------------------------------------- */
+.gc-theme-tile { position: relative; overflow: hidden; border-radius: 12px; aspect-ratio: 16 / 10; border: 1px solid var(--border); cursor: pointer; padding: 0; background: var(--surface-sunken); }
+.gc-theme-tile[aria-pressed="true"] { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.gc-theme-tile .gc-backdrop { position: absolute; inset: 0; }
+.gc-theme-tile > span { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: rgba(253, 250, 243, 0.88); color: #211C17; }
+.gc-theme-tile > .gc-tile-badge { left: auto; right: 6px; top: 6px; bottom: auto; font-size: 13px; line-height: 1; padding: 4px 7px; }
+
+/* ---- Motion: off unless switched on (Hector, 18 Nov: "with motion it's too laggy,
+   at least on this computer"). Settings > You > Theme has the switch (data-gc-motion).
+   Off: nothing in the picture animates at all, and what only makes sense while moving
+   is hidden (the camels' second step, shooting stars, birds crossing, ripples).
+   Picker thumbnails never move. */
+:root:not([data-gc-motion]) .gc-backdrop *,
+.gc-theme-tile .gc-backdrop * { animation: none !important; will-change: auto !important; }
+:root:not([data-gc-motion]) .gc-backdrop :is(.legB, .shoot, .cross, .ripple, .ripple2),
+.gc-theme-tile .gc-backdrop :is(.legB, .shoot, .cross, .ripple, .ripple2) { display: none; }

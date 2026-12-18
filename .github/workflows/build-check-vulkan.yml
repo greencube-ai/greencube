@@ -1,0 +1,51 @@
+# D1 — validate the Vulkan build on CI's clean toolchain. The `vulkan` Cargo
+# feature compiles llama.cpp's Vulkan backend, which needs the Vulkan SDK
+# (headers + glslc shader compiler) and Ninja on the runner. `cargo check`
+# runs the native build.rs, so this is a real compile test, not just types.
+# Fast fail signal before wiring a full Vulkan installer/release.
+
+name: build-check-vulkan
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-check-vulkan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-check-vulkan:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo + native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: vulkan
+
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+
+      - name: Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend deps
+        run: npm install --no-audit --no-fund
+
+      - name: Cargo check (Vulkan feature — compiles the Vulkan backend)
+        run: npm run cargo:check:vulkan

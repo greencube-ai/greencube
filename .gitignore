@@ -1,0 +1,72 @@
+# Rust & Tauri build artifacts
+target/
+src-tauri/target/
+
+# Node
+node_modules/
+.wrangler/
+.wrangler-dist/
+dist/
+whatsapp-bridge/dist/
+src-tauri/sd-engine/
+build/
+.next/
+out/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment Variables
+.env*
+!.env.example
+
+# Secrets & keys
+.secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+src-tauri/*.config.json
+!src-tauri/*.config.example.json
+
+# Editor & IDE
+.vscode/
+.idea/
+.claude/
+*.swp
+*.swo
+
+# Marketing site lives in a separate repo; tracked there, not here
+site/
+
+# Accidental zero-byte files from typos in shell redirects
+greencube@0.1.0
+npm
+tauri
+tash
+
+# Build artifact logs that keep getting committed by accident
+src-tauri/cargo-check.log
+src-tauri/msbuild-all.log
+src-tauri/*.log
+
+# Local diagnostic capture from `tauri dev` runs
+devlog.txt
+
+# Throwaway output from local model/prompt bake-offs and the HTML bench — these
+# are scratch results from probing a change, not source.
+bake*.txt
+src-tauri/html_bench_out/
+
+# The llama.cpp engine staged by scripts/stage-engine.mjs (built, not committed).
+src-tauri/engine/

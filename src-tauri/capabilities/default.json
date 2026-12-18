@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "enables the default permissions",
+  "local": true,
+  "windows": [
+    "main",
+    "operator"
+  ],
+  "permissions": [
+    "main-window-commands",
+    "core:default",
+    "core:webview:allow-create-webview",
+    "core:webview:allow-create-webview-window",
+    "core:webview:allow-set-webview-position",
+    "core:webview:allow-set-webview-size",
+    "core:webview:allow-set-webview-focus",
+    "core:webview:allow-set-webview-auto-resize",
+    "core:webview:allow-webview-show",
+    "core:webview:allow-webview-close",
+    "core:window:allow-set-focus",
+    "updater:default",
+    "process:default",
+    "notification:default",
+    "dialog:allow-open"
+  ]
+}

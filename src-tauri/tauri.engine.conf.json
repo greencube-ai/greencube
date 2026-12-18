@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": {
+      "engine/core/llama.dll": "llama.dll",
+      "engine/core/ggml.dll": "ggml.dll",
+      "engine/core/ggml-base.dll": "ggml-base.dll",
+      "engine/core/llama-common.dll": "llama-common.dll",
+      "engine/backends/": "engine/"
+    }
+  }
+}

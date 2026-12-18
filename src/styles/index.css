@@ -1,0 +1,862 @@
+@import "./tokens.css";
+@import "./fonts.css";
+@import "./themes.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  /* Scrolling past the end of a list must not drag the whole window with
+     it. Without this the app rubber-bands like a web page. */
+  overscroll-behavior: none;
+}
+
+body {
+  background-color: var(--cream);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Hide scrollbars but keep scrolling. Applied to chat-side surfaces only. */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* Minimalist scrollbar everywhere else — thin, subtle, rounded. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(60, 50, 40, 0.18);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(60, 50, 40, 0.32);
+}
+
+/* The home hero sits on pure, silent cream — no gradients, no glow. Calm is
+   the absence of effects, not the addition of them. */
+
+/* Paper grain — the site's signature, lifted verbatim (same 300px fractalNoise
+   tile, same feColorMatrix, same multiply). It's what makes cream read as PAPER
+   rather than as a beige rectangle, and it's the cheapest way for the app to
+   feel like greencube.app.
+ *
+ * The feColorMatrix pushes the turbulence's R channel into RGB and forces alpha
+ * to 1 — OPAQUE grey static. A recipe that instead pins RGB and varies alpha
+ * multiplies out to ~2% and is invisible at any opacity.
+ *
+ * Lower opacity than the site (0.24 → 0.10): a landing page is scanned once,
+ * this is read for hours, and grain over live text is fatigue. Fixed + tiled, so
+ * it never scrolls with content — paper doesn't move. pointer-events:none so it
+ * can never eat a click, and z-index sits under every modal and menu. */
+.gc-grain {
+  position: fixed;
+  inset: 0;
+  /* Over the WHOLE app, exactly as the site does it (its grain sits at z-60 above
+     every section). z-30 was a mistake: Settings, Chats, Licences and the wizard
+     are all `fixed inset-0 z-50`, so they floated ABOVE the grain and were the
+     only screens still made of flat beige — the texture stopped at precisely the
+     surfaces you spend longest reading. The paper is the app, not one layer of
+     it. 90 clears the tour (z-80) and every dialog, and stays under the update
+     banner (z-9999), which is a system message rather than a surface. */
+  z-index: 90;
+  pointer-events: none;
+  /* The site runs 0.24. 0.10 was my own hedge against fatigue and it read as no
+     grain at all — an invisible texture is just a wasted layer. */
+  opacity: 0.25;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.6' numOctaves='5' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Static texture, no motion — nothing to disable. Kept explicit so nobody
+     later "helpfully" animates it. */
+  .gc-grain { opacity: 0.25; }
+}
+
+/* ---- Sidebar icon motion --------------------------------------------------
+   Each rail icon does its OWN thing on hover, matching what it means, instead of
+   the same scale for all: New chat SPINS (a mechanism turning), Search SCANS
+   (the lens looking around), Artifacts POPS (tiles snapping into place), Memory
+   THINKS (a living wobble), Settings' gear TURNS (and keeps turning while you
+   hover). The animation runs on the icon wrapper while its button (.gc-railbtn)
+   is hovered; a transition eases it back out so there's no snap. */
+.gc-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center;
+  will-change: transform;
+  transition: transform 240ms var(--ease-spring);
+}
+
+/* An elastic overshoot — the "whip past and snap back" that makes a move feel
+   springy rather than mechanical-linear. */
+@keyframes gc-ico-spin {          /* New chat: a full 360 whip, overshooting */
+  0%   { transform: rotate(0deg) scale(1); }
+  55%  { transform: rotate(400deg) scale(1.32); }
+  100% { transform: rotate(360deg) scale(1.12); }
+}
+@keyframes gc-ico-scan {          /* Search: the lens ORBITS, hunting — loops */
+  0%   { transform: translate(0, 0) rotate(0deg) scale(1.12); }
+  25%  { transform: translate(2.5px, -2px) rotate(-16deg) scale(1.16); }
+  50%  { transform: translate(2.5px, 2px) rotate(8deg) scale(1.12); }
+  75%  { transform: translate(-2.5px, 2px) rotate(-8deg) scale(1.16); }
+  100% { transform: translate(0, 0) rotate(0deg) scale(1.12); }
+}
+@keyframes gc-ico-pop {           /* Artifacts: a 3D card FLIP */
+  0%   { transform: perspective(240px) rotateY(0deg) scale(1); }
+  55%  { transform: perspective(240px) rotateY(220deg) scale(1.18); }
+  100% { transform: perspective(240px) rotateY(360deg) scale(1.12); }
+}
+@keyframes gc-ico-think {         /* Memory: the brain pulses and LIGHTS UP */
+  0%   { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 0 transparent); }
+  35%  { transform: scale(1.24) rotate(-7deg); filter: drop-shadow(0 0 7px var(--accent-tint-strong)); }
+  65%  { transform: scale(1.06) rotate(6deg);  filter: drop-shadow(0 0 3px var(--accent-tint-strong)); }
+  100% { transform: scale(1.14) rotate(0deg);  filter: drop-shadow(0 0 5px var(--accent-tint-strong)); }
+}
+@keyframes gc-ico-gear {          /* Settings: the gear keeps turning */
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+/* Memory: the sparkle slowly DISMANTLES and reassembles. The big star folds
+   inward and turns while the two twinkles drift off and fade, then everything
+   settles back. Deliberately slow (1.4s, ease-in-out) — calm, not snappy. */
+.spk { transform-box: fill-box; transform-origin: center; }
+@keyframes spk-main { 0%,100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(90deg) scale(0.62); } }
+@keyframes spk-a { 0%,100% { transform: translate(0,0) rotate(0); opacity: 1; } 50% { transform: translate(4px,-4px) rotate(60deg); opacity: 0.35; } }
+@keyframes spk-b { 0%,100% { transform: translate(0,0) rotate(0); opacity: 1; } 50% { transform: translate(-4px,4px) rotate(60deg); opacity: 0.35; } }
+/* Each section wears its own pastel from the site (tokens.css --m-*): a soft
+   tint behind it on hover and while open, the deep shade on its icon. */
+.gc-tinted:hover,
+.gc-tinted[data-active="true"] {
+  background: color-mix(in srgb, var(--tint) 24%, transparent);
+  color: var(--tint-deep);
+}
+.gc-tinted[data-active="true"] { font-weight: 500; }
+.gc-tinted:hover .gc-ico,
+.gc-tinted[data-active="true"] .gc-ico { color: var(--tint-deep); }
+
+/* A soft pastel glow behind a screen's big heading, like the circles on the
+   site's cards. Decoration only: it never changes the layout. */
+.gc-halo { position: relative; isolation: isolate; }
+.gc-halo::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 220px;
+  height: 120px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--tint) 34%, transparent), transparent);
+  filter: blur(6px);
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* A card in chat (study guide, quiz, deck…) wears its kind's pastel: a soft
+   wash over the cream card and a coloured icon tile. */
+.gc-artifact-card {
+  background: linear-gradient(100deg, color-mix(in srgb, var(--tint) 14%, var(--surface-card)) 0%, var(--surface-card) 55%);
+}
+.gc-artifact-icon {
+  background: color-mix(in srgb, var(--tint) 32%, transparent);
+  color: var(--tint-deep);
+}
+
+/* A stronger glow, where the heading is the whole first screen (Images). */
+.gc-halo--bold::before {
+  width: 300px;
+  height: 160px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--tint) 58%, transparent), transparent);
+  filter: blur(4px);
+}
+
+/* Images wears its own pastel, tangerine, the way Chat wears sage: every
+   accent on the screen (progress, links, the size menu) follows it. */
+.gc-images-theme {
+  --accent: var(--m-tangerine-deep);
+  --accent-strong: #8F3C21;
+  --accent-ink: #7A331C;
+  --accent-tint: color-mix(in srgb, var(--m-tangerine) 18%, transparent);
+  --accent-tint-strong: color-mix(in srgb, var(--m-tangerine) 30%, transparent);
+}
+.gc-image-composer {
+  background: color-mix(in srgb, var(--m-tangerine) 9%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--m-tangerine) 38%, var(--border));
+}
+.gc-image-composer:focus-within {
+  border-color: var(--m-tangerine);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--m-tangerine) 22%, transparent), var(--shadow-xs);
+}
+
+.gc-railbtn:hover .spk-main { animation: spk-main 1400ms ease-in-out; }
+.gc-railbtn:hover .spk-a    { animation: spk-a 1400ms ease-in-out; }
+.gc-railbtn:hover .spk-b    { animation: spk-b 1400ms ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  .gc-railbtn:hover .spk-main, .gc-railbtn:hover .spk-a, .gc-railbtn:hover .spk-b { animation: none; }
+}
+
+/* Artifacts: the four tiles scatter out and snap back into the grid, rippling
+   corner to corner. Each <rect> in GridIcon carries one of these classes; SVG
+   needs transform-box so each square rotates/moves about its own centre. */
+.gq { transform-box: fill-box; transform-origin: center; }
+@keyframes gq-tl { 0%,100% { transform: translate(0,0) rotate(0); } 45% { transform: translate(-2.6px,-2.6px) rotate(-14deg); } }
+@keyframes gq-tr { 0%,100% { transform: translate(0,0) rotate(0); } 45% { transform: translate(2.6px,-2.6px) rotate(14deg); } }
+@keyframes gq-br { 0%,100% { transform: translate(0,0) rotate(0); } 45% { transform: translate(2.6px,2.6px) rotate(-14deg); } }
+@keyframes gq-bl { 0%,100% { transform: translate(0,0) rotate(0); } 45% { transform: translate(-2.6px,2.6px) rotate(14deg); } }
+.gc-railbtn:hover .gq-tl { animation: gq-tl 620ms var(--ease-spring); }
+.gc-railbtn:hover .gq-tr { animation: gq-tr 620ms var(--ease-spring) 60ms; }
+.gc-railbtn:hover .gq-br { animation: gq-br 620ms var(--ease-spring) 120ms; }
+.gc-railbtn:hover .gq-bl { animation: gq-bl 620ms var(--ease-spring) 180ms; }
+@media (prefers-reduced-motion: reduce) {
+  .gc-railbtn:hover .gq-tl, .gc-railbtn:hover .gq-tr,
+  .gc-railbtn:hover .gq-br, .gc-railbtn:hover .gq-bl { animation: none; }
+}
+
+/* Elastic easing for the one-shots — the springy overshoot. */
+.gc-railbtn:hover .gc-ico--spin  { animation: gc-ico-spin 560ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards; }
+.gc-railbtn:hover .gc-ico--pop   { animation: gc-ico-pop 620ms cubic-bezier(0.34, 1.4, 0.64, 1) forwards; }
+/* Search hunts and Settings turns — both keep going the whole time you hover. */
+.gc-railbtn:hover .gc-ico--scan  { animation: gc-ico-scan 1.1s ease-in-out infinite; }
+/* Settings does not spin (Hector, 2026-10-05). */
+
+/* A firm press on click — the mechanism giving way, then springing back. */
+.gc-railbtn:active .gc-ico {
+  transform: scale(0.82) rotate(-6deg);
+  transition: transform 90ms ease-out;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gc-railbtn:hover .gc-ico,
+  .gc-railbtn:active .gc-ico { animation: none; transform: none; }
+}
+
+/* The send button pops awake the moment the message becomes sendable — a small
+   "ready when you are" that draws the eye to send without nagging. */
+@keyframes gc-send-ready {
+  0%   { transform: scale(0.72); }
+  55%  { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+.gc-send-pop { animation: gc-send-ready 360ms var(--ease-spring); }
+@media (prefers-reduced-motion: reduce) {
+  .gc-send-pop { animation: none; }
+}
+
+/* Spring transition convenience. */
+.transition-spring {
+  transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+  transition-timing-function: var(--ease-spring);
+  transition-duration: var(--duration-base);
+}
+
+/* Barely-there entry motion — content settles in softly instead of popping.
+   Used on screens/cards that mount (gates, panels, first-run). Honors the
+   user's reduced-motion preference. */
+@keyframes gc-fade-up {
+  from { opacity: 0; transform: translateY(7px); }
+  to   { opacity: 1; transform: none; }
+}
+/* Tiny word swap for state labels (Offline ⇄ Online). */
+@keyframes gc-swap {
+  from { opacity: 0; transform: translateY(3px); }
+  to   { opacity: 1; transform: none; }
+}
+.animate-swap { animation: gc-swap 240ms var(--ease-out-soft) both; }
+
+/* Deleted chat rows slide out and fold shut instead of vanishing. */
+@keyframes gc-row-out {
+  0%   { opacity: 1; transform: none; max-height: 44px; }
+  55%  { opacity: 0; transform: translateX(-18px) scale(0.97); max-height: 44px; }
+  100% { opacity: 0; transform: translateX(-18px) scale(0.97); max-height: 0; padding-top: 0; padding-bottom: 0; }
+}
+.animate-row-out {
+  overflow: hidden;
+  pointer-events: none;
+  animation: gc-row-out 420ms var(--ease-out-soft) both;
+}
+
+/* The Think dot pops awake — overshoots, then settles. */
+@keyframes gc-pop {
+  0%   { transform: scale(0); }
+  55%  { transform: scale(1.7); }
+  100% { transform: scale(1); }
+}
+.animate-pop { animation: gc-pop 340ms var(--ease-spring) both; }
+
+/* The artifact canvas GLIDES in from the right rather than snapping open — it
+   should feel unhurried but quick, like it settles into place. Slide + fade
+   together; a soft ease-out so it starts with confidence and eases to rest.
+   Transform/opacity only (GPU), so it never fights the panel's iframe or the
+   one-time chat reflow. Replays on every open because the panel remounts
+   (keyed on the artifact). */
+@keyframes gc-canvas-in {
+  from { opacity: 0; transform: translateX(42px); }
+  to   { opacity: 1; transform: none; }
+}
+.animate-canvas-in {
+  animation: gc-canvas-in 440ms var(--ease-out-soft) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-swap,
+  .animate-row-out,
+  .animate-pop,
+  .animate-canvas-in { animation: none; }
+}
+
+/* Onboarding tour — the spotlight ring breathes gently so a static
+   highlight still reads as "look here" without stealing focus. */
+@keyframes gc-tour-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.animate-tour-pulse { animation: gc-tour-pulse 1.8s var(--ease-out-soft) infinite; }
+/* The intro cube breathing while it talks. Small on purpose: it should read as
+   alive, not as a bouncing advert. */
+@keyframes gc-cube-bob {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
+}
+.animate-cube-bob { animation: gc-cube-bob 2.6s var(--ease-out-soft) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-tour-pulse,
+  .animate-cube-bob { animation: none; }
+}
+@keyframes gc-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.animate-fade-up { animation: gc-fade-up var(--duration-slow) var(--ease-out-soft) both; }
+.animate-fade-in { animation: gc-fade-in var(--duration-slower) var(--ease-out-soft) both; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-fade-in { animation: none; }
+  /* Staggered entrances are set inline (each card needs its own delay), so the
+     class rules above never reach them. Someone who asked the OS for less
+     motion must not get an exception because of how we happened to author it. */
+  [style*="gc-fade-up"] { animation: none !important; }
+}
+
+/* ---- Workbench motion ---------------------------------------------------
+   Four jobs only, each one explaining a state change rather than decorating
+   it: a view settling in when you switch tabs, a list dealing itself out so
+   you can see how many things arrived, a badge breathing only while work is
+   genuinely running, and a modal arriving out of its own backdrop. Anything
+   that would move while nothing is happening was left out on purpose. */
+
+@keyframes gc-wb-view {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+.animate-wb-view { animation: gc-wb-view var(--duration-slow) var(--ease-out-soft) both; }
+
+/* Set --wb-i on each child to deal the list out in order. Capped by the
+   caller (see STAGGER_CAP) so a 40-row list never waits two seconds. */
+@keyframes gc-wb-item {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+.animate-wb-item {
+  animation: gc-wb-item var(--duration-slow) var(--ease-out-soft) both;
+  animation-delay: calc(var(--wb-i, 0) * 45ms);
+}
+
+/* The halo behind a status dot, and only while that row is really working —
+   a static dot can't tell "running" apart from "idle but green". */
+@keyframes gc-wb-breathe {
+  0%, 100% { opacity: 0.85; transform: scale(1); }
+  50%      { opacity: 0.35; transform: scale(1.45); }
+}
+.animate-wb-breathe { animation: gc-wb-breathe 1.9s var(--ease-out-soft) infinite; }
+
+/* Indeterminate hairline along the top of a card whose job is in flight. */
+@keyframes gc-wb-sweep {
+  from { transform: translateX(-110%); }
+  to   { transform: translateX(360%); }
+}
+.animate-wb-sweep { animation: gc-wb-sweep 1.7s var(--ease-out-soft) infinite; }
+
+@keyframes gc-wb-panel {
+  from { opacity: 0; transform: translateY(12px) scale(0.976); }
+  to   { opacity: 1; transform: none; }
+}
+.animate-wb-panel { animation: gc-wb-panel var(--duration-base) var(--ease-spring) both; }
+.animate-wb-scrim { animation: gc-fade-in var(--duration-fast) var(--ease-out-soft) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-wb-view,
+  .animate-wb-item,
+  .animate-wb-panel,
+  .animate-wb-scrim,
+  .animate-wb-breathe,
+  .animate-wb-sweep { animation: none; }
+}
+
+/* ---- Rendered assistant markdown (.gc-md) -------------------------------
+   Replaces the old raw-text dump so **bold**, tables, lists, headings, code,
+   and $math$ render properly. Inline vs block code is distinguished in CSS
+   (code vs pre>code) so it's robust across react-markdown versions. */
+/* Reading comfort (2026-10-05, Hector: "easy to read is one of the most
+   important things"). Set against ChatGPT and Claude (about 16px, line height
+   up to 1.75) and the reading research (16px minimum, 1.5-1.7 line height,
+   real space between paragraphs): 15px with half-line paragraph gaps was
+   smaller and tighter than all of them. Headings now look like headings, in
+   the site's serif, so a long answer can be skimmed by its shape. */
+.gc-md {
+  color: var(--ink-reading);
+  font-size: 16px;
+  line-height: 1.7;
+  word-break: break-word;
+  text-rendering: optimizeLegibility;
+}
+.gc-md > :first-child { margin-top: 0; }
+.gc-md > :last-child { margin-bottom: 0; }
+.gc-md p { margin: 0 0 0.85em; }
+.gc-md h1, .gc-md h2, .gc-md h3, .gc-md h4 {
+  color: var(--ink);
+  line-height: 1.3;
+  margin: 1.5em 0 0.5em;
+}
+.gc-md h1, .gc-md h2 {
+  font-family: var(--serif);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.gc-md h1 { font-size: 1.6em; }
+.gc-md h2 { font-size: 1.38em; }
+.gc-md h3 { font-size: 1.08em; font-weight: 600; }
+.gc-md h4 { font-size: 1em; font-weight: 600; color: var(--ink-soft); }
+.gc-md h1 + p, .gc-md h2 + p, .gc-md h3 + p, .gc-md h4 + p { margin-top: 0; }
+.gc-md ul, .gc-md ol { margin: 0 0 0.85em; padding-left: 1.35em; }
+.gc-md ul { list-style: disc; }
+.gc-md ol { list-style: decimal; }
+.gc-md li { margin: 0.35em 0; padding-left: 0.2em; }
+.gc-md li::marker { color: var(--ink-faint); }
+.gc-md ol > li::marker { font-weight: 600; font-variant-numeric: tabular-nums; }
+.gc-md li > p { margin: 0 0 0.35em; }
+.gc-md li > ul, .gc-md li > ol { margin: 0.3em 0 0.2em; }
+.gc-md a { color: var(--ink-rich); text-decoration: underline; text-underline-offset: 2px; }
+.gc-md a.gc-citation-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.55em;
+  height: 1.55em;
+  margin: 0 0.08em;
+  padding: 0 0.38em;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: var(--surface-warm);
+  color: var(--ink-soft);
+  font-size: 0.72em;
+  font-weight: 650;
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: 0.12em;
+  transition: border-color var(--duration-fast), background var(--duration-fast), color var(--duration-fast), transform var(--duration-fast);
+}
+.gc-md a.gc-citation-link:hover {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  transform: translateY(-1px);
+}
+.gc-sources {
+  margin-top: 1.05rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--hairline);
+}
+.gc-sources-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.55rem;
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.gc-sources-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.2rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  color: var(--ink-faint);
+  font-size: 0.62rem;
+  line-height: 1;
+}
+.gc-sources-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.45rem;
+}
+.gc-md a.gc-source-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.62rem 0.68rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  color: var(--ink);
+  text-decoration: none;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--duration-fast), background var(--duration-fast), transform var(--duration-fast), box-shadow var(--duration-fast);
+}
+.gc-md a.gc-source-card:hover {
+  border-color: var(--hairline-strong);
+  background: var(--surface-warm);
+  color: var(--ink);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+.gc-md a.gc-citation-link:focus-visible,
+.gc-md a.gc-source-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.gc-source-number {
+  display: inline-flex;
+  width: 1.55rem;
+  height: 1.55rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.48rem;
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.gc-source-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+.gc-source-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 0.73rem;
+  font-weight: 570;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.gc-source-host {
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 0.63rem;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gc-source-arrow {
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  transition: color var(--duration-fast), transform var(--duration-fast);
+}
+.gc-source-card:hover .gc-source-arrow {
+  color: var(--accent-ink);
+  transform: translate(1px, -1px);
+}
+@media (max-width: 520px) {
+  .gc-sources-grid { grid-template-columns: 1fr; }
+}
+.gc-md strong { font-weight: 600; color: var(--ink); }
+.gc-md hr { border: 0; border-top: 1px solid var(--divider); margin: 1.6em 0; }
+.gc-md blockquote {
+  margin: 0 0 0.85em;
+  padding: 0.6em 0.95em;
+  border-left: 3px solid var(--m-sage);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: color-mix(in srgb, var(--m-sage) 10%, transparent);
+  color: var(--ink-soft);
+}
+.gc-md blockquote > :last-child { margin-bottom: 0; }
+
+/* Soft breathing dot — recording indicator, background-generation dot.
+   (Both referenced this by name; the keyframe never existed until now.) */
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+/* Shimmering status text — a soft light sweep across the word while the model
+   works, the way Claude animates "Thinking…". No box, just living type. */
+.gc-shimmer {
+  /* A bright band travels through the letters — the motion IS the indicator.
+     Padding-free and inline-block so descenders never clip.
+
+     The band tile is sized in em, NOT in %, and the keyframes travel exactly one
+     tile. Percentages here resolve against (element width - background width), so
+     a % tile made the sweep distance scale with the LABEL'S WIDTH while the
+     duration stayed 1.6s: "Thinking…" crawled, "Reading your documents — section
+     3 of 12" raced, and the speed lurched whenever the text changed mid-stream. An
+     em tile is tied to the font, so every label sweeps at the same speed, and
+     moving by exactly one tile keeps the loop seamless at any width. */
+  display: inline-block;
+  background-image: linear-gradient(
+    100deg,
+    var(--ink-faint) 20%,
+    var(--ink-faint) 38%,
+    var(--ink) 50%,
+    var(--ink-faint) 62%,
+    var(--ink-faint) 80%
+  );
+  background-size: 8em 100%;
+  background-repeat: repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: gc-shimmer 1.6s linear infinite;
+}
+@keyframes gc-shimmer {
+  0% { background-position: 8em 0; }
+  100% { background-position: 0 0; }
+}
+/* Shimmer for dark surfaces (the live code editor header). */
+.gc-shimmer-dark {
+  /* Shares the gc-shimmer keyframes, so it must share the em tile too — see the
+     width-independence note above. */
+  display: inline-block;
+  background-image: linear-gradient(
+    100deg,
+    rgba(255,255,255,0.45) 20%,
+    rgba(255,255,255,0.45) 38%,
+    rgba(255,255,255,0.95) 50%,
+    rgba(255,255,255,0.45) 62%,
+    rgba(255,255,255,0.45) 80%
+  );
+  background-size: 8em 100%;
+  background-repeat: repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: gc-shimmer 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gc-shimmer-dark { animation: none; color: rgba(255,255,255,0.8); -webkit-text-fill-color: currentColor; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gc-shimmer { animation: none; color: var(--ink-soft); background: none; -webkit-text-fill-color: currentColor; }
+}
+/* Inline code */
+.gc-md code {
+  font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--chip-warm);
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-sm);
+  padding: 0.1em 0.35em;
+}
+/* Block code: container styled, inner code reset (overrides inline rules) */
+.gc-md pre {
+  margin: 0.6em 0;
+  padding: 0.8em 1em;
+  background: var(--surface-warm);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  overflow-x: auto;
+}
+.gc-md pre code {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  font-size: 0.86em;
+  line-height: 1.5;
+}
+/* Copy button at the top right of a code box (Hector, 2026-11-05). */
+.gc-md .gc-code-block { position: relative; }
+.gc-md .gc-code-copy {
+  position: absolute; top: 6px; right: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border: 0; border-radius: 7px; cursor: pointer;
+  background: var(--surface-sunken); color: var(--ink-soft);
+  opacity: 0.7; transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.gc-md .gc-code-block:hover .gc-code-copy, .gc-md .gc-code-copy:focus-visible { opacity: 1; }
+.gc-md .gc-code-copy:hover, .gc-md .gc-code-copy.is-copied { background: var(--accent-tint); color: var(--accent-strong); }
+
+/* GFM tables */
+.gc-md table {
+  /* As wide as its cells, up to the column: a narrow table in a full-width frame
+     left the frame empty on the right (Punnett square, 2026-11-05). */
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.2em 0 1em;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: 0.93em;
+  line-height: 1.5;
+  display: block;
+  overflow-x: auto;
+}
+/* Whole words in cells: the reading text's break-word let a narrow table split them,
+   "Mar gin Typ e" with the drawing open beside it (graders, 2026-11-05). The table
+   scrolls sideways instead. */
+.gc-md th, .gc-md td {
+  word-break: normal;
+  overflow-wrap: break-word;
+  padding: 0.55em 0.8em;
+  border-bottom: 1px solid var(--divider);
+  text-align: left;
+  vertical-align: top;
+}
+.gc-md tr > :not(:last-child) { border-right: 1px solid var(--divider); }
+.gc-md tbody tr:last-child > * { border-bottom: 0; }
+.gc-md tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-sunken) 55%, transparent); }
+.gc-md thead th {
+  background: var(--surface-sunken);
+  color: var(--ink);
+  font-weight: 600;
+}
+/* Math: let block formulas breathe, keep inline tight */
+/* Room inside the box: it scrolls sideways, and overflow-y: hidden cut the tops of tall
+   letters and exponents ("b^{A+B}", Hector 2026-11-04). */
+.gc-md .katex-display { margin: 0.35em 0; padding: 0.35em 0.15em; overflow-x: auto; overflow-y: hidden; }
+.gc-md .katex { font-size: 1.04em; }
+
+/* ---- A document as a page (.gc-doc) -------------------------------------
+   Documents read like a page in the slides' looks (Hector, 2026-10-16: they
+   looked bare). The page sets --doc-* from the chosen theme; the chat's own
+   .gc-md rules stay, recoloured and given a page's rhythm. */
+.gc-doc .gc-md { color: var(--doc-ink); font-size: 15.5px; line-height: 1.75; font-family: var(--doc-body, inherit); }
+.gc-doc .gc-md h1, .gc-doc .gc-md h2, .gc-doc .gc-md h3, .gc-doc .gc-md h4 {
+  color: var(--doc-accent-deep);
+  font-family: var(--doc-heading, var(--serif));
+}
+.gc-doc .gc-md h2 {
+  font-size: 1.32em;
+  padding-bottom: 0.25em;
+  border-bottom: 2px solid color-mix(in srgb, var(--doc-accent) 45%, transparent);
+}
+.gc-doc .gc-md h3 { font-weight: 600; font-family: var(--doc-subheading, inherit); }
+.gc-doc .gc-md strong { color: var(--doc-ink); }
+.gc-doc .gc-md li::marker { color: var(--doc-accent-deep); }
+.gc-doc .gc-md a { color: var(--doc-accent-deep); }
+.gc-doc .gc-md blockquote {
+  border-left: 3px solid var(--doc-accent);
+  background: color-mix(in srgb, var(--doc-accent) 12%, transparent);
+  color: var(--doc-ink);
+  border-radius: 0 8px 8px 0;
+}
+.gc-doc .gc-md table { border-color: color-mix(in srgb, var(--doc-soft) 35%, transparent); }
+.gc-doc .gc-md thead th {
+  background: color-mix(in srgb, var(--doc-accent) 28%, transparent);
+  color: var(--doc-ink);
+}
+.gc-doc .gc-md hr { border-top-color: color-mix(in srgb, var(--doc-accent) 50%, transparent); }
+
+/* First-run turtle moods (TurtleMood.tsx): a wave hello, three dots while we wait. */
+.gc-turtle-wave { transform-box: fill-box; transform-origin: 20% 90%; animation: gc-turtle-wave 1.6s ease-in-out infinite; }
+@keyframes gc-turtle-wave { 0%, 100% { transform: rotate(0deg); } 25% { transform: rotate(-22deg); } 50% { transform: rotate(4deg); } 75% { transform: rotate(-18deg); } }
+.gc-wait-dots span { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--m-sage); margin: 0 2px; animation: gc-wait-dot 1.2s infinite; }
+.gc-wait-dots span:nth-child(2) { animation-delay: .2s; }
+.gc-wait-dots span:nth-child(3) { animation-delay: .4s; }
+@keyframes gc-wait-dot { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .gc-turtle-wave, .gc-wait-dots span { animation: none; }
+}
+
+/* The running turtle (TurtleRunner.tsx). Legs, flipper and a small trot; speed
+   lines behind. Stands still when not running or with reduced motion. */
+.gc-runner .gc-runner-legA, .gc-runner .gc-runner-legB, .gc-runner .gc-runner-arm,
+.gc-runner .gc-runner-body, .gc-runner .gc-runner-sp { transform-box: fill-box; transform-origin: center; }
+.gc-runner .gc-runner-sp { opacity: 0; }
+.gc-runner-go .gc-runner-legA { animation: gc-run-leg .34s linear infinite; }
+.gc-runner-go .gc-runner-legB { animation: gc-run-leg .34s linear infinite; animation-delay: -.17s; }
+.gc-runner-go .gc-runner-arm { animation: gc-run-arm .34s ease-in-out infinite; }
+.gc-runner-go .gc-runner-body { animation: gc-run-trot .17s ease-in-out infinite; }
+.gc-runner-go .gc-runner-sp { animation: gc-run-sp .5s linear infinite; }
+.gc-runner-go .gc-runner-sp:nth-child(2) { animation-delay: -.17s; }
+.gc-runner-go .gc-runner-sp:nth-child(3) { animation-delay: -.34s; }
+@keyframes gc-run-leg { 0% { transform: translate(-8px,0); } 50% { transform: translate(8px,0); } 70% { transform: translate(3px,-5px); } 90% { transform: translate(-5px,-3px); } 100% { transform: translate(-8px,0); } }
+@keyframes gc-run-arm { 0%, 100% { transform: rotate(-10deg); } 50% { transform: rotate(-60deg); } }
+@keyframes gc-run-trot { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+@keyframes gc-run-sp { 0% { opacity: 0; transform: translateX(6px); } 30% { opacity: .9; } 100% { opacity: 0; transform: translateX(-10px); } }
+@media (prefers-reduced-motion: reduce) {
+  .gc-runner-go .gc-runner-legA, .gc-runner-go .gc-runner-legB, .gc-runner-go .gc-runner-arm,
+  .gc-runner-go .gc-runner-body, .gc-runner-go .gc-runner-sp { animation: none; }
+}
+
+/* The sleeping turtle's Zs (TurtleSleeping.tsx), drifting up and fading. */
+.gc-z { position: absolute; left: 62%; top: 0; font-family: var(--serif); color: var(--m-wisteria-deep); font-size: 15px; opacity: 0; animation: gc-z 2.4s ease-out infinite; pointer-events: none; }
+.gc-z-b { animation-delay: .8s; font-size: 12px; }
+.gc-z-c { animation-delay: 1.6s; font-size: 10px; }
+@keyframes gc-z { 0% { opacity: 0; transform: translate(0, 0); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(16px, -26px); } }
+@media (prefers-reduced-motion: reduce) { .gc-z { animation: none; opacity: .7; } .gc-z-b, .gc-z-c { display: none; } }
+
+/* The update present (update/Present.tsx): shakes now and then while it
+   downloads, the bow wiggles; when ready the lid pops off and sparkles burst. */
+.gc-gift-shake { animation: gc-gift-shake 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 90%; }
+@keyframes gc-gift-shake { 0%, 62%, 100% { transform: rotate(0); } 66% { transform: rotate(-6deg); } 70% { transform: rotate(5deg); } 74% { transform: rotate(-4deg); } 78% { transform: rotate(3deg); } 82% { transform: rotate(0); } }
+.gc-gift-bow { transform-box: fill-box; transform-origin: 50% 100%; animation: gc-gift-bow 1.1s ease-in-out infinite alternate; }
+@keyframes gc-gift-bow { from { transform: scaleX(1); } to { transform: scaleX(.86) translateY(1px); } }
+.gc-gift-lid { transform-box: view-box; transform-origin: 50px 41px; animation: gc-gift-lid .8s cubic-bezier(.3,1.6,.5,1) .35s both; }
+@keyframes gc-gift-lid { 0% { transform: none; } 30% { transform: translate(0,-4px) rotate(2deg); } 100% { transform: translate(4px,-22px) rotate(-14deg); } }
+.gc-gift-sparks { transform-box: view-box; transform-origin: 50px 40px; animation: gc-gift-sparks .7s ease-out .75s both; }
+@keyframes gc-gift-sparks { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .gc-gift-shake, .gc-gift-bow { animation: none; }
+  .gc-gift-lid { animation: none; transform: translate(4px,-22px) rotate(-14deg); }
+  .gc-gift-sparks { animation: none; }
+}
+
+/* The painter turtle (design 08): the brush arm dabs while a picture is drawn. */
+.gc-brush {
+  transform-box: fill-box;
+  transform-origin: 10% 85%; /* the shoulder */
+  animation: gc-brush 1.1s ease-in-out infinite;
+}
+@keyframes gc-brush {
+  0%, 100% { transform: rotate(0deg); }
+  40% { transform: rotate(-9deg); }
+  60% { transform: rotate(4deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gc-brush { animation: none; }
+}
+/* Quiz answers (Hector, 2026-11-10: "when you're right or wrong you don't even know"):
+   right pops green, wrong shakes red, the explanation slides in. */
+@keyframes gc-quiz-pop { 0% { transform: scale(1); } 40% { transform: scale(1.04); } 100% { transform: scale(1); } }
+@keyframes gc-quiz-shake { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
+@keyframes gc-quiz-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+.gc-quiz-pop { animation: gc-quiz-pop 320ms cubic-bezier(.2,.8,.2,1); }
+.gc-quiz-shake { animation: gc-quiz-shake 380ms ease-in-out; }
+.gc-quiz-in { animation: gc-quiz-in 240ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .gc-quiz-pop, .gc-quiz-shake, .gc-quiz-in { animation: none; } }

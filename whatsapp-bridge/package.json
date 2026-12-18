@@ -1,0 +1,13 @@
+{
+  "name": "greencube-whatsapp-bridge",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Standalone Node process GreenCube spawns to link a personal WhatsApp number (QR, multi-device) and relay messages to the Rust backend over stdio. Kept as its own package rather than a dependency of the main app so the WhatsApp protocol library never ends up in the Vite/frontend bundle.",
+  "main": "bridge.mjs",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc13",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.4"
+  }
+}

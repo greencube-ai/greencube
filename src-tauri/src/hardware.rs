@@ -1,0 +1,952 @@
+use std::path::PathBuf;
+use crate::no_window::NoConsoleWindow;
+use std::sync::OnceLock;
+
+use sysinfo::System;
+
+use crate::models::{self, ModelEntry};
+
+const BYTES_PER_GIB: u64 = 1024 * 1024 * 1024;
+
+#[cfg(windows)]
+#[repr(C)]
+struct SystemPowerStatus {
+    ac_line_status: u8,
+    battery_flag: u8,
+    battery_life_percent: u8,
+    system_status_flag: u8,
+    battery_life_time: u32,
+    battery_full_life_time: u32,
+}
+
+#[cfg(windows)]
+#[link(name = "Kernel32")]
+unsafe extern "system" {
+    fn GetSystemPowerStatus(system_power_status: *mut SystemPowerStatus) -> i32;
+    fn GetPhysicallyInstalledSystemMemory(total_memory_in_kilobytes: *mut u64) -> i32;
+}
+
+/// The memory the machine was sold with, in bytes. What the system reports as
+/// its total leaves out what the firmware set aside, mostly for a built-in
+/// graphics chip: a friend's 16 GB desktop read as 14 GB because its AMD chip
+/// keeps 2 GB (2026-10-01), which fell under the 8-12 GB line and cost it
+/// Gemma E4B, the engine choice and the Bloom tier. The machine's CLASS is what
+/// was installed; what an engine can actually use is still read from free
+/// memory wherever it is loaded.
+#[cfg(windows)]
+fn installed_memory_bytes() -> Option<u64> {
+    let mut kilobytes = 0u64;
+    // SAFETY: one out-parameter, owned here, written by the call.
+    let ok = unsafe { GetPhysicallyInstalledSystemMemory(&mut kilobytes) };
+    (ok != 0 && kilobytes > 0).then(|| kilobytes * 1024)
+}
+
+#[cfg(not(windows))]
+fn installed_memory_bytes() -> Option<u64> {
+    None
+}
+
+/// What the system reports as its total, in GB: installed memory minus what
+/// the firmware set aside. For the startup report, beside the installed size.
+pub fn usable_total_ram_gb() -> u64 {
+    let mut sys = System::new();
+    sys.refresh_memory();
+    normalize_total_ram_gb(sys.total_memory())
+}
+
+/// The machine's size class in GB: installed memory where the system can say,
+/// never less than what it reports as usable.
+fn machine_ram_gb(reported_total_bytes: u64) -> u64 {
+    normalize_total_ram_gb(installed_memory_bytes().unwrap_or(0).max(reported_total_bytes))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct HardwareInfo {
+    pub total_ram_gb: u64,
+    pub available_ram_gb: u64,
+    pub gpu_vram_gb: u64,
+    pub cpu_threads: u64,
+    pub has_battery: bool,
+    pub is_laptop_likely: bool,
+    pub on_battery_power: bool,
+    pub selected_model: &'static ModelEntry,
+}
+
+impl HardwareInfo {
+    pub fn model_path(&self) -> PathBuf {
+        models::models_dir().join(self.selected_model.filename)
+    }
+}
+
+pub fn select_model_for_ram(total_ram_gb: u64) -> &'static ModelEntry {
+    models::recommended_model(total_ram_gb)
+}
+
+pub fn select_model_for_hardware(
+    total_ram_gb: u64,
+    gpu_vram_gb: u64,
+    cpu_threads: u64,
+    is_laptop_likely: bool,
+    _on_battery_power: bool,
+) -> &'static ModelEntry {
+    // The old thin-laptop downshift (battery + few threads -> one model
+    // lighter) is gone: with the universal E4B default, its only effect was
+    // demoting the chosen engine to LFM — contradicting the product decision
+    // that E4B is the engine for everyone (slower hardware just runs it
+    // slower, and the UX shows honest progress). Parameters kept for
+    // call-site stability.
+    let _ = (cpu_threads, is_laptop_likely);
+    models::recommended_model_for_hw(total_ram_gb, effective_gpu_vram_gb(gpu_vram_gb))
+}
+
+fn effective_gpu_vram_gb(gpu_vram_gb: u64) -> u64 {
+    if cfg!(feature = "vulkan") || cfg!(target_os = "macos") {
+        // Reserve 500 MB for driver/Metal overhead
+        gpu_vram_gb.saturating_sub(1)
+    } else {
+        0
+    }
+}
+
+fn normalize_total_ram_gb(total_memory_bytes: u64) -> u64 {
+    (total_memory_bytes + (BYTES_PER_GIB / 2)) / BYTES_PER_GIB
+}
+
+pub fn recommendation_reason(info: &HardwareInfo) -> String {
+    let ram_only_model = models::recommended_model(info.total_ram_gb);
+    let effective_gpu_vram = effective_gpu_vram_gb(info.gpu_vram_gb);
+    let vram_boosted = effective_gpu_vram > 0 && info.selected_model.id != ram_only_model.id;
+
+    // Macs get their own wording: "your GPU has N GB VRAM" is misleading on
+    // Apple Silicon, where there is no separate pool to speak of.
+    if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
+        format!(
+            "Apple unified memory detected ({} GB total). GreenCube will use Metal acceleration \
+             and keeps enough memory free for macOS.",
+            info.total_ram_gb
+        )
+    } else if cfg!(target_os = "macos") && info.gpu_vram_gb > 0 {
+        format!(
+            "Mac graphics memory detected ({} GB). GreenCube will try Metal acceleration and \
+             fall back to CPU if the device cannot hold this model.",
+            info.gpu_vram_gb
+        )
+    } else if vram_boosted {
+        format!(
+            "Your GPU has {} GB VRAM — enough to run {} entirely on the GPU, which is faster \
+             than what {} GB RAM alone would support.",
+            info.gpu_vram_gb, info.selected_model.display_name, info.total_ram_gb
+        )
+    } else if info.gpu_vram_gb > 0 && !cfg!(feature = "vulkan") && !cfg!(target_os = "macos") {
+        format!(
+            "GPU detected with {} GB VRAM, but this build does not include GPU acceleration, \
+             so the recommendation is based on {} GB system RAM.",
+            info.gpu_vram_gb, info.total_ram_gb
+        )
+    } else if info.is_laptop_likely && info.cpu_threads <= 8 {
+        "Thin laptop with ≤ 8 CPU threads detected — avoiding the heaviest model to prevent \
+         thermal throttling during long inference."
+            .to_string()
+    } else if effective_gpu_vram > 0 {
+        format!(
+            "GPU detected with {} GB VRAM — not enough for a larger model, so the RAM-based \
+             recommendation applies ({} GB RAM).",
+            effective_gpu_vram, info.total_ram_gb
+        )
+    } else {
+        format!(
+            "No dedicated GPU detected. Model selected based on {} GB system RAM \
+             ({} GB usable after OS overhead).",
+            info.total_ram_gb,
+            models::usable_ram_gb(info.total_ram_gb)
+        )
+    }
+}
+
+#[cfg(windows)]
+fn detect_power_profile() -> (bool, bool) {
+    let mut status = SystemPowerStatus {
+        ac_line_status: 255,
+        battery_flag: 255,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: u32::MAX,
+        battery_full_life_time: u32::MAX,
+    };
+
+    let ok = unsafe { GetSystemPowerStatus(&mut status) } != 0;
+    if !ok {
+        return (false, false);
+    }
+
+    let has_battery = !matches!(status.battery_flag, 128 | 255);
+    let on_battery_power = has_battery && status.ac_line_status == 0;
+    (has_battery, on_battery_power)
+}
+
+#[cfg(target_os = "macos")]
+fn detect_power_profile() -> (bool, bool) {
+    let output = match std::process::Command::new("pmset")
+        .args(["-g", "batt"])
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return (false, false),
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let has_battery = text.contains("InternalBattery");
+    let on_battery = text.contains("'Battery Power'");
+    (has_battery, on_battery)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn detect_power_profile() -> (bool, bool) {
+    // Linux: check /sys/class/power_supply
+    let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
+        return (false, false);
+    };
+    let mut has_battery = false;
+    let mut on_ac = false;
+    for entry in entries.flatten() {
+        let type_path = entry.path().join("type");
+        let Ok(ptype) = std::fs::read_to_string(&type_path) else {
+            continue;
+        };
+        if ptype.trim() == "Battery" {
+            has_battery = true;
+        }
+        if ptype.trim() == "Mains" {
+            let status_path = entry.path().join("online");
+            if let Ok(val) = std::fs::read_to_string(&status_path) {
+                on_ac = val.trim() == "1";
+            }
+        }
+    }
+    (has_battery, has_battery && !on_ac)
+}
+
+static GPU_VRAM_GB: OnceLock<u64> = OnceLock::new();
+
+pub fn detect_gpu_vram_gb() -> u64 {
+    *GPU_VRAM_GB.get_or_init(detect_gpu_vram_gb_inner)
+}
+
+/// The most this machine's graphics may take from system memory (what Windows
+/// says, 9058 MiB on a 16 GB laptop). 0 where it is not known.
+static SHARED_GRAPHICS_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn shared_graphics_bytes() -> u64 {
+    detect_gpu_vram_gb();
+    SHARED_GRAPHICS_BYTES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether ANY real GPU adapter exists — integrated or discrete. This gates
+/// whether a Vulkan load is worth ATTEMPTING, unlike `gpu_vram_gb`, which
+/// measures dedicated VRAM (0 on iGPUs) and drives model-size recommendations.
+/// Benchmarked on an Intel iGPU (128 MiB dedicated, shared-memory): Vulkan won
+/// batch/prompt decode 2–6x and the vision pipeline 1.6x over CPU, so "no
+/// dedicated VRAM" was the wrong gate for trying — and a failed Vulkan load
+/// already falls back to CPU inside load_model.
+static GPU_ADAPTER_PRESENT: OnceLock<bool> = OnceLock::new();
+
+pub fn gpu_adapter_present() -> bool {
+    *GPU_ADAPTER_PRESENT.get_or_init(gpu_adapter_present_inner)
+}
+
+/// An NVIDIA graphics card is in this computer, so the CUDA engine is worth
+/// fetching (engine_backends.rs). Asked of Windows, not of the engine: the
+/// engine that would answer is the one being chosen.
+pub fn nvidia_adapter_present() -> bool {
+    static NVIDIA: OnceLock<bool> = OnceLock::new();
+    *NVIDIA.get_or_init(nvidia_adapter_present_inner)
+}
+
+#[cfg(windows)]
+fn nvidia_adapter_present_inner() -> bool {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
+    const NVIDIA_VENDOR_ID: u32 = 0x10DE;
+
+    // SAFETY: same canonical DXGI enumeration as gpu_adapter_present_inner.
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return false;
+    };
+    (0u32..)
+        .map_while(|i| unsafe { factory.EnumAdapters(i) }.ok())
+        .any(|adapter: IDXGIAdapter| {
+            unsafe { adapter.GetDesc() }.is_ok_and(|desc| desc.VendorId == NVIDIA_VENDOR_ID)
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn nvidia_adapter_present_inner() -> bool {
+    if std::path::Path::new("/dev/nvidia0").exists() {
+        return true;
+    }
+    // Check PCI vendor IDs under /sys/class/drm/card*/device/vendor (0x10de = NVIDIA)
+    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+        for entry in entries.flatten() {
+            let vendor_path = entry.path().join("device/vendor");
+            if let Ok(v) = std::fs::read_to_string(vendor_path) {
+                if v.trim().eq_ignore_ascii_case("0x10de") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn nvidia_adapter_present_inner() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn gpu_adapter_present_inner() -> bool {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
+
+    // SAFETY: same canonical DXGI enumeration as detect_gpu_vram_gb_inner.
+    let factory: IDXGIFactory1 = match unsafe { CreateDXGIFactory1() } {
+        Ok(f) => f,
+        Err(_) => return detect_gpu_vram_gb() > 0,
+    };
+    let mut i = 0u32;
+    loop {
+        let adapter: IDXGIAdapter = match unsafe { factory.EnumAdapters(i) } {
+            Ok(a) => a,
+            Err(_) => break,
+        };
+        if let Ok(desc) = unsafe { adapter.GetDesc() } {
+            let name_end = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
+            let name = String::from_utf16_lossy(&desc.Description[..name_end]);
+            // The Basic Render Driver is a software rasterizer, not a GPU.
+            if !name.contains("Microsoft Basic Render Driver") {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn gpu_adapter_present_inner() -> bool {
+    if detect_gpu_vram_gb() > 0 {
+        return true;
+    }
+    // Return true for AMD/Intel integrated GPUs with DRM render nodes so Vulkan can be tried.
+    std::path::Path::new("/dev/dri/renderD128").exists()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn gpu_adapter_present_inner() -> bool {
+    detect_gpu_vram_gb() > 0
+}
+
+/// Detect dedicated VRAM via DXGI — the proper Windows graphics API.
+/// Returns the LARGEST DedicatedVideoMemory across all enumerated adapters.
+///
+/// DedicatedVideoMemory is what we actually want for offload decisions:
+///   - Discrete GPU (NVIDIA/AMD/Intel Arc): returns the real VRAM size
+///   - Integrated GPU (Intel UHD/Iris, AMD Vega iGPU): returns 0 or near 0
+///     because iGPUs use SharedSystemMemory, not dedicated. We ignore shared
+///     memory here because this number sizes MODEL recommendations; whether a
+///     Vulkan attempt is worthwhile is a separate question answered by
+///     gpu_adapter_present() (iGPU Vulkan measured faster than CPU for
+///     batch/prefill work on this project's benchmark hardware).
+///   - No GPU at all: returns 0
+///
+/// Falls back to the legacy wmic path only if DXGI itself fails to
+/// initialize (rare — DXGI ships with every Windows since Vista).
+#[cfg(windows)]
+fn detect_gpu_vram_gb_inner() -> u64 {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
+
+    // SAFETY: DXGI factory creation is the canonical entry point. We're not
+    // holding the factory across threads or doing anything fancy with it.
+    let factory: IDXGIFactory1 = match unsafe { CreateDXGIFactory1() } {
+        Ok(f) => f,
+        Err(e) => {
+            log::warn!("CreateDXGIFactory1 failed: {e:?}; falling back to wmic");
+            return detect_gpu_vram_gb_via_wmic();
+        }
+    };
+
+    let mut max_dedicated_bytes: u64 = 0;
+    let mut adapter_count = 0u32;
+    let mut best_name: Option<String> = None;
+
+    let mut i = 0u32;
+    loop {
+        let adapter: IDXGIAdapter = match unsafe { factory.EnumAdapters(i) } {
+            Ok(a) => a,
+            Err(_) => break, // DXGI_ERROR_NOT_FOUND once we've enumerated them all
+        };
+        adapter_count += 1;
+        match unsafe { adapter.GetDesc() } {
+            Ok(desc) => {
+                let dedicated = desc.DedicatedVideoMemory as u64;
+                let shared = desc.SharedSystemMemory as u64;
+                let name_end = desc
+                    .Description
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(desc.Description.len());
+                let name = String::from_utf16_lossy(&desc.Description[..name_end]);
+                log::info!(
+                    "DXGI adapter #{i}: '{name}' \
+                     dedicated_vram={} MiB shared_system={} MiB",
+                    dedicated / (1024 * 1024),
+                    shared / (1024 * 1024)
+                );
+                if !name.contains("Basic Render") {
+                    SHARED_GRAPHICS_BYTES.fetch_max(shared, std::sync::atomic::Ordering::Relaxed);
+                }
+                if dedicated > max_dedicated_bytes {
+                    max_dedicated_bytes = dedicated;
+                    best_name = Some(name);
+                }
+            }
+            Err(e) => log::warn!("DXGI adapter #{i} GetDesc failed: {e:?}"),
+        }
+        i += 1;
+    }
+
+    if adapter_count == 0 {
+        log::warn!("DXGI enumerated 0 adapters; falling back to wmic");
+        return detect_gpu_vram_gb_via_wmic();
+    }
+
+    let gb = (max_dedicated_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+    if gb > 0 {
+        log::info!(
+            "GPU acceleration target: '{}' with {} GB dedicated VRAM",
+            best_name.unwrap_or_else(|| "unknown".to_string()),
+            gb
+        );
+    } else {
+        log::info!(
+            "No discrete GPU detected (best adapter has 0 GB dedicated VRAM) — \
+             will use CPU path"
+        );
+    }
+    gb
+}
+
+/// Legacy fallback for when DXGI itself fails. wmic was removed from
+/// Windows 11 24H2+ so this will usually just return 0 on modern systems
+/// — that's fine, it only runs when DXGI failed which is itself rare.
+#[cfg(windows)]
+fn detect_gpu_vram_gb_via_wmic() -> u64 {
+    let output = match std::process::Command::new("wmic").no_console_window()
+        .args([
+            "path",
+            "win32_videocontroller",
+            "get",
+            "adapterram",
+            "/value",
+        ])
+        .output()
+    {
+        Ok(o) => o,
+        Err(e) => {
+            log::warn!("wmic fallback also unavailable: {e}");
+            return 0;
+        }
+    };
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let max_bytes: u64 = text
+        .lines()
+        .filter_map(|line| {
+            let val = line.trim().strip_prefix("AdapterRAM=")?;
+            val.trim().parse::<u64>().ok()
+        })
+        .max()
+        .unwrap_or(0);
+
+    let gb = (max_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+    log::info!("wmic GPU VRAM fallback detected: {} GB", gb);
+    gb
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn detect_gpu_vram_gb_inner() -> u64 {
+    // Apple Silicon: unified memory, GPU can use most of it.
+    // Report 75% of total as available VRAM.
+    let mut sys = System::new();
+    sys.refresh_memory();
+    let total_gb = normalize_total_ram_gb(sys.total_memory());
+    let vram = (total_gb * 3) / 4;
+    log::info!(
+        "Apple Silicon unified memory: {} GB total, reporting {} GB as GPU-usable",
+        total_gb,
+        vram
+    );
+    vram
+}
+
+/// Intel Macs have discrete or integrated graphics memory rather than Apple
+/// Silicon's unified pool, so the 75%-of-RAM figure above would badly overstate
+/// what the GPU can hold and push the model recommendation too high.
+/// `system_profiler` reports values like "VRAM (Total): 4 GB" or
+/// "VRAM (Dynamic, Max): 1536 MB".
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+fn detect_gpu_vram_gb_inner() -> u64 {
+    let output = match std::process::Command::new("system_profiler")
+        .arg("SPDisplaysDataType")
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return 0,
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let vram = text
+        .lines()
+        .filter(|line| line.contains("VRAM"))
+        .filter_map(|line| line.split_once(':').map(|(_, value)| value.trim()))
+        .filter_map(|value| {
+            let mut parts = value.split_whitespace();
+            let amount = parts.next()?.replace(',', ".").parse::<f64>().ok()?;
+            let unit = parts.next()?.to_ascii_uppercase();
+            let gib = match unit.as_str() {
+                "GB" => amount,
+                "MB" => amount / 1024.0,
+                _ => return None,
+            };
+            Some(gib.ceil() as u64)
+        })
+        .max()
+        .unwrap_or(0);
+    log::info!("Intel Mac graphics memory detected: {} GB", vram);
+    vram
+}
+
+#[cfg(target_os = "linux")]
+fn detect_gpu_vram_gb_inner() -> u64 {
+    let mut max_bytes: u64 = 0;
+
+    // 1. NVIDIA: nvidia-smi reports dedicated VRAM in MiB per GPU
+    if let Ok(o) = std::process::Command::new("nvidia-smi")
+        .no_console_window()
+        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+        .output()
+    {
+        if o.status.success() {
+            for line in String::from_utf8_lossy(&o.stdout).lines() {
+                if let Ok(mib) = line.trim().parse::<u64>() {
+                    max_bytes = max_bytes.max(mib.saturating_mul(1024 * 1024));
+                }
+            }
+        }
+    }
+
+    // 2. AMD / Intel discrete GPUs: sysfs exposes exact dedicated VRAM bytes
+    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+        for entry in entries.flatten() {
+            let vram_path = entry.path().join("device/mem_info_vram_total");
+            if let Ok(text) = std::fs::read_to_string(vram_path) {
+                if let Ok(bytes) = text.trim().parse::<u64>() {
+                    max_bytes = max_bytes.max(bytes);
+                }
+            }
+        }
+    }
+
+    let gb = (max_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+    log::info!(
+        "Linux GPU VRAM detected: {} GB ({} MiB)",
+        gb,
+        max_bytes / (1024 * 1024)
+    );
+    gb
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn detect_gpu_vram_gb_inner() -> u64 {
+    0
+}
+
+/// Memory we can realistically expect to get, in bytes.
+///
+/// macOS needs its own answer. sysinfo computes `available_memory()` there as
+///
+/// ```text
+/// (free + inactive + purgeable) - compressor_page_count
+/// ```
+///
+/// and the memory compressor is always substantial on Apple Silicon, so on a
+/// perfectly healthy Mac that subtraction SATURATES TO ZERO. Every caller then
+/// believes the machine has no memory: the RAM preflight refused to load any
+/// model ("~0.0 GB free, ~3.1 GB needed") and the context window collapsed to
+/// its floor. Quitting apps did not help, because freeing pages does not shrink
+/// the compressor pool — which is exactly what it looked like on an M1.
+///
+/// `total - used` is the honest figure: sysinfo's macOS `used` is
+/// active + wire + compressor + speculative, so compressed pages are counted
+/// once, on the used side, where they belong. Inactive and purgeable pages stay
+/// available, which is what macOS actually reclaims under pressure.
+pub fn available_memory_bytes(sys: &System) -> u64 {
+    if cfg!(target_os = "macos") {
+        sys.total_memory().saturating_sub(sys.used_memory())
+    } else {
+        sys.available_memory()
+    }
+}
+
+/// What a new engine load can count on. On Windows that is what the system
+/// can still promise (memory plus page file), not free physical memory:
+/// engine weights are read from their file as needed, and what does not fit
+/// is paged — slow, but it answers. Counting physical memory only refused an
+/// 8 GB laptop with 1 GB free ("~2.4 GB needed", 2026-10-06) that had run the
+/// same engine two days before.
+///
+/// On a Mac, half the memory: macOS compresses and swaps to make room, so
+/// what reads as free is not what a load gets. An 8 GB M1 was refused E2B five
+/// times in three days ("~1.3 to 2.0 GB free, ~2.4 GB needed"), then loaded it
+/// at "2.4 GB free, ~3.6 GB needed" and answered normally (test Mac,
+/// 2026-11-08). Half still refuses what cannot fit: Mellum (7.7 GB) on 8 GB.
+/// Elsewhere, available memory.
+pub fn load_headroom_bytes(sys: &System) -> u64 {
+    let available = available_memory_bytes(sys);
+    if cfg!(target_os = "macos") {
+        return available.max(sys.total_memory() / 2);
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        if unsafe { GlobalMemoryStatusEx(&mut status) }.is_ok() {
+            return available.max(status.ullAvailPageFile);
+        }
+    }
+    available
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+
+    #[test]
+    fn load_headroom_is_at_least_free_memory() {
+        let mut sys = System::new();
+        sys.refresh_memory();
+        let headroom = load_headroom_bytes(&sys);
+        assert!(headroom >= available_memory_bytes(&sys));
+        println!("free {} MB, load headroom {} MB", available_memory_bytes(&sys) / 1_048_576, headroom / 1_048_576);
+    }
+
+    #[test]
+    fn available_memory_is_plausible_on_this_machine() {
+        // The macOS bug this guards against produced exactly 0 on a healthy
+        // machine, so the floor matters more than the precision. Runs on
+        // whatever platform CI is on; on macOS runners it is the real check.
+        let mut sys = System::new();
+        sys.refresh_memory();
+        let total = sys.total_memory();
+        let available = available_memory_bytes(&sys);
+
+        assert!(total > 0, "total memory should be known");
+        assert!(
+            available > 0,
+            "available memory read as zero on a running machine — the macOS \
+             compressor subtraction bug is back"
+        );
+        assert!(available <= total, "available must not exceed total");
+    }
+}
+
+pub fn detect() -> HardwareInfo {
+    let mut sys = System::new_all();
+    sys.refresh_memory();
+    let cpu_threads = sys.cpus().len() as u64;
+
+    let total_ram_gb = machine_ram_gb(sys.total_memory());
+    let available_ram_gb = normalize_total_ram_gb(available_memory_bytes(&sys));
+    let gpu_vram_gb = detect_gpu_vram_gb();
+    let (has_battery, on_battery_power) = detect_power_profile();
+    let is_laptop_likely = has_battery;
+    let selected_model = select_model_for_hardware(
+        total_ram_gb,
+        gpu_vram_gb,
+        cpu_threads,
+        is_laptop_likely,
+        on_battery_power,
+    );
+
+    HardwareInfo {
+        total_ram_gb,
+        available_ram_gb,
+        gpu_vram_gb,
+        cpu_threads,
+        has_battery,
+        is_laptop_likely,
+        on_battery_power,
+        selected_model,
+    }
+}
+
+pub fn find_available_model() -> Option<(String, String)> {
+    let hw = detect();
+
+    for model in models::installed_search_order(hw.selected_model) {
+        if let Some(path) = models::installed_path(model) {
+            return Some((
+                path.to_string_lossy().to_string(),
+                model.display_name.to_string(),
+            ));
+        }
+    }
+
+    None
+}
+
+/// Returns the model to use for the UIA computer-use agent loop. Picks the
+/// lightest installed general-purpose model that meets a minimum size
+/// floor — token-throughput matters but reliability matters more.
+///
+/// `MIN_UIA_MODEL_BYTES` is the empirical floor. Phi-4 Mini (~2.5 GB)
+/// tested below it consistently picked window chrome buttons (Minimize,
+/// Close) over content buttons when given a real Calculator view. Llama
+/// 3.1 8B (~5 GB) and above did the task cleanly. Until we have a
+/// richer prompt that holds smaller models steady, default to 4 GB+.
+///
+/// Returns (model_path, display_name) or None if no eligible model is
+/// installed.
+pub fn find_uia_model() -> Option<(String, String)> {
+    /// Reliability floor — see doc comment above.
+    const MIN_UIA_MODEL_BYTES: u64 = 4_000_000_000;
+
+    for model in models::MODELS.iter() {
+        if model.coding_specialist || model.vision_captioner || model.vision_action {
+            continue;
+        }
+        if model.size_bytes < MIN_UIA_MODEL_BYTES {
+            continue;
+        }
+        if let Some(path) = models::installed_path(model) {
+            return Some((
+                path.to_string_lossy().to_string(),
+                model.display_name.to_string(),
+            ));
+        }
+    }
+    None
+}
+
+/// Returns the heaviest installed vision-action model the machine can run for
+/// the computer-use agent loop, plus its mmproj path. Tries the entries in
+/// catalog order (3B before 7B), so the LAST match wins — i.e. we prefer the
+/// 7B if both fit and both are downloaded.
+///
+/// Returns `(model_path, mmproj_path, display_name)` or `None` if no
+/// vision-action model is either installed or fits the hardware.
+pub fn find_vision_action_model() -> Option<(String, String, String)> {
+    let hw = detect();
+    let mut chosen: Option<&'static ModelEntry> = None;
+    for entry in models::MODELS.iter().filter(|m| m.vision_action) {
+        let has_enough_ram = hw.total_ram_gb >= entry.min_ram_gb;
+        let has_enough_vram = effective_gpu_vram_gb(hw.gpu_vram_gb) >= entry.min_vram_gb;
+        if !has_enough_ram && !has_enough_vram {
+            continue;
+        }
+        if models::installed_path(entry).is_some() {
+            chosen = Some(entry);
+        }
+    }
+    let entry = chosen?;
+    let model_path = models::installed_path(entry)?;
+    let mmproj_filename = entry.mmproj_filename?;
+    let mmproj_path = models::models_dir().join(mmproj_filename);
+    if !mmproj_path.exists() {
+        log::warn!(
+            "Vision-action model {} is installed but mmproj file {} is missing",
+            entry.display_name,
+            mmproj_path.display()
+        );
+        return None;
+    }
+    Some((
+        model_path.to_string_lossy().to_string(),
+        mmproj_path.to_string_lossy().to_string(),
+        entry.display_name.to_string(),
+    ))
+}
+
+/// Returns the installed coding specialist model if the machine meets the minimum
+/// requirements: either ≥ min_ram_gb system RAM **or** ≥ min_vram_gb dedicated
+/// GPU VRAM (since the model can run entirely on GPU).
+pub fn find_coding_model() -> Option<(String, String)> {
+    // The chat engine codes on machines without a usable card (see
+    // commands::chat_engine_codes_here); a specialist the person picks still wins.
+    if crate::commands::chat_engine_codes_here() {
+        return None;
+    }
+    let hw = detect();
+    // There is more than one coding specialist now, so take the first one this
+    // machine can both run and has. They are ordered lightest first, which is
+    // the right preference: Mellum 2 at 7.5 GB beat our chat engine at writing
+    // a function (docs/MEASUREMENTS.md, 2026-09-21) and fits an 8 GB card,
+    // while Qwen2.5-Coder 32B wants 40 GB of memory and has therefore never
+    // run on a customer's machine.
+    //
+    // This used to take the FIRST specialist in the catalog and give up if that
+    // one did not fit — so adding a lighter one ahead of a heavier one would
+    // have quietly hidden the heavier one from the machines that could run it.
+    models::MODELS
+        .iter()
+        .filter(|m| m.coding_specialist)
+        .filter(|m| {
+            let has_enough_ram = models::usable_ram_gb(hw.total_ram_gb) >= m.min_ram_gb;
+            let has_enough_vram = effective_gpu_vram_gb(hw.gpu_vram_gb) >= m.min_vram_gb;
+            has_enough_ram || has_enough_vram
+        })
+        .find_map(|m| {
+            let path = models::installed_path(m)?;
+            Some((
+                path.to_string_lossy().to_string(),
+                m.display_name.to_string(),
+            ))
+        })
+}
+
+pub fn find_model_pair() -> (Option<(String, String)>, Option<(String, String)>) {
+    let hw = detect();
+    let preferred = hw.selected_model;
+
+    if preferred.id == "gemma4-31b" {
+        let moe = models::MODELS.iter().find(|m| m.id == "gemma4-26b-moe");
+        let dense = Some(preferred);
+
+        let moe_path = moe.and_then(|m| models::installed_path(m));
+        let dense_path = dense.and_then(|m| models::installed_path(m));
+
+        if let (Some(m), Some(path)) = (moe, moe_path) {
+            let fast = Some((
+                path.to_string_lossy().to_string(),
+                m.display_name.to_string(),
+            ));
+            let reasoning = if let (Some(d), Some(dpath)) = (dense, dense_path) {
+                Some((
+                    dpath.to_string_lossy().to_string(),
+                    d.display_name.to_string(),
+                ))
+            } else {
+                None
+            };
+            return (fast, reasoning);
+        }
+
+        if let (Some(d), Some(dpath)) = (dense, dense_path) {
+            return (
+                Some((
+                    dpath.to_string_lossy().to_string(),
+                    d.display_name.to_string(),
+                )),
+                None,
+            );
+        }
+    }
+
+    let fast_entry = models::installed_search_order(preferred)
+        .into_iter()
+        .find(|m| models::installed_path(m).is_some());
+
+    let fast = fast_entry.and_then(|m| {
+        models::installed_path(m)
+            .map(|p| (p.to_string_lossy().to_string(), m.display_name.to_string()))
+    });
+
+    let reasoning = fast_entry
+        .and_then(models::find_reasoning_pair)
+        .and_then(|rm| {
+            models::installed_path(rm)
+                .map(|p| (p.to_string_lossy().to_string(), rm.display_name.to_string()))
+        });
+
+    (fast, reasoning)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_detect_hardware() {
+        let info = detect();
+
+        println!("\n--- Hardware Detection ---");
+        println!("Total RAM    : {} GB", info.total_ram_gb);
+        println!("Available RAM: {} GB", info.available_ram_gb);
+        println!("GPU VRAM     : {} GB", info.gpu_vram_gb);
+        println!("CPU threads  : {}", info.cpu_threads);
+        println!("Battery      : {}", info.has_battery);
+        println!("On battery   : {}", info.on_battery_power);
+        println!("Model        : {}", info.selected_model.display_name);
+        println!("--------------------------");
+
+        assert!(info.total_ram_gb > 0);
+        assert!(info.total_ram_gb < 10_000);
+        assert!(info.available_ram_gb <= info.total_ram_gb);
+    }
+
+    #[test]
+    fn test_select_model_for_ram_uses_expected_tiers() {
+        // Universal default policy (2026-07-05): Gemma 4 E4B is the automatic
+        // engine for EVERY machine it fits — it is smart enough for what
+        // GreenCube is for, and the only entry with native vision wired.
+        // Better hardware = faster, not different. Bigger general models stay
+        // manually selectable but are never auto-recommended.
+        // Amended 2026-08-09: "every machine it FITS" now excludes 8 GB. Gemma
+        // is ~3.9 GB of weights plus a context; on 8 GB the OS fights it for
+        // what is left and the result is paging, not thinking. That tier gets
+        // the Quick engine: Llama 3.2 3B, then Phi-4 Mini (2026-09-10), then
+        // Gemma 4 E2B (2026-09-21). Named by its slot rather than by whichever
+        // model currently holds it — that is a measurement we keep redoing.
+        assert_eq!(select_model_for_ram(8).id, crate::models::FAST_ENGINE_ID);
+        assert_eq!(select_model_for_ram(16).id, "gemma4-e4b");
+        assert_eq!(select_model_for_ram(19).id, "gemma4-e4b");
+        assert_eq!(select_model_for_ram(26).id, "gemma4-e4b");
+        assert_eq!(select_model_for_ram(32).id, "gemma4-e4b");
+        assert_eq!(select_model_for_ram(43).id, "gemma4-e4b");
+        assert_eq!(select_model_for_ram(64).id, "gemma4-e4b");
+    }
+
+    #[test]
+    fn test_select_model_for_hardware_avoids_heaviest_model_on_thin_laptops() {
+        // Universal default: even monster hardware auto-recommends E4B (just
+        // runs it faster). Heavier models remain a manual choice.
+        assert_eq!(
+            select_model_for_hardware(64, 0, 8, true, false).id,
+            "gemma4-e4b"
+        );
+        assert_eq!(
+            select_model_for_hardware(64, 0, 16, true, false).id,
+            "gemma4-e4b"
+        );
+    }
+
+    #[test]
+    fn the_machine_is_never_smaller_than_what_the_system_reports() {
+        assert!(machine_ram_gb(14 * BYTES_PER_GIB) >= 14);
+        #[cfg(windows)]
+        assert_eq!(machine_ram_gb(0), normalize_total_ram_gb(installed_memory_bytes().expect("installed memory")));
+    }
+
+    #[test]
+    fn test_normalize_total_ram_gb_rounds_nominal_ram_sizes() {
+        assert_eq!(normalize_total_ram_gb(14 * BYTES_PER_GIB), 14);
+        assert_eq!(
+            normalize_total_ram_gb((15 * BYTES_PER_GIB) + (800 * 1024 * 1024)),
+            16
+        );
+        assert_eq!(
+            normalize_total_ram_gb((31 * BYTES_PER_GIB) + (700 * 1024 * 1024)),
+            32
+        );
+    }
+}

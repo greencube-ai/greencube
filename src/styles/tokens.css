@@ -1,0 +1,158 @@
+:root {
+  /* The old brand greens (--forest #1F3A2E, --moss #5B8A6E, --sage #9CB89E) are
+     gone. They had ZERO usages left — the accent scale below replaced them — but
+     they still held pre-rebrand values, so anyone reaching for var(--forest)
+     would have quietly painted a green the brand no longer uses. greencube.app
+     settled this: forest is now ink (#1A1A1A) and moss is the accent (#7E8A5A),
+     both already correct below. A dead token with a wrong value is a trap. */
+
+  /* Type — named after greencube.app's own tokens so the two stay in step.
+     --display is Geist rather than the site's General Sans: see fonts.css, its
+     licence forbids shipping the files inside an app. Geist is the site stack's
+     own declared fallback, so the brand voice is intact. */
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --display: "Geist", -apple-system, system-ui, sans-serif;
+  --serif: "Literata", Georgia, "Times New Roman", serif;
+
+  /* Cream — the soul of the surface. Matches the site's --paper exactly. */
+  --cream: #F5F1E8;
+
+  --gold: #C9A961;
+
+  /* Ink — the new dominant color family on cream. */
+  --ink: #1A1A1A;
+  --ink-rich: #1F1B16;   /* warm near-black for primary fills (bubbles, CTAs) */
+  --ink-soft: #555555;
+  /* Answers are read for minutes at a time: a warm near-black, a touch softer
+     than --ink, so long text does not glare on the cream. */
+  --ink-reading: #262320;
+  --ink-faint: #8A8580;
+
+  /* Hairlines — soft on dark surfaces, but on cream we need real contrast.
+     --hairline is for the cream surface (white bubbles, composer, sidebar
+     dividers). --hairline-soft is for dark/elevated surfaces where 8% reads. */
+  --hairline: rgba(31, 27, 22, 0.16);
+  --hairline-strong: rgba(31, 27, 22, 0.24);
+  --hairline-soft: rgba(31, 27, 22, 0.08);
+
+  /* Warm chips + cards. */
+  --chip-warm: #E8E4DB;
+  --surface-warm: #FBFAF5;       /* slightly warmer than cream for elevated cards */
+  --surface-elevated: #FFFFFF;
+  --sidebar-bg: #F0ECE3;         /* matches existing sidebar tint */
+  --sidebar-active: #E2DED5;
+  --sidebar-hover: #E8E4DB;
+
+  --red: #B33A3A;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --space-9: 96px;
+
+  /* Radius — kept existing sm/md/lg so memory/setup don't drift,
+     added the larger Apple-ish steps for the chat overhaul. */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 22px;
+  --radius-3xl: 28px;
+  --radius-full: 999px;
+
+  /* Shadow — layered, soft, ambient. Use these for cards/buttons/bubbles. */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 6px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 20px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 32px rgba(0, 0, 0, 0.08);
+  --shadow-xl: 0 2px 4px rgba(0, 0, 0, 0.05), 0 24px 60px rgba(0, 0, 0, 0.10);
+
+  /* Motion — Apple spring curves. */
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 160ms;
+  --duration-base: 220ms;
+  --duration-slow: 320ms;
+  --duration-slower: 480ms;
+
+  /* -----------------------------------------------------------------------
+     Semantic layer (UI/UX consolidation — "one calm room").
+     Before this, ~50 one-off hexes hand-mixed the same few jobs slightly
+     differently across screens, which reads as drift. These promote the
+     dominant, best-looking values to ONE source of truth so every screen
+     shares the same cream, the same border, the same card, the same states.
+     Values match the dominant existing tones, so the look barely shifts —
+     only the near-duplicate outliers snap into line. ------------------------ */
+
+  /* Surfaces on cream — no stark white anywhere. Cards sit on a warm ivory
+     that lifts gently off the cream ground; separation comes from the border
+     and soft shadow, not a bright-white fill. */
+  --surface-card: #FDFBF5;        /* the site's card: warm ivory, never pure white */
+  --surface-sunken: #F1EBE0;      /* slightly inset / quiet fill */
+
+  /* Borders & dividers — was #DDD8CE/#D8D2C6/#E5DED1/#CFD9D0/#E2DED5… */
+  --border: #DDD8CE;              /* canonical card + control border */
+  --border-strong: #D8D2C6;       /* emphasized / hover border */
+  --divider: #E5DFD4;             /* light internal divider inside cards */
+  --border-selected: #B8B0A4;     /* firmer taupe for a chosen/selected control */
+  --eyebrow: #8A8580;             /* quiet neutral for small-caps section labels */
+
+  /* Signature accent — Sage Olive. GreenCube's one color, used sparingly for
+     interactive emphasis (primary actions, active states, links) on the cream.
+     Drives every accent in the app through this single token. */
+  /* Code surfaces. Paper, like the rest of GreenCube (Hector, 2026-09-14: a
+     black editor and terminal made Code feel rough next to the cream app).
+     Named here so the editor, terminal and Vibecoder code window stay one look. */
+  --code-bg: #FBF8F1;
+  --code-chrome: #F1ECE2;
+  --code-sunken: #EFE9DE;
+  --code-panel: #F7F3EB;
+  --code-text: #2B2824;
+  --accent-on-dark: #6E7A3C;
+
+  /* The site's four pastels (greencube.app tiers and cards), brought into the
+     app for 0.1.43: one per section, used as soft tints, never as text on cream.
+     Each has a deep shade for icons and text that must stay readable. */
+  --m-sage: #8EA674;
+  --m-sage-deep: #4E5F3A;
+  --m-jasmine: #FAE289;
+  --m-jasmine-deep: #8A6B1C;
+  --m-tangerine: #FA9F75;
+  --m-tangerine-deep: #A8492A;
+  --m-wisteria: #8EABE1;
+  --m-wisteria-deep: #3D5E93;
+
+  --accent: #7E8A5A;
+  --accent-strong: #6E7A3C;        /* hover / pressed / accent text on cream */
+  --accent-ink: #55602F;           /* darkest — readable accent text if needed */
+  --accent-contrast: #FFFFFF;      /* text/icon on an accent fill */
+  --accent-tint: rgba(126, 138, 90, 0.15);   /* active/hover backgrounds */
+  --accent-tint-strong: rgba(126, 138, 90, 0.26);
+
+  /* Logo/wordmark — green retired from the splash + sidebar per the identity
+     pass; the wordmark now reads ink until the full branding exercise. */
+  --logo: #1A1A1A;
+
+  /* Positive / "connected" — retoned OFF green into a warm muted GOLD, so the
+     cream palette keeps a single warm accent and never reads clinical or green. */
+  --success: #9A7B34;             /* deep gold text / checks */
+  --success-ink: #6E5722;
+  --success-bg: #F6F0E2;          /* pale gold-cream chip */
+  --success-border: #E1D2A6;
+
+  /* Danger — WARM red. --red stays the strong brand danger for destructive fills. */
+  --danger: #9C5252;              /* danger text on cream */
+  --danger-strong: #8C3A3A;
+  --danger-bg: #FCF4F4;
+  --danger-border: #E3C9C9;
+
+  /* Info / in-progress — quiet warm-neutral (was blue, then green; now neutral). */
+  --info: #8A8580;
+  --info-bg: #F3EEE5;
+}

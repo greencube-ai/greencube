@@ -1,0 +1,254 @@
+//! Which llama.cpp engine runs on this computer: CUDA on NVIDIA cards, Vulkan
+//! on every other card, the processor always. Only in builds with the
+//! `dynamic-backends` feature, where the engine ships as separate pieces:
+//!
+//! - beside app.exe: llama.dll, llama-common.dll, ggml.dll, ggml-base.dll (the core);
+//! - `engine/`: every processor variant (ggml-cpu-*.dll), the best one loads;
+//! - `engine/vulkan/`: ggml-vulkan.dll;
+//! - `C:\models\engines\<CUDA_PACK.folder>`: ggml-cuda.dll and the NVIDIA
+//!   libraries it needs, downloaded once on computers with an NVIDIA card.
+//!
+//! Only ONE graphics engine is ever loaded. With both, llama.cpp lists the
+//! same NVIDIA card twice (CUDA0 and Vulkan0) and splits the model across the
+//! two as if they were different cards.
+//!
+//! CUDA is tried first when its pack is here; if it loads no device (no
+//! driver, a driver too old for the pack), Vulkan loads instead, as on any
+//! other computer. A downloaded pack is used from the next start, because the
+//! engine is chosen once, before the first model loads.
+
+#[cfg(feature = "dynamic-backends")]
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+/// The CUDA engine for this build's llama.cpp (b13129 / llama-cpp-sys-2 0.1.162),
+/// built by .github/workflows/build-cuda-engine.yml and served from
+/// models.greencube.app/engines/. Set to None until the 0.1.162 pack is built
+/// and uploaded (a pack from 0.1.156 has a mismatched ABI and would be refused);
+/// NVIDIA computers stay on Vulkan until then.
+pub static CUDA_PACK: Option<CudaPack> = None;
+
+pub struct CudaPack {
+    /// Folder under C:\models\engines, and the zip's name on the server.
+    pub folder: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
+}
+
+#[cfg(windows)]
+const CUDA_LIB_NAME: &str = "ggml-cuda.dll";
+#[cfg(target_os = "linux")]
+const CUDA_LIB_NAME: &str = "libggml-cuda.so";
+#[cfg(not(any(windows, target_os = "linux")))]
+const CUDA_LIB_NAME: &str = "libggml-cuda.dylib";
+
+impl CudaPack {
+    pub fn url(&self) -> String {
+        format!("https://models.greencube.app/engines/{}.zip", self.folder)
+    }
+
+    pub fn dir(&self) -> PathBuf {
+        crate::models::models_dir().join("engines").join(self.folder)
+    }
+
+    /// Unpacked and complete: the zip is extracted into a temporary folder and
+    /// renamed into place only when every file is out.
+    pub fn installed(&self) -> bool {
+        self.dir().join(CUDA_LIB_NAME).is_file()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuEngine {
+    Cuda,
+    Vulkan,
+}
+
+impl GpuEngine {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cuda => "CUDA",
+            Self::Vulkan => "Vulkan",
+        }
+    }
+}
+
+static CHOSEN: OnceLock<Option<GpuEngine>> = OnceLock::new();
+
+/// The graphics engine loaded at startup, if any. Without the feature the
+/// engine is linked in, and it is Vulkan.
+pub fn gpu_engine() -> Option<GpuEngine> {
+    if cfg!(feature = "dynamic-backends") {
+        *CHOSEN.get_or_init(load)
+    } else if cfg!(feature = "vulkan") {
+        Some(GpuEngine::Vulkan)
+    } else {
+        None
+    }
+}
+
+/// Load the engine's pieces. Call before the first `LlamaBackend::init`;
+/// every later call does nothing.
+pub fn ensure_loaded() {
+    let _ = gpu_engine();
+}
+
+#[cfg(feature = "dynamic-backends")]
+fn load() -> Option<GpuEngine> {
+    use llama_cpp_2::llama_backend::load_backends_from_path;
+
+    let Some(engine_dir) = engine_dir() else {
+        // A development build run from target/: everything sits together in
+        // llama-cpp-sys-2's own folder, Vulkan included.
+        log::info!("Engine pieces not beside the app; loading the build's own folder");
+        llama_cpp_2::llama_backend::load_backends();
+        return has_device("Vulkan").then_some(GpuEngine::Vulkan);
+    };
+
+    // The processor first: it is always there, and it is what everything
+    // falls back to.
+    load_backends_from_path(&engine_dir);
+
+    if crate::hardware::nvidia_adapter_present() {
+        if let Some(pack) = CUDA_PACK.as_ref().filter(|pack| pack.installed()) {
+            load_with_dependencies_from(&pack.dir());
+            if has_device("CUDA") {
+                log::info!("Graphics engine: CUDA ({})", pack.folder);
+                return Some(GpuEngine::Cuda);
+            }
+            log::warn!("The CUDA engine found no card it can use (driver?); using Vulkan");
+        }
+    }
+
+    load_backends_from_path(&engine_dir.join("vulkan"));
+    if has_device("Vulkan") {
+        log::info!("Graphics engine: Vulkan");
+        Some(GpuEngine::Vulkan)
+    } else {
+        log::info!("No graphics engine: the processor only");
+        None
+    }
+}
+
+#[cfg(not(feature = "dynamic-backends"))]
+fn load() -> Option<GpuEngine> {
+    None
+}
+
+/// `engine/` beside app.exe, when the installer put it there.
+#[cfg(feature = "dynamic-backends")]
+fn engine_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.join("engine");
+    dir.is_dir().then_some(dir)
+}
+
+#[cfg(feature = "dynamic-backends")]
+fn has_device(backend: &str) -> bool {
+    llama_cpp_2::list_llama_ggml_backend_devices()
+        .iter()
+        .any(|device| device.backend.eq_ignore_ascii_case(backend))
+}
+
+/// ggml-cuda.dll needs cudart, cublas and cublasLt, which sit beside it, not
+/// beside app.exe. Windows looks for a library's own dependencies in the
+/// program's folder, so point it at the pack's folder for the length of the
+/// load.
+#[cfg(feature = "dynamic-backends")]
+fn load_with_dependencies_from(dir: &Path) {
+    #[cfg(windows)]
+    {
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::System::LibraryLoader::SetDllDirectoryW;
+        let wide = HSTRING::from(dir.as_os_str());
+        // SAFETY: plain Win32 calls; `wide` outlives the first, and a null
+        // path restores Windows' usual search order.
+        let _ = unsafe { SetDllDirectoryW(PCWSTR(wide.as_ptr())) };
+        llama_cpp_2::llama_backend::load_backends_from_path(dir);
+        let _ = unsafe { SetDllDirectoryW(PCWSTR::null()) };
+    }
+    #[cfg(not(windows))]
+    llama_cpp_2::llama_backend::load_backends_from_path(dir);
+}
+
+/// On a computer with an NVIDIA card, fetch the CUDA engine once, in the
+/// background, so the next start uses it. Checked against its SHA-256 before
+/// anything is unpacked; a failed or partial download leaves nothing behind
+/// and is tried again on the next start.
+pub fn fetch_cuda_engine_in_background() {
+    if !cfg!(feature = "dynamic-backends") || !crate::hardware::nvidia_adapter_present() {
+        return;
+    }
+    let Some(pack) = CUDA_PACK.as_ref() else { return };
+    if pack.installed() {
+        return;
+    }
+    std::thread::spawn(move || match fetch(pack) {
+        Ok(()) => log::info!("CUDA engine ready in {}; used from the next start", pack.dir().display()),
+        Err(e) => log::warn!("CUDA engine download failed ({e:#}); staying on Vulkan"),
+    });
+}
+
+fn fetch(pack: &CudaPack) -> anyhow::Result<()> {
+    use anyhow::{bail, Context};
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+
+    let engines = pack.dir().parent().context("engines folder")?.to_path_buf();
+    std::fs::create_dir_all(&engines)?;
+    let zip_path = engines.join(format!("{}.zip.part", pack.folder));
+    let staging = engines.join(format!("{}.part", pack.folder));
+    let _ = std::fs::remove_dir_all(&staging);
+
+    log::info!("Downloading the CUDA engine ({:.0} MB)", pack.bytes as f64 / 1e6);
+    let mut response = reqwest::blocking::Client::builder()
+        .timeout(None::<std::time::Duration>)
+        .build()?
+        .get(pack.url())
+        .send()?
+        .error_for_status()?;
+    let mut file = std::fs::File::create(&zip_path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut total = 0u64;
+    loop {
+        let n = response.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        file.write_all(&buf[..n])?;
+        total += n as u64;
+    }
+    drop(file);
+    let digest = format!("{:x}", hasher.finalize());
+    if total != pack.bytes || !digest.eq_ignore_ascii_case(pack.sha256) {
+        let _ = std::fs::remove_file(&zip_path);
+        bail!("got {total} bytes with SHA-256 {digest}, expected {} bytes and {}", pack.bytes, pack.sha256);
+    }
+
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip_path)?)?;
+    std::fs::create_dir_all(&staging)?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        // Flat pack: file names only, never a path that could climb out.
+        let Some(name) = entry.enclosed_name().and_then(|p| p.file_name().map(PathBuf::from)) else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let mut out = std::fs::File::create(staging.join(name))?;
+        std::io::copy(&mut entry, &mut out)?;
+    }
+    drop(archive);
+    let _ = std::fs::remove_file(&zip_path);
+    if !staging.join(CUDA_LIB_NAME).is_file() {
+        let _ = std::fs::remove_dir_all(&staging);
+        bail!("the pack has no {CUDA_LIB_NAME}");
+    }
+    let _ = std::fs::remove_dir_all(pack.dir());
+    std::fs::rename(&staging, pack.dir())?;
+    Ok(())
+}
