@@ -63659,7 +63659,14 @@ pub fn send_message_streaming(
         if theirs_given {
             log::info!("[files] no search inside files: no file asked for, or the chat is about the material they gave");
         }
-        let found = if asks_about_weather(&prompt) || theirs_given { Vec::new() } else { crate::files_agent::files_mentioning(&home, &prompt) };
+        let found = if asks_about_weather(&prompt) || theirs_given {
+            Vec::new()
+        } else {
+            crate::files_agent::filter_stale_auto_files(
+                crate::files_agent::files_mentioning(&home, &prompt),
+                &prompt,
+            )
+        };
         // "cuánto me gasté en ocio", "qué tengo que hacer esta semana": their own files answer it (see `own_life`).
         let found = if found.is_empty() && !asks_about_weather(&prompt) && !theirs_given { crate::files_agent::own_life(&home, &prompt) } else { found };
         // "i sense comptar el lloguer?", "y sin contar la hucha?" after a money question: that question's files again,
@@ -63691,14 +63698,25 @@ pub fn send_message_streaming(
                 emit_chat_activity(&app, "planning", "Reading your email");
                 mail_attached_for(&state, &crate::mail_agent::MailAsk::Recent)
             }
-            Some("files") => crate::files_agent::loose_words(&prompt).map(|words| {
-                log_activity("agents", "the classifier heard a files ask".to_string());
-                emit_chat_activity(&app, "planning", "Looking through your files");
-                let home = agent_home();
-                let found = crate::files_agent::search(&home, &words);
-                app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-                crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt))
-            }),
+            Some("files")
+                if !chat_about_their_material(&state, conversation_id.as_deref(), &prompt)
+                    && (crate::files_agent::asks_for_a_file(&prompt) || crate::files_agent::asks_after_their_own(&prompt)) =>
+            {
+                crate::files_agent::loose_words(&prompt).and_then(|words| {
+                    let home = agent_home();
+                    let found = crate::files_agent::filter_stale_auto_files(
+                        crate::files_agent::search(&home, &words),
+                        &prompt,
+                    );
+                    if found.is_empty() {
+                        return None;
+                    }
+                    log_activity("agents", "the classifier heard a files ask".to_string());
+                    emit_chat_activity(&app, "planning", "Looking through your files");
+                    app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
+                    Some(crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt)))
+                })
+            }
             // Their own mail asked about and nothing in it: said plainly. "me ha llegado ya la nota
             // del examen de mates??" got "no tengo acceso a tus documentos" (fresh set b, m34, 23 Nov).
             _ => crate::mail_agent::personal_question(&prompt)

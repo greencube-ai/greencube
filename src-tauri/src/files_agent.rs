@@ -276,10 +276,11 @@ pub fn asks_for_a_file(message: &str) -> bool {
         " como documento", " como un documento", " haz un documento", " crea un documento", " escribe un documento",
         " com a document", " fes un document", " crea un document",
     ]);
+    let general_document_talk = crate::mail_agent::about_the_world(message) || crate::mail_agent::is_advice(message);
     let file_words = has(&[
         " file", " archivo", " fichero", " fitxer", " arxiu", " carpeta", " folder", " downloads", " descargas", " baixades", " desktop", " escritorio",
         " pc ", " ordenador", " laptop", " portatil", ".pdf", ".docx", ".txt", ".pptx", ".xlsx", ".csv", ".zip",
-    ]) || (!computer_field && has(&[" computer"])) || (!make_doc_format && has(&[" document"]));
+    ]) || (!computer_field && has(&[" computer"])) || (!make_doc_format && !general_document_talk && has(&[" document"]));
     // Looking, opening, reading: of something of theirs, never of the web ("busca en internet", "search online")
     // and never math/physics problem-solving ("find the acceleration of a 5kg block", "read this carefully").
     let web = has(&[" internet", " online", " on line", " en linea", " the web", " la web", " google", " googlea"]);
@@ -363,6 +364,8 @@ mod p_m98_tests {
             "explain newton's second law for my physics class",
             "find the acceleration of a 5kg block pushed with 20N",
             "find the derivative of x^2 + 3x",
+            "explain what a historical document is",
+            "how do i document python functions cleanly",
             "Fill in the blanks: my name is Hector Gras and the degree is Computer Engineering.",
             "Rellena los huecos: me llamo Hector Gras y el grado es Ingeniería Informática.",
             "I am studying computer science at university",

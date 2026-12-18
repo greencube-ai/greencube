@@ -17,7 +17,13 @@ const FLOOR: f32 = 0.7;
 /// for long material, or without the embedding model.
 pub fn classified(message: &str) -> Option<&'static str> {
     // Writing a new email is a document, whatever the classifier thinks of the words.
-    if crate::mail_agent::is_material(message) || crate::mail_agent::writes_one(message) || message.trim().is_empty() || !touches_an_agent(message) {
+    // General-knowledge/explain questions never launch a personal agent when rules said no.
+    if crate::mail_agent::is_material(message)
+        || crate::mail_agent::writes_one(message)
+        || crate::mail_agent::about_the_world(message)
+        || message.trim().is_empty()
+        || !touches_an_agent(message)
+    {
         return None;
     }
     let vector = crate::embed_router::for_classifier(message)?;
@@ -28,11 +34,14 @@ pub fn classified(message: &str) -> Option<&'static str> {
 /// never sent to the classifier, so a maths question cannot open the email card.
 pub fn touches_an_agent(message: &str) -> bool {
     const HINTS: &[&str] = &[
-        "mail", "inbox", "correo", "correu", "courriel", "posta", "postfach", "posteingang", "gmail", "outlook", "sent me", "send me", "mandado", "mando", "escrito",
-        "wrote me", "reply", "respond", "contesta", "responde", "file", "fichero", "archivo", "fitxer", "fichier", "datei", "bestand", "document", "folder", "carpeta",
-        "cartella", "dossier", "ordner", "map ", "desktop", "escritorio", "escriptori", "bureau", "download", "descarga", "baixad", "telecharg", "pc", "laptop",
-        "ordenador", "ordinador", "computer", "portatil", "saved", "guarde", "guardado", "notes", "apuntes", "apunts", "cv", "contract", "contrato", "contracte",
-        "spreadsheet", "excel", "word", "pdf", "lease", "clutter", "mess", "lio", "desorden", "tidy", "ordena", "endreca", "sort", "scriptie", "scanned", "digitaliz",
+        " mail ", " mails ", " email", " e mail", " inbox", " correo", " correu", " courriel", " posta ", " postfach", " posteingang", " gmail", " outlook",
+        " sent me ", " send me ", " mandado ", " mando ", " escrito ", " wrote me ", " reply ", " respond ", " contesta ", " responde ",
+        " file ", " files ", " fichero", " archivo", " fitxer", " fichier", " datei", " bestand", " document ", " documents ", " documento",
+        " folder", " carpeta", " cartella", " dossier", " ordner", " map ", " desktop", " escritorio", " escriptori", " bureau",
+        " download", " descarga", " baixad", " telecharg", " pc ", " laptop", " ordenador", " ordinador", " computer ", " portatil",
+        " saved ", " guarde ", " guardado", " notes ", " apuntes", " apunts", " cv ", " contract ", " contrato", " contracte",
+        " spreadsheet", " excel", " word doc", " pdf ", " lease ", " clutter", " mess ", " lio ", " desorden", " tidy ", " ordena ", " endreca",
+        " sort my ", " sort the ", " scriptie", " scanned ", " digitaliz",
     ];
     let plain = format!(" {} ", crate::routing::normalize(message));
     HINTS.iter().any(|h| plain.contains(h))
@@ -57,6 +66,9 @@ mod tests {
     fn everyday_chat_never_reaches_the_classifier() {
         assert!(!super::touches_an_agent("what is the derivative of x squared"));
         assert!(!super::touches_an_agent("explicame la fotosintesis"));
+        assert!(!super::touches_an_agent("explain bubble sort in 100 words"));
+        assert!(!super::touches_an_agent("how do I make a strong password and avoid blackmail"));
+        assert!(!super::touches_an_agent("best popcorn recipe for movie night"));
         assert!(super::touches_an_agent("did Laura from HR ever send me that contract?"));
         assert!(super::touches_an_agent("tinc correus nous?"));
     }
