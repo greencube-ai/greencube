@@ -3,7 +3,7 @@
 // installer picks it up (src-tauri/tauri.engine.conf.json), after
 // `cargo build --release --features dynamic-backends` and before `tauri build`:
 //
-//   src-tauri/engine/core/      llama.dll, llama-common.dll, ggml.dll, ggml-base.dll -> beside app.exe
+//   src-tauri/engine/core/      llama.dll, llama-common.dll, mtmd.dll, ggml.dll, ggml-base.dll -> beside app.exe
 //   src-tauri/engine/backends/  every ggml-cpu-*.dll                          -> engine/
 //   src-tauri/engine/backends/vulkan/ggml-vulkan.dll                          -> engine/vulkan/
 //
@@ -62,25 +62,44 @@ function walkFindDirs(rootDir, matchFn, maxDepth = 7) {
   return found;
 }
 
-// Find the newest directory containing the required backend DLL(s). Walks
-// CARGO_TARGET_DIR/release (and src-tauri/target/release as fallback) so any
-// CMake/Ninja layout (out/backends, out/bin, out/build/bin, release/) works.
-function findBackendFile(matchFn, label) {
+// The engine's own CMake output, release/build/llama-cpp-sys-2-*/out, under
+// CARGO_TARGET_DIR (and src-tauri/target as fallback). Only there: the picture
+// engine's build folder carries ggml DLLs of its own.
+function engineOutDirs() {
   const roots = [release, join(root, "src-tauri", "target", "release")].filter(
     (d, i, arr) => existsSync(d) && arr.indexOf(d) === i,
   );
   if (!roots.length) fail(`no ${release}; run cargo build --release --features dynamic-backends first`);
-  const candidates = roots
-    .flatMap((r) => walkFindDirs(r, matchFn))
+  return roots.flatMap((r) => {
+    const build = join(r, "build");
+    if (!existsSync(build)) return [];
+    return readdirSync(build)
+      .filter((d) => d.startsWith("llama-cpp-sys-2-"))
+      .map((d) => join(build, d, "out"))
+      .filter((d) => existsSync(d));
+  });
+}
+
+// The newest folder of the engine's output holding the DLL(s) asked for, in any
+// CMake layout (out/backends, out/bin, out/build/bin, out/build/bin/Release).
+function findBackendFile(matchFn, label, complete = () => true) {
+  const outs = engineOutDirs();
+  const candidates = outs
+    .flatMap((out) => walkFindDirs(out, matchFn))
+    .filter(complete)
     .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   if (!candidates.length) {
-    fail(`no ${label} found anywhere under ${roots.join(", ")}; was the build made with --features dynamic-backends?`);
+    fail(`no ${label} found under ${outs.join(", ") || "build/llama-cpp-sys-2-*/out"}; was the build made with --features dynamic-backends?`);
   }
   return candidates[0];
 }
 
 function backendsDir() {
-  return findBackendFile((f) => f.toLowerCase().startsWith("ggml-cpu") && f.toLowerCase().endsWith(".dll"), "ggml-cpu*.dll");
+  return findBackendFile(
+    (f) => /^ggml-cpu.*\.dll$/i.test(f),
+    "ggml-cpu*.dll beside ggml-vulkan.dll",
+    (dir) => existsSync(join(dir, "ggml-vulkan.dll")),
+  );
 }
 
 function copyInto(dir, files) {
@@ -113,14 +132,20 @@ if (cudaIndex !== -1) {
   process.exit(0);
 }
 
-// What app.exe imports (dumpbin /dependents, 2026-10-20); vision is inside llama-common.
-const core = ["llama.dll", "llama-common.dll", "ggml.dll", "ggml-base.dll"].map((f) => join(release, f));
-for (const file of core) if (!existsSync(file)) fail(`missing ${file}; run cargo build --release --features dynamic-backends first`);
+// What app.exe imports (its import table, 18 Dec 2026; check-app-imports.mjs checks the installer).
+// llama-cpp-sys-2 links them into release/ from its install folder; when they are not
+// there (the 0.1.55 release build on GitHub's runners), take them from the engine's output.
+const coreNames = ["llama.dll", "llama-common.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll"];
+const hasCore = (dir) => coreNames.every((f) => existsSync(join(dir, f)));
+const coreDir = hasCore(release)
+  ? release
+  : findBackendFile((f) => f.toLowerCase() === "llama.dll", coreNames.join(", "), hasCore);
+const core = coreNames.map((f) => join(coreDir, f));
 
 const backends = backendsDir();
 const cpu = readdirSync(backends).filter((f) => /^ggml-cpu.*\.dll$/i.test(f)).map((f) => join(backends, f));
 const vulkan = join(backends, "ggml-vulkan.dll");
-if (!existsSync(vulkan)) fail(`no ggml-vulkan.dll in ${backends}`);
+console.log(`stage-engine: core from ${coreDir}, backends from ${backends}`);
 
 const engine = join(root, "src-tauri", "engine");
 rmSync(engine, { recursive: true, force: true });

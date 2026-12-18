@@ -5,6 +5,7 @@
       "engine/core/ggml.dll": "ggml.dll",
       "engine/core/ggml-base.dll": "ggml-base.dll",
       "engine/core/llama-common.dll": "llama-common.dll",
+      "engine/core/mtmd.dll": "mtmd.dll",
       "engine/backends/": "engine/"
     }
   }
