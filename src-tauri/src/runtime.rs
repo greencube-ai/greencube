@@ -1648,13 +1648,36 @@ fn ram_margin(total: u64) -> u64 {
     (total / 10).max(3 << 29)
 }
 
+/// Practical context-window ceiling for RAM-backed (CPU / shared-RAM iGPU) loads so
+/// compact KV caches (`swa_full=false`) keep generous long-chat & PDF memory (32K on 8 GB,
+/// 64K on 16 GB, 128K on 24+ GB) without greedily claiming every remaining gigabyte of
+/// system RAM or triggering Windows Memory Compression. Dedicated-VRAM cards use
+/// `window_on_card()` and are unaffected. Set `GREENCUBE_RAM_WINDOW_CAP=0` to disable or
+/// a token count to override.
+fn ram_window_ceiling(total: u64) -> u32 {
+    if let Ok(raw) = std::env::var("GREENCUBE_RAM_WINDOW_CAP") {
+        if let Ok(v) = raw.trim().parse::<u32>() {
+            return if v == 0 { u32::MAX } else { v.max(MIN_FIT_CONTEXT) };
+        }
+    }
+    const GB: u64 = 1 << 30;
+    if total <= 10 * GB {
+        32_768
+    } else if total <= 20 * GB {
+        65_536
+    } else {
+        131_072
+    }
+}
+
 /// The window that fits now: free memory, less the margin and what the engine still needs,
-/// over the measured cost per token. Never under `MIN_FIT_CONTEXT`: below it the context's
-/// own step-down decides, as before.
+/// over the measured cost per token, bounded by `ram_window_ceiling(total)` and `cost.cap`.
+/// Never under `MIN_FIT_CONTEXT`: below it the context's own step-down decides, as before.
 fn window_from_cost(cost: &RamCost, available: u64, total: u64) -> u32 {
     let budget = available.saturating_sub(ram_margin(total) + cost.fixed + cost.mapped + cost.snapshots);
     let window = budget / cost.per_token.max(1);
-    let window = u32::try_from(window).unwrap_or(u32::MAX).min(cost.cap) / 256 * 256;
+    let ceiling = cost.cap.min(ram_window_ceiling(total));
+    let window = u32::try_from(window).unwrap_or(u32::MAX).min(ceiling) / 256 * 256;
     window.max(MIN_FIT_CONTEXT)
 }
 
@@ -2646,13 +2669,20 @@ mod tests {
     fn a_second_window_needs_its_own_room_and_the_margin() {
         const GB: u64 = 1 << 30;
         const MB: u64 = 1 << 20;
-        // Cube 2B on built-in graphics, 16 GB laptop (18 Dec): 18 KB a token, 678 MB fixed, 4.4 GB free at load.
+        // Cube 2B on built-in graphics, 16 GB laptop (18 Dec): 18 KB a token, 678 MB fixed.
         let cost = RamCost { path: "e2b".into(), fixed: 678 * MB, per_token: 18 * 1024, q8: true, mapped: 0, window: 0, cap: u32::MAX, snapshots: 0 };
-        let window = window_from_cost(&cost, 4_439 * MB, 16 * GB);
-        assert!(second_window_fits_in(&cost, window, 4_439 * MB, 16 * GB), "alone, the window fits by construction");
-        let after_one = 4_439 * MB - cost.fixed - u64::from(window) * cost.per_token;
-        assert!(!second_window_fits_in(&cost, window, after_one, 16 * GB), "a second one beside it would take the margin");
-        assert!(second_window_fits_in(&cost, window, 8 * GB, 16 * GB), "with room for both it still reads ahead");
+        // Generous ceilings preserve long-chat memory (32K on 8 GB, 64K on 16 GB, 128K on 24+ GB)
+        // while preventing 120K-token RAM spikes on 8-16 GB laptops.
+        assert_eq!(window_from_cost(&cost, 4_439 * MB, 16 * GB), 65_536);
+        assert_eq!(window_from_cost(&cost, 4_439 * MB, 8 * GB), 32_768);
+        assert_eq!(ram_window_ceiling(32 * GB), 131_072);
+        // When free RAM is tighter (3,200 MB), the window fills available budget up to margin,
+        // so a second window beside it would eat into the margin and is refused.
+        let tight = window_from_cost(&cost, 3_200 * MB, 16 * GB);
+        assert!(second_window_fits_in(&cost, tight, 3_200 * MB, 16 * GB), "alone, the window fits by construction");
+        let after_one = 3_200 * MB - cost.fixed - u64::from(tight) * cost.per_token;
+        assert!(!second_window_fits_in(&cost, tight, after_one, 16 * GB), "a second one beside it would take the margin");
+        assert!(second_window_fits_in(&cost, 65_536, 8 * GB, 16 * GB), "with room for both it still reads ahead");
     }
 
     #[test]
@@ -2674,7 +2704,10 @@ mod tests {
         assert!(free_after >= ram_margin(16 * GB) + hybrid.snapshots - 256 * per_token);
         assert!(free_after / 4 >= 16_384 * per_token, "a 16,384-token state can be kept: {} MB free", free_after / MB);
         let without = RamCost { snapshots: 0, ..hybrid.clone() };
-        assert!(window_from_cost(&without, available, 16 * GB) > window);
+        // At 5.68 GB free both hit the 64K RAM ceiling cleanly; under tighter RAM (3.6 GB free),
+        // snapshot reservation actively trims the window so checkpoints remain affordable.
+        assert_eq!(window, 65_536);
+        assert!(window_from_cost(&without, 3_600 * MB, 16 * GB) > window_from_cost(&hybrid, 3_600 * MB, 16 * GB));
     }
 
     #[test]
