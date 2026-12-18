@@ -103,6 +103,21 @@ $("start").onclick=()=>{if(run){stop();return}if(left<=0)set();if(left<=0)return
 $("reset").onclick=()=>{stop();set()};$("min").oninput=$("sec").oninput=()=>{if(!run)set()};set();
 </script>"#;
 
+const POMODORO: &str = r#"<main><h1>{{title}}</h1>
+<div class="row"><button class="go" id="focus">{{focus}} ({{focus_minutes}}m)</button><button id="brk">{{break_label}} ({{break_minutes}}m)</button></div>
+<div class="big" id="left">25:00</div>
+<div class="row"><button class="go" id="start">{{start}}</button><button id="reset">{{reset}}</button></div></main>
+<script>
+const $=i=>document.getElementById(i);const FOCUS={{focus_minutes}}*60,BREAK={{break_minutes}}*60;let mode="focus",left=FOCUS,end=0,run=null;const two=n=>String(n).padStart(2,"0");
+function show(){$("left").textContent=two(Math.floor(left/60))+":"+two(left%60)}
+function beep(){try{const a=new AudioContext();[0,.4,.8].forEach(t=>{const o=a.createOscillator();o.connect(a.destination);o.start(a.currentTime+t);o.stop(a.currentTime+t+.25)})}catch(e){}}
+function stop(){clearInterval(run);run=null;$("start").textContent="{{start}}"}
+function pick(m){stop();mode=m;left=m==="focus"?FOCUS:BREAK;$("focus").className=m==="focus"?"go":"";$("brk").className=m==="break"?"go":"";show()}
+$("focus").onclick=()=>pick("focus");$("brk").onclick=()=>pick("break");
+$("start").onclick=()=>{if(run){stop();return}if(left<=0)left=mode==="focus"?FOCUS:BREAK;end=Date.now()+left*1000;$("start").textContent="{{pause}}";run=setInterval(()=>{left=Math.max(0,Math.ceil((end-Date.now())/1000));show();if(left<=0){stop();$("left").textContent="{{done}}";beep()}},200)};
+$("reset").onclick=()=>pick(mode);pick("focus");
+</script>"#;
+
 const STOPWATCH: &str = r#"<main><h1>{{title}}</h1><div class="big" id="time">00:00.00</div>
 <div class="row"><button class="go" id="start">{{start}}</button><button id="lap">{{lap}}</button><button id="reset">{{reset}}</button></div><ul id="laps"></ul></main>
 <script>
@@ -181,6 +196,7 @@ const WORDS: &[(&str, &str, &str)] = &[
     ("rate_hint", "Today's rate", "El cambio de hoy"), ("rate_note", "This works offline, so it cannot know today's rate. Look it up and type it here.", "Esto funciona sin internet, así que no sabe el cambio de hoy. Búscalo y escríbelo aquí."),
     ("enter_rate", "Type the rate to see the result", "Escribe el cambio para ver el resultado"), ("when", "Date and time", "Fecha y hora"), ("days", "days", "días"), ("hours", "hours", "horas"), ("minutes", "minutes", "minutos"), ("seconds", "seconds", "segundos"),
     ("reached", "It's time!", "¡Ya ha llegado!"), ("start", "Start", "Empezar"), ("pause", "Pause", "Pausa"), ("reset", "Reset", "Reiniciar"), ("done", "Time!", "¡Tiempo!"), ("lap", "Lap", "Vuelta"),
+    ("focus", "Focus", "Enfoque"), ("break_label", "Break", "Descanso"),
     ("add_hint", "Something to do", "Algo que hacer"), ("add", "Add", "Añadir"), ("remove", "Remove", "Quitar"), ("left", "still to do", "por hacer"), ("empty", "Nothing here yet", "Aún no hay nada"),
     ("bill", "Bill", "Cuenta"), ("tip_percent", "Tip %", "Propina %"), ("people", "People", "Personas"), ("tip", "Tip", "Propina"), ("total", "Total", "Total"), ("each", "Each person", "Cada persona"),
     ("weight_kg", "Weight (kg)", "Peso (kg)"), ("height_cm", "Height (cm)", "Altura (cm)"), ("enter_both", "Enter your weight and height", "Escribe tu peso y tu altura"),
@@ -216,6 +232,9 @@ fn tool_named(plain: &str) -> Option<&'static str> {
     }
     if has(&[" countdown ", " cuenta atras ", " cuenta regresiva "]) {
         return Some("countdown");
+    }
+    if has(&[" pomodoro "]) {
+        return Some("pomodoro");
     }
     if has(&[" timer ", " temporizador "]) {
         return Some("timer");
@@ -263,8 +282,33 @@ pub fn word_is_spanish(message: &str) -> bool {
     ["calculadora", "conversor", "convertidor", "temporizador", "cronometro", "cuenta atras", "cuenta regresiva", "lista de", "contrasena", "generador", "hazme", "crea ", "quiero", "necesito"].iter().any(|word| plain.contains(word))
 }
 
-/// A number of minutes the message gives: "temporizador de 25 minutos".
+/// A focus/break minute pair such as "25/5" or "50/10" for a Pomodoro timer (defaults to 25/5).
+fn pomodoro_pair(message: &str) -> (u32, u32) {
+    for raw in message.split_whitespace() {
+        let token = raw.trim_matches(|c: char| !c.is_ascii_digit() && c != '/');
+        if let Some((a, b)) = token.split_once('/') {
+            if let (Ok(focus), Ok(brk)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                if (1..=180).contains(&focus) && (1..=60).contains(&brk) {
+                    return (focus, brk);
+                }
+            }
+        }
+    }
+    (25, 5)
+}
+
+/// A number of minutes the message gives: "temporizador de 25 minutos", "25/5 minute timer".
 fn minutes_in(message: &str) -> u32 {
+    for raw in message.split_whitespace() {
+        let token = raw.trim_matches(|c: char| !c.is_ascii_digit() && c != '/');
+        if let Some((a, _)) = token.split_once('/') {
+            if let Ok(focus) = a.parse::<u32>() {
+                if (1..=1440).contains(&focus) {
+                    return focus;
+                }
+            }
+        }
+    }
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split(' ').collect();
     words
@@ -281,6 +325,7 @@ pub fn page(tool: &str, message: &str, spanish: bool) -> Option<(String, String)
         "units" => (UNITS, "Unit converter", "Conversor de unidades"),
         "currency" => (CURRENCY, "Currency converter", "Conversor de divisas"),
         "countdown" => (COUNTDOWN, "Countdown", "Cuenta atrás"),
+        "pomodoro" => (POMODORO, "Pomodoro Timer", "Temporizador Pomodoro"),
         "timer" => (TIMER, "Timer", "Temporizador"),
         "stopwatch" => (STOPWATCH, "Stopwatch", "Cronómetro"),
         "todo" => (TODO, "To-do list", "Lista de tareas"),
@@ -290,10 +335,13 @@ pub fn page(tool: &str, message: &str, spanish: bool) -> Option<(String, String)
         "vat" => (VAT, "VAT calculator", "Calculadora de IVA"),
         _ => return None,
     };
+    let (focus_m, break_m) = pomodoro_pair(message);
     let title = if spanish { es } else { en };
     let mut filled = body
         .replace("{{title}}", title)
         .replace("{{start_minutes}}", &minutes_in(message).to_string())
+        .replace("{{focus_minutes}}", &focus_m.to_string())
+        .replace("{{break_minutes}}", &break_m.to_string())
         .replace("{{start_rate}}", if spanish { "21" } else { "20" });
     for (key, en, es) in WORDS {
         let word = if spanish { es } else { en };
@@ -347,7 +395,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_a_whole_page_with_nothing_left_to_fill_in() {
-        for tool in ["calculator", "units", "currency", "countdown", "timer", "stopwatch", "todo", "tip", "bmi", "password", "vat"] {
+        for tool in ["calculator", "units", "currency", "countdown", "pomodoro", "timer", "stopwatch", "todo", "tip", "bmi", "password", "vat"] {
             for spanish in [false, true] {
                 let (title, html) = page(tool, "", spanish).unwrap();
                 assert!(!title.is_empty());
@@ -356,5 +404,8 @@ mod tests {
             }
         }
         assert!(page("timer", "temporizador de 25 minutos", true).unwrap().1.contains("value=\"25\""));
+        assert_eq!(tool_asked("make a pomodoro timer with 25/5 toggle"), Some("pomodoro"));
+        let (_, pomo_html) = page("pomodoro", "pomodoro 50/10 timer", false).unwrap();
+        assert!(pomo_html.contains("Focus (50m)") && pomo_html.contains("Break (10m)"), "{pomo_html}");
     }
 }

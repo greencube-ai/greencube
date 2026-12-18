@@ -2385,23 +2385,32 @@ function stripCollapsedArtifactNotes(text: string): string {
 const VERIFY_FOOTER_RE =
   /\n*(?:-{3,}\s*\n+)?\s*\*[^*\n]*(?:AI-generated|Generado por IA|Generat per IA|Généré par IA|Gerado por IA|Generato da IA|KI-generiert|Door AI gemaakt)[^*\n]*\*\s*(?=\n|$)/gi;
 
-function stripVerifyFooter(markdown: string): { body: string; hadFooter: boolean } {
+function stripVerifyFooter(markdown: string): { body: string; hadFooter: boolean; footerText: string | null } {
   let hadFooter = false;
+  let footerText: string | null = null;
   const body = markdown
-    .replace(VERIFY_FOOTER_RE, () => {
+    .replace(VERIFY_FOOTER_RE, (match) => {
       hadFooter = true;
+      const cleaned = match
+        .replace(/^\s*-{3,}\s*/m, "")
+        .replace(/\*/g, "")
+        .replace(/⚠️\s*/g, "")
+        .trim();
+      if (cleaned && !/^AI-generated\b/i.test(cleaned)) {
+        footerText = cleaned;
+      }
       return "";
     })
     .replace(/\n{3,}/g, "\n\n")
     .replace(/\n+-{3,}\s*$/g, "")
     .trimEnd();
-  return { body, hadFooter };
+  return { body, hadFooter, footerText };
 }
 
-function VerifyFooter() {
+function VerifyFooter({ text }: { text?: string | null }) {
   return (
     <div className="mt-3 text-[11px] tracking-wide text-ink-faint">
-      {t("AI-generated — double-check important details")}
+      {text || t("AI-generated — double-check important details")}
     </div>
   );
 }
@@ -5370,7 +5379,7 @@ function AssistantBubble({
       {extracted.incompleteWebpage && (
         <IncompleteWebpageCard title={extracted.incompleteWebpage.title} />
       )}
-      {stripped.hadFooter && <VerifyFooter />}
+      {stripped.hadFooter && <VerifyFooter text={stripped.footerText} />}
       {stripped.body && (
         <span className="inline-flex items-center gap-1.5">
           <CopyReplyButton text={stripped.body} />
