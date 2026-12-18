@@ -629,6 +629,26 @@ fn take_next_parting(model: &LlamaModel, tokens: &[LlamaToken]) -> Option<usize>
     Some(hint.len())
 }
 
+/// Whether storing a new snapshot of `new_bytes` (replacing `replaced_bytes`
+/// already counted in `current_total`) fits within the 1/4-of-free-RAM budget.
+///
+/// Previously `remember_checkpoint` and `remember_prefix` added `new_bytes`
+/// without subtracting the slot being overwritten, causing Qwen3.5 4B coding
+/// agent checkpoints (~172 MB) to be falsely refused at ~1.1 GB free RAM
+/// (`342 MB > 293 MB`, 18 Dec).
+fn snapshot_fits_budget(
+    current_total: usize,
+    replaced_bytes: usize,
+    new_bytes: usize,
+    available_bytes: usize,
+) -> (bool, usize) {
+    let total_after = current_total
+        .saturating_sub(replaced_bytes)
+        .saturating_add(new_bytes);
+    let ok = available_bytes == 0 || total_after <= available_bytes / 4;
+    (ok, total_after)
+}
+
 /// Keep the state after `tokens` as a checkpoint, on the same memory terms as
 /// `remember_prefix`.
 fn remember_checkpoint(ctx: &LlamaContext, model_key: usize, ctx_window: u32, tokens: Vec<LlamaToken>) {
@@ -638,8 +658,30 @@ fn remember_checkpoint(ctx: &LlamaContext, model_key: usize, ctx_window: u32, to
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     let available = sys.available_memory() as usize;
-    let total_after = total_snapshot_bytes().saturating_add(state.byte_len());
-    if available > 0 && total_after > available / 4 {
+    let new_len = tokens.len();
+    let replaced_bytes = checkpoint()
+        .lock()
+        .ok()
+        .map(|cache| {
+            let base_len = cache
+                .base
+                .as_ref()
+                .filter(|base| base.model_key == model_key && base.n_ctx == ctx_window)
+                .map(|base| base.tokens.len());
+            if replaces_base(base_len, new_len) {
+                cache.base.as_ref().map_or(0, |p| p.state.byte_len())
+            } else {
+                cache.recent.as_ref().map_or(0, |p| p.state.byte_len())
+            }
+        })
+        .unwrap_or(0);
+    let (fits, total_after) = snapshot_fits_budget(
+        total_snapshot_bytes(),
+        replaced_bytes,
+        state.byte_len(),
+        available,
+    );
+    if !fits {
         log::info!(
             "Not keeping a checkpoint: {} MB total snapshots against {} MB free",
             total_after / 1_048_576,
@@ -1225,8 +1267,18 @@ fn remember_prefix(ctx: &LlamaContext, model_key: usize, ctx_window: u32, tokens
     sys.refresh_memory();
     let available = sys.available_memory() as usize;
     let snapshot = state.byte_len();
-    let total_after = total_snapshot_bytes().saturating_add(snapshot);
-    if available > 0 && total_after > available / 4 {
+    let replaced_bytes = prefix_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.as_ref().map(|p| p.state.byte_len()))
+        .unwrap_or(0);
+    let (fits, total_after) = snapshot_fits_budget(
+        total_snapshot_bytes(),
+        replaced_bytes,
+        snapshot,
+        available,
+    );
+    if !fits {
         log::info!(
             "Not keeping the read context: {} MB total snapshots against {} MB free",
             total_after / 1_048_576,
@@ -1391,9 +1443,10 @@ pub(crate) fn default_threads() -> i32 {
 }
 
 /// Decode thread count (single-token matmul is memory-bandwidth bound and stalls
-/// on slow LP-E barrier stragglers on hybrid Intel CPUs; overridable via
-/// `GREENCUBE_DECODE_THREADS` or `GREENCUBE_THREADS` for sweeps).
-fn decode_threads(physical_cores: usize) -> i32 {
+/// on slow LP-E barrier stragglers on hybrid Intel/AMD CPUs; uses hardware
+/// topology `fast_decode_cores`, overridable via `GREENCUBE_DECODE_THREADS` or
+/// `GREENCUBE_THREADS` for sweeps).
+fn decode_threads(topology: crate::hardware::CpuTopology) -> i32 {
     if let Some(n) = std::env::var("GREENCUBE_DECODE_THREADS")
         .or_else(|_| std::env::var("GREENCUBE_THREADS"))
         .ok()
@@ -1402,10 +1455,10 @@ fn decode_threads(physical_cores: usize) -> i32 {
     {
         return n;
     }
-    inference_threads(physical_cores) as i32
+    topology.fast_decode_cores as i32
 }
 
-fn batch_threads(physical_cores: usize) -> i32 {
+fn batch_threads(topology: crate::hardware::CpuTopology) -> i32 {
     if let Some(n) = std::env::var("GREENCUBE_THREADS")
         .ok()
         .and_then(|v| v.trim().parse::<i32>().ok())
@@ -1413,7 +1466,41 @@ fn batch_threads(physical_cores: usize) -> i32 {
     {
         return n;
     }
-    inference_threads(physical_cores) as i32
+    inference_threads(topology.physical_cores) as i32
+}
+
+/// Whether sliding-window attention layers (e.g. Gemma 4's 5:1 SWA layers) use
+/// compact ring-buffer KV caches (`swa_full = false`, ~9.6 KB/tok Q8 vs ~35 KB/tok
+/// full — ~3.5x more context per GB). GreenCube always runs `n_seq_max = 1` and
+/// already validates `window_intact()` before every prefix reuse. Set
+/// `GREENCUBE_SWA_FULL=1` to force full-size SWA caches for A/B benchmarks.
+pub(crate) fn use_compact_swa() -> bool {
+    !std::env::var("GREENCUBE_SWA_FULL")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+}
+
+/// Device LRFU MoE expert cache size in bytes when routed experts live in system
+/// RAM (`experts_run_from_memory() == true`). Overridable via
+/// `GREENCUBE_MOE_CACHE_MIB` (0 = disabled). Automatically allocates a safe
+/// 512 MiB cache only when the Auto-Fit Ladder kept a roomy >= 1536 MiB VRAM
+/// margin on a dedicated card so tight cards never evict under WDDM.
+fn moe_cache_bytes_for(
+    env_mib: Option<&str>,
+    experts_in_memory: bool,
+    processor_only: bool,
+    integrated: bool,
+    fit_margin_mib: u32,
+) -> usize {
+    if let Some(raw) = env_mib {
+        if let Ok(mib) = raw.trim().parse::<usize>() {
+            return mib.saturating_mul(1024 * 1024);
+        }
+    }
+    if experts_in_memory && !processor_only && !integrated && fit_margin_mib >= 1_536 {
+        512 * 1024 * 1024
+    } else {
+        0
+    }
 }
 
 /// The window (tokens) of the last context made for an answer, 0 before the first. What the app sizes
@@ -1573,20 +1660,30 @@ fn build_ctx_params_inner(n_ctx: u32, quantized_kv: bool, commit_hysteresis: boo
 /// cache type and attention, exactly as the engine will answer with them. Also what
 /// `runtime` measures a window's memory with, so the measurement matches the answer.
 pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContextParams {
-    let mut sys = sysinfo::System::new();
-    sys.refresh_cpu();
-    let physical = sys.physical_core_count().unwrap_or(4);
-    let n_threads = decode_threads(physical);
-    let n_threads_batch = batch_threads(physical);
+    let topology = crate::hardware::cpu_core_topology();
+    let n_threads = decode_threads(topology);
+    let n_threads_batch = batch_threads(topology);
     let safe_ctx = window;
     let mut params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(safe_ctx))
         .with_n_threads(n_threads)
         .with_n_threads_batch(n_threads_batch)
-        .with_n_batch(safe_ctx.min(2048));
+        .with_n_batch(safe_ctx.min(2048))
+        .with_swa_full(!use_compact_swa());
     // Measuring only: a smaller micro-batch for the card's compute buffer.
     if let Some(ubatch) = std::env::var("GREENCUBE_UBATCH").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
         params = params.with_n_ubatch(ubatch);
+    }
+
+    let moe_cache = moe_cache_bytes_for(
+        std::env::var("GREENCUBE_MOE_CACHE_MIB").ok().as_deref(),
+        crate::runtime::experts_run_from_memory(),
+        is_processor_only_context(),
+        graphics_is_integrated(),
+        crate::runtime::fit_margin_mib(),
+    );
+    if moe_cache > 0 {
+        params = params.with_moe_cache_size(moe_cache);
     }
 
     if quantized_kv {
@@ -1619,7 +1716,7 @@ pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContext
 /// offload"), and Gemma 4 E2B and E4B answered "<pad><pad>..." on every message, on the old and the new llama.cpp (Intel
 /// graphics, 10 Dec). Disable op_offload whenever the resident model is on CPU OR a benchmark CPU-only copy is active.
 pub(crate) fn on_processor_only(params: LlamaContextParams) -> LlamaContextParams {
-    if is_processor_only_context() {
+    if is_processor_only_context() && !crate::runtime::cpu_op_offload_enabled() {
         params.with_op_offload(false)
     } else {
         params
@@ -4765,5 +4862,38 @@ mod forced_artifact_grammar_tests {
         write_token_sidecar(&p, &sample);
         assert_eq!(read_token_sidecar(&p), Some(sample));
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn snapshot_budget_subtracts_replaced_slot() {
+        use super::snapshot_fits_budget;
+        const MB: usize = 1024 * 1024;
+        // Exact Qwen3.5 4B OpenCode case (18 Dec): replacing a 172 MB checkpoint with a
+        // 175 MB one at 1,173 MB free (~293 MB quarter budget). Old math summed 347 MB
+        // and refused; subtracting the replaced slot gives 175 MB <= 293 MB -> PASS.
+        let (ok, after) = snapshot_fits_budget(172 * MB, 172 * MB, 175 * MB, 1_173 * MB);
+        assert!(ok, "replacing the existing 172 MB slot should fit");
+        assert_eq!(after, 175 * MB);
+
+        // Truly exceeding the budget (adding a second 175 MB slot without replacing) still refuses.
+        let (ok2, after2) = snapshot_fits_budget(172 * MB, 0, 175 * MB, 1_173 * MB);
+        assert!(!ok2);
+        assert_eq!(after2, 347 * MB);
+    }
+
+    #[test]
+    fn moe_cache_only_enables_for_roomy_dedicated_gpu_with_ram_experts() {
+        use super::moe_cache_bytes_for;
+        const MIB: usize = 1024 * 1024;
+        // Dedicated GPU with experts in RAM and >= 1536 MiB fit margin -> 512 MiB LRFU cache.
+        assert_eq!(moe_cache_bytes_for(None, true, false, false, 1_536), 512 * MIB);
+        // Tight margin (< 1536 MiB), CPU-only, integrated GPU, or all experts on GPU -> 0.
+        assert_eq!(moe_cache_bytes_for(None, true, false, false, 768), 0);
+        assert_eq!(moe_cache_bytes_for(None, true, true, false, 1_536), 0);
+        assert_eq!(moe_cache_bytes_for(None, true, false, true, 1_536), 0);
+        assert_eq!(moe_cache_bytes_for(None, false, false, false, 1_536), 0);
+        // Explicit env override always wins (including 0 to disable).
+        assert_eq!(moe_cache_bytes_for(Some("0"), true, false, false, 1_536), 0);
+        assert_eq!(moe_cache_bytes_for(Some("1024"), false, false, false, 0), 1024 * MIB);
     }
 }

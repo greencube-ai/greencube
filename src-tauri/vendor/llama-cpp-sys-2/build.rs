@@ -1020,6 +1020,18 @@ fn main() {
         println!("cargo:backends_dir={}", out_dir.join("backends").display());
     }
 
+    // Optional surgical C/C++ compiler override for llama.cpp/ggml only (e.g.
+    // `LLAMA_CMAKE_C_COMPILER=clang-cl` on Windows CI for +21% CPU prefill
+    // speed with AVX-VNNI without affecting other Rust crates' cc builds).
+    println!("cargo:rerun-if-env-changed=LLAMA_CMAKE_C_COMPILER");
+    println!("cargo:rerun-if-env-changed=LLAMA_CMAKE_CXX_COMPILER");
+    if let Some(c_compiler) = env::var("LLAMA_CMAKE_C_COMPILER").ok().filter(|s| !s.trim().is_empty()) {
+        config.define("CMAKE_C_COMPILER", c_compiler);
+    }
+    if let Some(cxx_compiler) = env::var("LLAMA_CMAKE_CXX_COMPILER").ok().filter(|s| !s.trim().is_empty()) {
+        config.define("CMAKE_CXX_COMPILER", cxx_compiler);
+    }
+
     // General
     config
         .profile(&profile)

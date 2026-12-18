@@ -707,4 +707,30 @@ impl LlamaContextParams {
     pub fn kv_unified(&self) -> bool {
         self.context_params.kv_unified
     }
+
+    /// Set the device LRFU cache size in bytes for MoE experts kept in host memory (0 = disabled).
+    #[must_use]
+    pub fn with_moe_cache_size(mut self, bytes: usize) -> Self {
+        self.context_params.moe_cache_size = bytes;
+        self
+    }
+
+    /// Get the device LRFU cache size in bytes for MoE experts kept in host memory.
+    #[must_use]
+    pub fn moe_cache_size(&self) -> usize {
+        self.context_params.moe_cache_size
+    }
+
+    /// Set the share (`0.0..=1.0`) of MoE cache misses computed on CPU instead of uploaded.
+    #[must_use]
+    pub fn with_moe_cache_cpu_share(mut self, share: f32) -> Self {
+        self.context_params.moe_cache_cpu_share = share;
+        self
+    }
+
+    /// Get the share of MoE cache misses computed on CPU instead of uploaded.
+    #[must_use]
+    pub fn moe_cache_cpu_share(&self) -> f32 {
+        self.context_params.moe_cache_cpu_share
+    }
 }
