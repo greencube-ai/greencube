@@ -332,19 +332,103 @@ fn answer(host: &dyn ModelHost, mut stream: TcpStream) {
 
 // ---- One chat completion ----------------------------------------------------
 
-/// Thinking costs every step of an agent's work its own wait, and on a laptop
-/// that wait is long: it is on when the client asks for it, off otherwise.
-fn thinking_asked(request: &Value) -> bool {
+/// Returns the client's explicit thinking preference if specified, or `None`
+/// when the client omitted thinking controls.
+fn explicit_thinking_asked(request: &Value) -> Option<bool> {
     if let Some(on) = request.pointer("/chat_template_kwargs/enable_thinking").and_then(Value::as_bool) {
-        return on;
+        return Some(on);
     }
     if let Some(on) = request.get("think").and_then(Value::as_bool) {
-        return on;
+        return Some(on);
     }
-    match request.get("reasoning_effort").and_then(Value::as_str) {
-        Some(effort) => !matches!(effort, "none" | "minimal"),
-        None => request.pointer("/reasoning/effort").and_then(Value::as_str).is_some_and(|e| !matches!(e, "none" | "minimal")),
+    if let Some(effort) = request.get("reasoning_effort").and_then(Value::as_str) {
+        return Some(!matches!(effort, "none" | "minimal"));
     }
+    request
+        .pointer("/reasoning/effort")
+        .and_then(Value::as_str)
+        .map(|e| !matches!(e, "none" | "minimal"))
+}
+
+/// Thinking costs every step of an agent's work its own wait, and on a laptop
+/// that wait is long: it is on when the client asks for it, off otherwise.
+#[cfg(test)]
+fn thinking_asked(request: &Value) -> bool {
+    explicit_thinking_asked(request).unwrap_or(false)
+}
+
+/// Detects whether a Gemma 4 tool-calling session is currently stuck (the last
+/// two assistant tool calls repeated the exact same function+arguments, or the
+/// immediately preceding tool result reported an error/failure).
+fn tool_loop_needs_recovery(request: &Value) -> bool {
+    let Some(messages) = request.get("messages").and_then(Value::as_array) else {
+        return false;
+    };
+    // 1. Check if the very last message is a tool error/failure result.
+    if let Some(last) = messages.last() {
+        if last.get("role").and_then(Value::as_str) == Some("tool") {
+            let body = last
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let trimmed = body.trim_start();
+            if trimmed.starts_with("error:")
+                || trimmed.starts_with("error ")
+                || trimmed.contains("assertionerror")
+                || trimmed.contains("oldstring not found")
+                || trimmed.contains("command failed")
+                || trimmed.contains("exit code ")
+            {
+                return true;
+            }
+        }
+    }
+    // 2. Check if the two most recent assistant tool calls are identical.
+    let mut recent_sigs: Vec<String> = Vec::new();
+    for msg in messages.iter().rev() {
+        if msg.get("role").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) else {
+            continue;
+        };
+        if calls.is_empty() {
+            continue;
+        }
+        let sig = calls
+            .iter()
+            .map(|c| {
+                let name = c.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+                let args = c.pointer("/function/arguments").and_then(Value::as_str).unwrap_or("");
+                format!("{name}:{args}")
+            })
+            .collect::<Vec<_>>()
+            .join("|");
+        recent_sigs.push(sig);
+        if recent_sigs.len() == 2 {
+            break;
+        }
+    }
+    recent_sigs.len() == 2 && recent_sigs[0] == recent_sigs[1]
+}
+
+/// Keep thinking OFF by default for fast tool steps (3–4x faster than always-on
+/// thinking), but automatically engage Gemma 4's thought channel on recovery
+/// turns when a tool call just repeated identically or returned an error.
+/// Always honors an explicit client preference (`think`, `enable_thinking`,
+/// `reasoning_effort`).
+fn enable_thinking_for_request(request: &Value, model_path: &str) -> bool {
+    if let Some(explicit) = explicit_thinking_asked(request) {
+        return explicit;
+    }
+    let has_tools = request
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| !tools.is_empty());
+    let lower = model_path.to_ascii_lowercase();
+    let is_gemma4 = lower.contains("gemma-4") || lower.contains("gemma4");
+    has_tools && is_gemma4 && tool_loop_needs_recovery(request)
 }
 
 fn sampling_asked(request: &Value) -> ClientSampling {
@@ -464,8 +548,6 @@ fn chat(host: &dyn ModelHost, body: &[u8], stream: &mut TcpStream) {
             for_template.insert(key.to_string(), value.clone());
         }
     }
-    for_template.insert("enable_thinking".to_string(), Value::Bool(thinking_asked(&request)));
-    let for_template = Value::Object(for_template).to_string();
     let lent = host.lend(&mut |served| reply(served, &request, &for_template, stream));
     if let Err(error) = lent {
         send_error(stream, 503, &error);
@@ -473,9 +555,13 @@ fn chat(host: &dyn ModelHost, body: &[u8], stream: &mut TcpStream) {
 }
 
 /// One reply with the lent model.
-fn reply(served: &Served, request: &Value, for_template: &str, stream: &mut TcpStream) {
+fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, stream: &mut TcpStream) {
     let model = served.model;
     let path = served.file.to_string();
+    let mut for_template_map = base_template.clone();
+    let enable_thinking = enable_thinking_for_request(request, &path);
+    for_template_map.insert("enable_thinking".to_string(), Value::Bool(enable_thinking));
+    let for_template = Value::Object(for_template_map).to_string();
     let mut templates = TEMPLATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if templates.as_ref().map_or(true, |(for_path, _)| *for_path != path) {
         *templates = None;
@@ -485,7 +571,7 @@ fn reply(served: &Served, request: &Value, for_template: &str, stream: &mut TcpS
         }
     }
     let Some((_, read_templates)) = templates.as_ref() else { return };
-    let (session, rendered) = match OaiChat::new(read_templates, model, for_template) {
+    let (session, rendered) = match OaiChat::new(read_templates, model, &for_template) {
         Ok(pair) => pair,
         Err(error) => return send_error(stream, 400, &format!("This model's template could not take the request: {error}")),
     };
@@ -720,5 +806,49 @@ mod tests {
         assert!(!thinking_asked(&json!({ "reasoning_effort": "none" })));
         assert!(thinking_asked(&json!({ "chat_template_kwargs": { "enable_thinking": true } })));
         assert!(!thinking_asked(&json!({ "think": false, "reasoning_effort": "high" })));
+    }
+
+    #[test]
+    fn gemma4_enables_thinking_only_for_tool_loop_recovery() {
+        let tools = json!([{ "type": "function", "function": { "name": "read" } }]);
+        let normal_turn = json!({
+            "tools": tools,
+            "messages": [
+                { "role": "user", "content": "Fix bug" },
+                { "role": "assistant", "tool_calls": [{ "function": { "name": "read", "arguments": "{\"path\":\"a.js\"}" } }] },
+                { "role": "tool", "content": "export const x = 1;" }
+            ]
+        });
+        let repeated_call = json!({
+            "tools": tools,
+            "messages": [
+                { "role": "user", "content": "Fix bug" },
+                { "role": "assistant", "tool_calls": [{ "function": { "name": "read", "arguments": "{\"path\":\"a.js\"}" } }] },
+                { "role": "tool", "content": "export const x = 1;" },
+                { "role": "assistant", "tool_calls": [{ "function": { "name": "read", "arguments": "{\"path\":\"a.js\"}" } }] },
+                { "role": "tool", "content": "export const x = 1;" }
+            ]
+        });
+        let tool_error = json!({
+            "tools": tools,
+            "messages": [
+                { "role": "user", "content": "Fix bug" },
+                { "role": "assistant", "tool_calls": [{ "function": { "name": "edit", "arguments": "{}" } }] },
+                { "role": "tool", "content": "Error: oldString not found in a.js" }
+            ]
+        });
+        let explicit_off = json!({
+            "tools": tools,
+            "think": false,
+            "messages": repeated_call["messages"].clone()
+        });
+        let gemma = "C:/models/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf";
+        let qwen = "C:/models/Qwen3.5-4B-Q4_K_M.gguf";
+
+        assert!(!enable_thinking_for_request(&normal_turn, gemma), "normal turn stays fast");
+        assert!(enable_thinking_for_request(&repeated_call, gemma), "repeated tool call engages thinking to break loop");
+        assert!(enable_thinking_for_request(&tool_error, gemma), "tool error engages thinking to recover");
+        assert!(!enable_thinking_for_request(&explicit_off, gemma), "explicit think:false is always respected");
+        assert!(!enable_thinking_for_request(&repeated_call, qwen), "non-gemma models stay off unless asked");
     }
 }
