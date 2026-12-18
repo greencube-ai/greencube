@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "Praat in plaats van te typen",
   "Read aloud": "Voorlezen",
   "Stop reading": "Stoppen met voorlezen",
-  "Bring your own": "Gebruik je eigen"
+  "Bring your own": "Gebruik je eigen",
+  "Context window": "Contextvenster",
+  "on this PC": "op deze pc",
+  "Compacting…": "Samenvatten…",
+  "Compacting earlier messages": "Eerdere berichten samenvatten",
+  "Compacting earlier messages…": "Eerdere berichten samenvatten…",
+  "Compact chat now": "Chat nu samenvatten",
+  "Available after a few turns in this chat.": "Beschikbaar na een paar berichten.",
+  "{used} / {limit} tokens": "{used} / {limit} tokens",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "Contextvenster: {pct}% ({used} / {limit} tokens) · Automatisch samenvatten bij {threshold}%",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Past zich automatisch aan het vrije RAM op deze pc aan. Bij {threshold}% worden eerdere berichten automatisch samengevat zodat ik deze chat blijf onthouden.",
+  "Earlier {count} messages compacted into memory": "{count} eerdere berichten samengevat in geheugen",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "{count} eerdere berichten samengevat zodat ik deze chat blijf onthouden.",
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat samengevat — {count} eerdere berichten opgeslagen in geheugen."
 }

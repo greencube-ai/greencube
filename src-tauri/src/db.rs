@@ -5119,4 +5119,37 @@ mod tests {
         std::fs::remove_dir_all(&temp_dir)?;
         Ok(())
     }
+
+    #[test]
+    fn rewinding_conversation_invalidates_compacted_summary() -> anyhow::Result<()> {
+        let temp_dir = std::env::temp_dir().join(format!("gc-db-test-{}", uuid::Uuid::new_v4()));
+        let db_path = temp_dir.join("conversations.db");
+
+        std::fs::create_dir_all(&temp_dir)?;
+
+        {
+            let db = Db::open(&db_path)?;
+            let conv_id = db.create_conversation("Compaction rewind test")?;
+            db.add_message(&conv_id, "user", "First question about budgets")?;
+            db.add_message(&conv_id, "assistant", "Budget is 1200 EUR.")?;
+            db.add_message(&conv_id, "user", "Second question about dates")?;
+            db.add_message(&conv_id, "assistant", "Deadline is May 14.")?;
+
+            let all = db.load_messages(&conv_id)?;
+            assert_eq!(all.len(), 4);
+
+            db.upsert_conversation_summary(&conv_id, "- Budget is 1200 EUR.", all[1].id)?;
+            let stored = db.get_conversation_summary(&conv_id)?;
+            assert!(stored.is_some());
+
+            // Editing/rewinding from user turn 1 must clear the stored summary so
+            // stale context cannot leak back into the edited branch.
+            let removed = db.remove_from_user_turn(&conv_id, 1)?;
+            assert_eq!(removed, 2);
+            assert!(db.get_conversation_summary(&conv_id)?.is_none());
+        }
+
+        std::fs::remove_dir_all(&temp_dir)?;
+        Ok(())
+    }
 }

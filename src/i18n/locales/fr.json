@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "Parlez au lieu de taper",
   "Read aloud": "Lire à voix haute",
   "Stop reading": "Arrêter la lecture",
-  "Bring your own": "Apportez le vôtre"
+  "Bring your own": "Apportez le vôtre",
+  "Context window": "Fenêtre de contexte",
+  "on this PC": "sur ce PC",
+  "Compacting…": "Compactage…",
+  "Compacting earlier messages": "Compactage des anciens messages",
+  "Compacting earlier messages…": "Compactage des anciens messages…",
+  "Compact chat now": "Compacter le chat",
+  "Available after a few turns in this chat.": "Disponible après quelques échanges.",
+  "{used} / {limit} tokens": "{used} / {limit} jetons",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "Fenêtre de contexte : {pct}% ({used} / {limit} jetons) · Compactage auto à {threshold}%",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "S’adapte automatiquement à la RAM libre de ce PC. À {threshold}%, les anciens messages sont compactés automatiquement pour garder le fil.",
+  "Earlier {count} messages compacted into memory": "{count} anciens messages compactés en mémoire",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "{count} anciens messages compactés pour continuer à me souvenir de ce chat.",
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat compacté — {count} anciens messages résumés en mémoire."
 }

@@ -311,23 +311,12 @@ const MEMORY_RESCAN_MAX_WINDOWS_PER_CONVERSATION: usize = 18;
 const MEMORY_RESCAN_MESSAGE_MAX_CHARS: usize = 1_200;
 const MEMORY_RESCAN_MODEL_CHUNK_LIMIT: usize = 96;
 
-// Rigid base (docs/RIGID_BASE.md, P0): conversation summary / compaction is
-// dormant. Without cross-session memory it isn't load-bearing, and on a slow
-// single-model machine the refresh can't keep up — a stale summary then drives
-// confidently-wrong recall. A long chat instead fits the window (fit-to-context
-// drops oldest turns, never hard-errors) and the long-chat warning nudges the
-// user to start fresh. Code preserved for re-enabling in isolation.
-const SUMMARY_ENABLED: bool = false;
-
-const SUMMARY_MAX_CHARS: usize = 2_400;
+// Conversation compaction constants live in `crate::compaction`.
+// Compaction stays completely silent (zero overhead) from 0%–79% of this machine's
+// live flexible context window, runs synchronously pre-turn once fill reaches ≥80%,
+// and can also be triggered manually on demand via `compact_conversation`.
+const SUMMARY_MAX_CHARS: usize = crate::compaction::SUMMARY_MAX_CHARS_NORMAL;
 const SUMMARY_MESSAGE_MAX_CHARS: usize = 1_200;
-// Keep this many recent messages unsummarised so the model always sees raw recent context.
-const SUMMARY_KEEP_RECENT: usize = 10;
-const SUMMARY_REFRESH_STEP: usize = 4;
-const SUMMARY_START_DELAY_MS: u64 = 2_000; // wait for the model to finish before summarising
-const SUMMARY_RETRY_DELAY_MS: u64 = 3_000; // retry interval when the model is still busy
-const SUMMARY_MAX_RETRIES: u32 = 5;
-const SUMMARY_MAX_TOKENS: u32 = 320;
 const MEMORY_LOOKUP_HISTORY_MESSAGES: usize = 6;
 const MEMORY_LOOKUP_QUERY_MAX_CHARS: usize = 2_200;
 const OBSIDIAN_NOTE_CHAT_INJECT_LIMIT: usize = 5;
@@ -17876,13 +17865,6 @@ fn sanitize_structured_output_lines(text: &str, keep_blank_lines: bool) -> Vec<S
     normalized
 }
 
-fn sanitize_summary_output(text: &str) -> String {
-    truncate_chars(
-        &sanitize_structured_output_lines(text, true).join("\n"),
-        SUMMARY_MAX_CHARS,
-    )
-}
-
 /// Extract the most relevant section of a note for chat injection.
 /// Finds where query keywords appear and returns a window centred on that spot.
 /// Falls back to the beginning when no keywords match.
@@ -20232,202 +20214,97 @@ fn run_memory_capture_inference(
     }
 }
 
-fn build_summary_prompt(
-    existing_summary: Option<&db::ConversationContextSummary>,
-    new_messages: &[db::StoredMessage],
+/// Executes a planned compaction chunk-by-chunk using the already-loaded local model,
+/// falling back to a deterministic extractive summary if inference fails or returns empty.
+fn execute_compaction_plan(
+    backend: &LlamaBackend,
+    model: &LlamaModel,
     model_path: &str,
+    context_window: u32,
+    existing_summary: Option<&str>,
+    plan: &crate::compaction::CompactionPlan,
 ) -> String {
-    let system = "You maintain a compact running summary of a conversation so another model can \
-                  pick up the context quickly. Keep only durable context: goals, constraints, \
-                  preferences, decisions, facts, promised follow-up, and open tasks. Do not \
-                  include chain-of-thought. Output plain text only.";
+    let mut running = existing_summary
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
-    let existing = existing_summary
-        .map(|summary| truncate_chars(&summary.summary, SUMMARY_MAX_CHARS))
-        .filter(|summary| !summary.is_empty())
-        .unwrap_or_else(|| "None yet.".to_string());
-    let transcript = format_messages_for_summary(new_messages);
-    let user_message = format!(
-        "Update the running conversation summary.\n\n\
-         Existing summary:\n\
-         {existing}\n\n\
-         New conversation messages to fold in:\n\
-         {transcript}\n\n\
-         Return only the updated summary using these exact sections:\n\
-         Goals:\n\
-         - ...\n\
-         Constraints and preferences:\n\
-         - ...\n\
-         Open tasks:\n\
-         - ...\n\
-         Key context:\n\
-         - ...\n\
-         Replace the placeholder dots with real content. Use '- none' when a section is empty."
-    );
-
-    // Internal structured-extraction prompt — never wants chain-of-thought.
-    apply_model_template(system, &[], &user_message, model_path, false, None)
-}
-
-fn spawn_summary_refresh(
-    loaded: Arc<Mutex<Option<LoadedState>>>,
-    db_arc: Arc<Mutex<db::Db>>,
-    conversation_id: String,
-) {
-    // Dormant for the rigid base (RIGID_BASE.md P0): no rolling summary is
-    // generated. Long chats rely on fit-to-context instead. Code preserved.
-    if !SUMMARY_ENABLED {
-        return;
-    }
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(SUMMARY_START_DELAY_MS));
-
-        let (existing_summary, messages_to_summarize, summarized_through_message_id) = {
-            let db = match db_arc.lock() {
-                Ok(db) => db,
-                Err(e) => {
-                    log::warn!("Skipping summary refresh because DB lock failed: {e}");
-                    return;
-                }
-            };
-
-            let existing_summary = match db.get_conversation_summary(&conversation_id) {
-                Ok(summary) => summary,
-                Err(e) => {
-                    log::warn!("Failed to load conversation summary: {e}");
-                    return;
-                }
-            };
-
-            let after_id = existing_summary
-                .as_ref()
-                .map_or(0, |summary| summary.summarized_through_message_id);
-            let unsummarized = match db.load_messages_after_id(&conversation_id, after_id) {
-                Ok(messages) => messages,
-                Err(e) => {
-                    log::warn!("Failed to load unsummarized messages: {e}");
-                    return;
-                }
-            };
-
-            if unsummarized.len() <= SUMMARY_KEEP_RECENT {
-                return;
-            }
-
-            let summarizable_len = unsummarized.len().saturating_sub(SUMMARY_KEEP_RECENT);
-            if summarizable_len == 0 {
-                return;
-            }
-
-            if existing_summary.is_some() && summarizable_len < SUMMARY_REFRESH_STEP {
-                return;
-            }
-
-            let messages_to_summarize = unsummarized[..summarizable_len].to_vec();
-            let summarized_through_message_id = match messages_to_summarize.last() {
-                Some(message) => message.id,
-                None => return,
-            };
-
-            (
-                existing_summary,
-                messages_to_summarize,
-                summarized_through_message_id,
-            )
-        };
-
-        // Retry if the model is still busy, up to SUMMARY_MAX_RETRIES times.
-        let guard = {
-            let mut result = None;
-            for attempt in 0..SUMMARY_MAX_RETRIES {
-                match loaded.try_lock() {
-                    Ok(g) => {
-                        result = Some(g);
-                        break;
-                    }
-                    Err(TryLockError::WouldBlock) => {
-                        if attempt + 1 < SUMMARY_MAX_RETRIES {
-                            std::thread::sleep(Duration::from_millis(SUMMARY_RETRY_DELAY_MS));
-                        }
-                    }
-                    Err(TryLockError::Poisoned(_)) => {
-                        log::warn!("Skipping summary refresh because the model lock is poisoned");
-                        return;
-                    }
-                }
-            }
-            match result {
-                Some(g) => g,
-                None => {
-                    log::warn!(
-                        "Skipping summary refresh — model still busy after {} retries",
-                        SUMMARY_MAX_RETRIES
-                    );
-                    return;
-                }
-            }
-        };
-
-        let Some(loaded_state) = guard.as_ref() else {
-            return;
-        };
-
-        let prompt = build_summary_prompt(
-            existing_summary.as_ref(),
-            &messages_to_summarize,
-            &loaded_state.path,
+    for (idx, chunk) in plan.chunks.iter().enumerate() {
+        let instruction = crate::compaction::build_compaction_instruction(
+            running.as_deref(),
+            chunk,
+            plan.max_summary_chars,
         );
-
-        // catch_unwind prevents a llama.cpp panic from poisoning the mutex.
-        // The MutexGuard is dropped at the end of the enclosing scope (not inside
-        // the closure), so if catch_unwind catches a panic the guard unwinds cleanly.
-        let inference_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::inference::generate_with(
-                &loaded_state.inner.backend,
-                &loaded_state.inner.model,
-                &prompt,
-                SUMMARY_MAX_TOKENS,
-                loaded_state.context_size,
+        let generated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            generate_instruction_no_think(
+                backend,
+                model,
+                model_path,
+                &instruction,
+                plan.max_output_tokens,
+                context_window,
             )
         }));
-
-        drop(guard);
-
-        let generated = match inference_result {
-            Ok(Ok(text)) => text,
+        let cleaned = match generated {
+            Ok(Ok(raw)) => crate::compaction::clean_summary_output(&raw, plan.max_summary_chars),
             Ok(Err(e)) => {
-                log::warn!("Failed to refresh conversation summary: {e}");
-                return;
+                log::warn!("Compaction chunk {}/{} failed: {e}", idx + 1, plan.chunks.len());
+                None
             }
             Err(payload) => {
-                log::warn!("Summary inference panicked: {}", panic_message(payload));
-                return;
+                log::warn!(
+                    "Compaction chunk {}/{} panicked: {}",
+                    idx + 1,
+                    plan.chunks.len(),
+                    panic_message(payload)
+                );
+                None
             }
         };
+        running = Some(cleaned.unwrap_or_else(|| {
+            log::info!(
+                "Compaction chunk {}/{} used extractive fallback",
+                idx + 1,
+                plan.chunks.len()
+            );
+            crate::compaction::extractive_fallback_summary(
+                running.as_deref(),
+                chunk,
+                plan.max_summary_chars,
+            )
+        }));
+    }
 
-        let summary = sanitize_summary_output(&generated);
-        if summary.is_empty() {
-            log::warn!("Skipping summary refresh because the model returned an empty summary");
-            return;
-        }
-
-        let db = match db_arc.lock() {
-            Ok(db) => db,
-            Err(e) => {
-                log::warn!("Failed to save conversation summary because DB lock failed: {e}");
-                return;
-            }
-        };
-
-        if let Err(e) = db.upsert_conversation_summary(
-            &conversation_id,
-            &summary,
-            summarized_through_message_id,
-        ) {
-            log::warn!("Failed to store conversation summary: {e}");
-        }
-    });
+    running.unwrap_or_else(|| {
+        let flat: Vec<db::StoredMessage> = plan.chunks.iter().flatten().cloned().collect();
+        crate::compaction::extractive_fallback_summary(
+            existing_summary,
+            &flat,
+            plan.max_summary_chars,
+        )
+    })
 }
+
+/// Computes the live flexible context window for THIS PC and the active model,
+/// reflecting current free RAM/VRAM without blocking an in-flight generation.
+fn live_context_window_for_state(state: &AppState) -> u32 {
+    if let Ok(guard) = state.loaded.try_lock() {
+        if let Some(ls) = guard.as_ref() {
+            return crate::inference::window_now(&ls.inner.model, ls.context_size);
+        }
+    }
+    let (model_path, _, _, _) = current_auto_model_info(state);
+    ctx_size_for(&model_path)
+}
+
+/// Legacy background summary refresh hook. Compaction now runs synchronously pre-turn
+/// at >=80% fill (avoiding lock contention and KV thrashing) or manually on demand via
+/// `compact_conversation`, so post-turn detached background threads are no longer spawned.
+fn spawn_summary_refresh(
+    _loaded: Arc<Mutex<Option<LoadedState>>>,
+    _db_arc: Arc<Mutex<db::Db>>,
+    _conversation_id: String,
+) {}
 
 fn spawn_memory_refresh(
     loaded: Arc<Mutex<Option<LoadedState>>>,
@@ -64258,16 +64135,14 @@ pub fn send_message_streaming(
             let lock_wait_start = std::time::Instant::now();
             let memory_db_lock = db_arc.lock();
             t_db_lock_wait = lock_wait_start.elapsed().as_millis();
-            let (history, memories, obsidian_notes, conversation_summary) = match memory_db_lock {
+            let (mut history, memories, obsidian_notes, mut conversation_summary) = match memory_db_lock {
                 Ok(db) => {
-                    // SUMMARY_ENABLED dormant for the rigid base (RIGID_BASE.md P0):
-                    // never inject a (now unrefreshed, possibly stale) summary; load
-                    // full history and let fit-to-context window it.
-                    let conversation_summary = if SUMMARY_ENABLED {
-                        db.get_conversation_summary(&conv_id_thread).ok().flatten()
-                    } else {
-                        None
-                    };
+                    // Load any saved compaction summary (created only at >=80% auto-compact
+                    // or explicit user Compact) and keep all newer messages verbatim.
+                    let conversation_summary = db
+                        .get_conversation_summary(&conv_id_thread)
+                        .ok()
+                        .flatten();
                     let history = if let Some(summary) = conversation_summary.as_ref() {
                         db.load_messages_after_id(
                             &conv_id_thread,
@@ -65738,11 +65613,6 @@ pub fn send_message_streaming(
             } else {
                 &obsidian_notes
             };
-            let summary_for_prompt = if isolate_context {
-                None
-            } else {
-                conversation_summary.as_ref()
-            };
             // What the person meant, typing mistakes repaired: what code reads
             // to decide what to build. "can u grpah y = 2x + 3" was repaired
             // for the engine, but the graph check read "grpah" and nothing was
@@ -66022,6 +65892,89 @@ pub fn send_message_streaming(
             // message, and a prompt fitted to the window from load time failed with
             // "Prompt is too long" once a browser had taken memory since (11-12).
             let window_now = crate::inference::window_now(&ls.inner.model, ls.context_size);
+
+            // Auto-compact older messages synchronously right before answering once
+            // active history + summary + this turn reaches >=80% of THIS PC's live
+            // flexible window. Below 80% this is a pure zero-cost check.
+            if !isolate_context && generation_is_current() {
+                let incoming_tokens = crate::compaction::estimate_tokens(&primary_user_prompt);
+                let existing_summary_text = conversation_summary
+                    .as_ref()
+                    .map(|s| s.summary.as_str());
+                if let Some(plan) = crate::compaction::plan_compaction(
+                    &history,
+                    existing_summary_text,
+                    window_now,
+                    incoming_tokens,
+                    crate::compaction::CompactMode::Auto,
+                ) {
+                    log::info!(
+                        "Auto-compacting {} older message(s) for conversation {} (window={} tok, {} chunk(s))",
+                        plan.folded_count,
+                        conv_id_thread,
+                        window_now,
+                        plan.chunks.len()
+                    );
+                    emit_chat_activity(&app, "memory", "Compacting earlier messages");
+                    let compacted_text = execute_compaction_plan(
+                        &ls.inner.backend,
+                        &ls.inner.model,
+                        &ls.path,
+                        window_now,
+                        existing_summary_text,
+                        &plan,
+                    );
+                    if !compacted_text.trim().is_empty() {
+                        let saved_summary = db::ConversationContextSummary {
+                            summary: compacted_text.clone(),
+                            summarized_through_message_id: plan.through_message_id,
+                            updated_at: current_unix_seconds() as i64,
+                        };
+                        let status_after = if let Ok(db) = db_arc.lock() {
+                            if let Err(e) = db.upsert_conversation_summary(
+                                &conv_id_thread,
+                                &compacted_text,
+                                plan.through_message_id,
+                            ) {
+                                log::warn!("Failed to persist auto-compacted summary: {e}");
+                            }
+                            let all_msgs = db.load_messages(&conv_id_thread).unwrap_or_default();
+                            Some(crate::compaction::build_context_status(
+                                &all_msgs,
+                                Some(&saved_summary),
+                                window_now,
+                            ))
+                        } else {
+                            None
+                        };
+                        history = history[plan.keep_from_index..].to_vec();
+                        conversation_summary = Some(saved_summary);
+                        if let Some(status) = status_after {
+                            app.emit(
+                                "chat-compacted",
+                                crate::compaction::CompactedEvent {
+                                    conversation_id: conv_id_thread.clone(),
+                                    automatic: true,
+                                    compacted_messages: plan.folded_count,
+                                    status,
+                                },
+                            )
+                            .ok();
+                        }
+                        emit_chat_activity(&app, "compose", "Reading your conversation");
+                    }
+                }
+            }
+            let history_for_prompt: &[db::StoredMessage] = if isolate_context {
+                &empty_history
+            } else {
+                &history
+            };
+            let summary_for_prompt = if isolate_context {
+                None
+            } else {
+                conversation_summary.as_ref()
+            };
             let fitted_prompt = apply_chat_template_with_summary(
                 summary_for_prompt,
                 history_for_prompt,
@@ -69577,6 +69530,155 @@ pub fn get_conversation_summary(
         .get_conversation_summary(&id)
         .map(|opt| opt.map(|s| s.summary))
         .map_err(|e| e.to_string())
+}
+
+/// Returns live context-window usage for a conversation (or an empty new chat),
+/// always reflecting THIS PC's live flexible RAM/VRAM window.
+#[tauri::command]
+pub fn get_conversation_context_status(
+    conversation_id: Option<String>,
+    state: State<AppState>,
+) -> Result<crate::compaction::ContextStatus, String> {
+    let context_window = live_context_window_for_state(&state);
+    let Some(id) = conversation_id.filter(|s| !s.trim().is_empty()) else {
+        return Ok(crate::compaction::build_context_status(&[], None, context_window));
+    };
+    let db = state
+        .db
+        .lock()
+        .map_err(|e| format!("DB lock error: {e}"))?;
+    let all_messages = db.load_messages(&id).map_err(|e| e.to_string())?;
+    let summary = db
+        .get_conversation_summary(&id)
+        .map_err(|e| e.to_string())?;
+    Ok(crate::compaction::build_context_status(
+        &all_messages,
+        summary.as_ref(),
+        context_window,
+    ))
+}
+
+/// Manually compacts older messages in a conversation into a high-accuracy
+/// rolling summary while keeping the newest turns verbatim.
+#[tauri::command]
+pub async fn compact_conversation(
+    conversation_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::compaction::ContextStatus, String> {
+    let loaded = state.loaded.clone();
+    let db_arc = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = match loaded.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::WouldBlock) => {
+                return Err("Wait for the current reply to finish before compacting.".to_string());
+            }
+            Err(TryLockError::Poisoned(_)) => {
+                return Err("The local engine lock was interrupted; please retry.".to_string());
+            }
+        };
+
+        if guard.is_none() {
+            let loaded_state = load_active_chat_model(&app)
+                .map_err(|e| format!("Could not load the local model to compact: {e}"))?;
+            *guard = Some(loaded_state);
+        }
+        let Some(ls) = guard.as_ref() else {
+            return Err("No local model is ready to compact this conversation.".to_string());
+        };
+        let window_now = crate::inference::window_now(&ls.inner.model, ls.context_size);
+
+        let (all_messages, existing_summary, active_messages) = {
+            let db = db_arc
+                .lock()
+                .map_err(|e| format!("DB lock error: {e}"))?;
+            let all = db
+                .load_messages(&conversation_id)
+                .map_err(|e| e.to_string())?;
+            let existing = db
+                .get_conversation_summary(&conversation_id)
+                .map_err(|e| e.to_string())?;
+            let active: Vec<db::StoredMessage> = match existing.as_ref() {
+                Some(s) => all
+                    .iter()
+                    .filter(|m| m.id > s.summarized_through_message_id)
+                    .cloned()
+                    .collect(),
+                None => all.clone(),
+            };
+            (all, existing, active)
+        };
+
+        let existing_text = existing_summary.as_ref().map(|s| s.summary.as_str());
+        let Some(plan) = crate::compaction::plan_compaction(
+            &active_messages,
+            existing_text,
+            window_now,
+            0,
+            crate::compaction::CompactMode::Manual,
+        ) else {
+            return Err("Not enough earlier messages yet to compact.".to_string());
+        };
+
+        log::info!(
+            "Manual compact: folding {} message(s) for conversation {} (window={} tok, {} chunk(s))",
+            plan.folded_count,
+            conversation_id,
+            window_now,
+            plan.chunks.len()
+        );
+        let summary_text = execute_compaction_plan(
+            &ls.inner.backend,
+            &ls.inner.model,
+            &ls.path,
+            window_now,
+            existing_text,
+            &plan,
+        );
+        drop(guard);
+
+        if summary_text.trim().is_empty() {
+            return Err("Compaction produced an empty summary.".to_string());
+        }
+
+        let saved_summary = db::ConversationContextSummary {
+            summary: summary_text.clone(),
+            summarized_through_message_id: plan.through_message_id,
+            updated_at: current_unix_seconds() as i64,
+        };
+        {
+            let db = db_arc
+                .lock()
+                .map_err(|e| format!("DB lock error: {e}"))?;
+            db.upsert_conversation_summary(
+                &conversation_id,
+                &summary_text,
+                plan.through_message_id,
+            )
+            .map_err(|e| format!("Failed to save compacted summary: {e}"))?;
+        }
+
+        let status = crate::compaction::build_context_status(
+            &all_messages,
+            Some(&saved_summary),
+            window_now,
+        );
+        app.emit(
+            "chat-compacted",
+            crate::compaction::CompactedEvent {
+                conversation_id,
+                automatic: false,
+                compacted_messages: plan.folded_count,
+                status: status.clone(),
+            },
+        )
+        .ok();
+
+        Ok(status)
+    })
+    .await
+    .map_err(|e| format!("Compaction task failed: {e}"))?
 }
 
 /// Returns the first few messages of a conversation for display in the Memory Vault inspector.
