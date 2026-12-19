@@ -136,6 +136,12 @@ pub enum RopeType {
 }
 
 impl LlamaModel {
+    /// Stable identity key for this loaded `llama_model*` heap allocation.
+    #[must_use]
+    pub fn identity_key(&self) -> usize {
+        self.model.as_ptr() as usize
+    }
+
     /// Get the model's vocabulary.
     #[must_use]
     pub fn vocab(&self) -> LlamaVocab<'_> {

@@ -24,15 +24,15 @@ impl AccelerationMode {
     }
 }
 
-/// Drops any cached resident `LlamaContext` strictly before `LoadedLlama::model`
-/// is freed (Rust drops struct fields in declaration order), preventing
-/// use-after-free crashes when callers drop a `LoadedLlama` directly (e.g.
-/// startup benchmarks, vision checks, or multi-model test probes).
-struct ResidentDropGuard;
+/// Drops a cached resident `LlamaContext` strictly before `LoadedLlama::model`
+/// is freed (Rust drops struct fields in declaration order), scoped to this
+/// exact `llama_model*` identity key so dropping side copies (benchmarks,
+/// vision checks) never evicts the main chat model's warm KV context.
+struct ResidentDropGuard(usize);
 
 impl Drop for ResidentDropGuard {
     fn drop(&mut self) {
-        crate::inference::drop_resident_context();
+        crate::inference::drop_resident_context_for_model(self.0);
     }
 }
 
@@ -1650,7 +1650,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                 FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
                 log::info!("Loaded model with Metal acceleration ({on_card}/{total} layers)");
                 return Ok(LoadedLlama {
-                    _resident_guard: ResidentDropGuard,
+                    _resident_guard: ResidentDropGuard(model.identity_key()),
                     backend,
                     model,
                     acceleration: AccelerationMode::Metal,
@@ -1803,7 +1803,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                         );
                     }
                     return Ok(LoadedLlama {
-                        _resident_guard: ResidentDropGuard,
+                        _resident_guard: ResidentDropGuard(model.identity_key()),
                         backend,
                         model,
                         acceleration: AccelerationMode::Vulkan,
@@ -2069,6 +2069,9 @@ fn cpu_plain_memory(op_offload_enabled: bool, fills_shared: bool) -> bool {
 /// records nothing.
 fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills_shared: bool) -> Result<LoadedLlama> {
     let private_before_load = if resident { process_private_bytes() } else { None };
+    // Explicit n_gpu_layers(0) ensures Vulkan/Metal defaults never hijack a CPU load;
+    // with_no_host(true) skips Vulkan host buffers (CPU_REPACK stays active; historical
+    // E4B 88 vs 17 tok/s shared-memory case only applied before op-offload turned off 10 Dec).
     let plain_memory = cpu_plain_memory(cpu_op_offload_enabled(), fills_shared);
     let cpu_params = LlamaModelParams::default().with_n_gpu_layers(0).with_no_host(plain_memory);
     match LlamaModel::load_from_file(&backend, path, &cpu_params) {
@@ -2080,7 +2083,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {
-                _resident_guard: ResidentDropGuard,
+                _resident_guard: ResidentDropGuard(model.identity_key()),
                 backend,
                 model,
                 acceleration: AccelerationMode::Cpu,
@@ -2122,7 +2125,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {
-                _resident_guard: ResidentDropGuard,
+                _resident_guard: ResidentDropGuard(model.identity_key()),
                 backend,
                 model,
                 acceleration: AccelerationMode::Cpu,

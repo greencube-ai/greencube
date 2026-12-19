@@ -306,12 +306,21 @@ pub(crate) fn holds_resident_context() -> bool {
     resident_context().try_lock().map_or(true, |slot| slot.is_some())
 }
 
-/// Drop the cached resident context (called before a resident LlamaModel drops).
-/// Drops any cached resident LlamaContext unconditionally so it can never
-/// outlive the LlamaModel it borrows from.
+/// Drop the cached resident context unconditionally (e.g. before explicit reset).
 pub(crate) fn drop_resident_context() {
     if let Ok(mut slot) = resident_context().lock() {
         *slot = None;
+    }
+}
+
+/// Drop the cached resident context ONLY when it borrows from `model_key`,
+/// so dropping side copies (startup benchmarks, vision checks) never evicts
+/// the main chat model's warm KV context.
+pub(crate) fn drop_resident_context_for_model(model_key: usize) {
+    if let Ok(mut slot) = resident_context().lock() {
+        if slot.as_ref().is_some_and(|r| r.model_key == model_key) {
+            *slot = None;
+        }
     }
 }
 
@@ -473,7 +482,7 @@ pub fn prime_instructions(backend: &LlamaBackend, model: &LlamaModel, prompts: &
     if shared < MIN_PREFIX_REUSE {
         return Ok(0);
     }
-    let model_key = model as *const LlamaModel as usize;
+    let model_key = model.identity_key();
     // Before making a context: asked on every message of a kind that has its
     // own instructions, this must cost nothing once they are kept.
     if let Ok(cache) = checkpoint().lock() {
@@ -552,7 +561,7 @@ pub fn read_ahead(backend: &LlamaBackend, model: &LlamaModel, text: &str, n_ctx:
     if tokens.len() < MIN_PREFIX_REUSE || CHAT_WAITING.load(Ordering::Relaxed) {
         return Ok(0);
     }
-    let model_key = model as *const LlamaModel as usize;
+    let model_key = model.identity_key();
     if let Ok(cache) = checkpoint().lock() {
         let kept = [cache.recent.as_ref(), cache.base.as_ref()].into_iter().flatten().any(|saved| saved.model_key == model_key && saved.tokens == tokens);
         if kept {
@@ -1475,25 +1484,21 @@ pub(crate) fn use_compact_swa() -> bool {
 /// Device LRFU MoE expert cache size in bytes when routed experts live in system
 /// RAM (`experts_run_from_memory() == true`). Overridable via
 /// `GREENCUBE_MOE_CACHE_MIB` (0 = disabled). Automatically allocates a safe
-/// 512 MiB cache only when the Auto-Fit Ladder kept a roomy >= 1536 MiB VRAM
-/// margin on a dedicated card so tight cards never evict under WDDM.
+/// Optional LRFU MoE expert cache size in bytes. Kept strictly opt-in via
+/// `GREENCUBE_MOE_CACHE_MIB` until dedicated-GPU 3-run medians prove a gain.
 fn moe_cache_bytes_for(
     env_mib: Option<&str>,
-    experts_in_memory: bool,
-    processor_only: bool,
-    integrated: bool,
-    fit_margin_mib: u32,
+    _experts_in_memory: bool,
+    _processor_only: bool,
+    _integrated: bool,
+    _fit_margin_mib: u32,
 ) -> usize {
     if let Some(raw) = env_mib {
         if let Ok(mib) = raw.trim().parse::<usize>() {
             return mib.saturating_mul(1024 * 1024);
         }
     }
-    if experts_in_memory && !processor_only && !integrated && fit_margin_mib >= 1_536 {
-        512 * 1024 * 1024
-    } else {
-        0
-    }
+    0
 }
 
 /// The window (tokens) of the last context made for an answer, 0 before the first. What the app sizes
@@ -3128,7 +3133,7 @@ pub fn classify_route_prompt(
     // of the time (measured 2026-09-22: 1.3 s of 1.45 s on E2B, 2.8 s of 3.0 s
     // on E4B, laptop processor). Read them once per loaded model, keep the
     // state, and from then on read only the message.
-    let model_key = model as *const LlamaModel as usize;
+    let model_key = model.identity_key();
     if restore_route_prefix(&mut ctx, model_key, ctx_window, &head_tokens) {
         timing.reused_tokens = head_tokens.len();
     } else {
@@ -3214,6 +3219,20 @@ pub fn generate_with(
     max_tokens: u32,
     n_ctx: u32,
 ) -> Result<String> {
+    generate_with_cancel(backend, model, prompt, max_tokens, n_ctx, || false)
+}
+
+/// Like `generate_with`, but polls `should_stop()` between prefill chunks and
+/// after every generated token so callers (such as pre-turn compaction) can
+/// honor Stop clicks and wall-clock time budgets immediately.
+pub fn generate_with_cancel<F: Fn() -> bool>(
+    backend: &LlamaBackend,
+    model: &LlamaModel,
+    prompt: &str,
+    max_tokens: u32,
+    n_ctx: u32,
+    should_stop: F,
+) -> Result<String> {
     let started = std::time::Instant::now();
     let (mut ctx, ctx_window) = new_context_with_fallback(backend, model, n_ctx)?;
 
@@ -3248,10 +3267,13 @@ pub fn generate_with(
     // A one-off job with fixed instructions of its own (web answers) may have
     // them read ahead (`prime_instructions`); only an exact start matches, so
     // nothing else is ever restored here.
-    let model_key = model as *const LlamaModel as usize;
+    let model_key = model.identity_key();
     let reused = restore_checkpoint(&mut ctx, model_key, ctx_window, &tokens);
     let mut pos = reused;
     while pos < n_tokens {
+        if should_stop() {
+            return Err(anyhow::anyhow!("cancelled"));
+        }
         let end = (pos + prefill_chunk).min(n_tokens);
         let mut batch = LlamaBatch::new(end - pos, 1);
         for (i, &token) in tokens[pos..end].iter().enumerate() {
@@ -3273,6 +3295,9 @@ pub fn generate_with(
     let mut batch = LlamaBatch::new(1, 1);
 
     loop {
+        if should_stop() {
+            return Err(anyhow::anyhow!("cancelled"));
+        }
         let next_token = sampler.sample(&ctx, -1);
 
         if model.is_eog_token(next_token) || n_cur >= n_prompt + max_tokens as i32 {
@@ -3535,7 +3560,7 @@ where
     // question for the same processor.
     let _busy = crate::benchmark::EngineBusy::start();
 
-    let model_key = model as *const LlamaModel as usize;
+    let model_key = model.identity_key();
     let want_qkv = should_use_quantized_kv(model, n_ctx);
     let want_cpu = is_processor_only_context();
     let want_window = if want_qkv {
@@ -4871,15 +4896,15 @@ mod forced_artifact_grammar_tests {
     }
 
     #[test]
-    fn moe_cache_only_enables_for_roomy_dedicated_gpu_with_ram_experts() {
+    fn moe_cache_is_opt_in_until_dedicated_gpu_benchmark() {
         use super::moe_cache_bytes_for;
         const MIB: usize = 1024 * 1024;
-        assert_eq!(moe_cache_bytes_for(None, true, false, false, 1_536), 512 * MIB);
+        // Default OFF on every machine until dedicated-GPU medians verify a gain.
+        assert_eq!(moe_cache_bytes_for(None, true, false, false, 1_536), 0);
         assert_eq!(moe_cache_bytes_for(None, true, false, false, 768), 0);
-        assert_eq!(moe_cache_bytes_for(None, true, true, false, 1_536), 0);
-        assert_eq!(moe_cache_bytes_for(None, true, false, true, 1_536), 0);
-        assert_eq!(moe_cache_bytes_for(None, false, false, false, 1_536), 0);
         assert_eq!(moe_cache_bytes_for(Some("0"), true, false, false, 1_536), 0);
+        // Explicit opt-in via GREENCUBE_MOE_CACHE_MIB still works cleanly.
+        assert_eq!(moe_cache_bytes_for(Some("512"), true, false, false, 1_536), 512 * MIB);
         assert_eq!(moe_cache_bytes_for(Some("1024"), false, false, false, 0), 1024 * MIB);
     }
 }
