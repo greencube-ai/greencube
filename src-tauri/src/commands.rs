@@ -15601,6 +15601,34 @@ pub fn chat_prompt_for_bench_with_history(
         .prompt
 }
 
+/// Benchmark/probe helper: builds a chat prompt using an existing compacted summary
+/// plus the post-compaction verbatim tail.
+pub fn chat_prompt_for_bench_with_summary(
+    model: &LlamaModel,
+    model_path: &str,
+    summary: Option<&db::ConversationContextSummary>,
+    history: &[db::StoredMessage],
+    message: &str,
+    context_size: u32,
+) -> String {
+    let flavor = bench_flavor(message);
+    let allow_thinking = wants_deep_reasoning(message);
+    apply_chat_template_with_summary(summary, history, message, &[], &[], model_path, flavor, context_size, allow_thinking, Some(model))
+        .prompt
+}
+
+/// Benchmark/probe helper: executes a planned compaction against a loaded local model.
+pub fn run_compaction_for_bench(
+    backend: &LlamaBackend,
+    model: &LlamaModel,
+    model_path: &str,
+    context_window: u32,
+    existing_summary: Option<&str>,
+    plan: &crate::compaction::CompactionPlan,
+) -> String {
+    execute_compaction_plan(backend, model, model_path, context_window, existing_summary, plan)
+}
+
 fn bench_flavor(message: &str) -> PromptFlavor {
     let _ = message;
     PromptFlavor::General
