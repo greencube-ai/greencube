@@ -1020,49 +1020,21 @@ fn main() {
         println!("cargo:backends_dir={}", out_dir.join("backends").display());
     }
 
-    // Optional surgical C/C++ compiler override for llama.cpp/ggml only (e.g.
-    // `LLAMA_CMAKE_C_COMPILER=clang-cl` on Windows CI so the AVX-VNNI CPU
-    // variant compiles with Clang without affecting other Rust crates' cc
-    // builds). When building on Windows with Ninja and LLVM installed,
-    // auto-select `clang-cl` unless `LLAMA_CMAKE_USE_MSVC=1` is set.
+    // Optional explicit C/C++ compiler override for llama.cpp/ggml only (e.g.
+    // `LLAMA_CMAKE_C_COMPILER=clang-cl` + `LLAMA_CMAKE_CXX_COMPILER=clang-cl`
+    // in CI/release builds so the AVX-VNNI CPU variant compiles with Clang
+    // without silently changing compilers on local dev machines).
     println!("cargo:rerun-if-env-changed=LLAMA_CMAKE_C_COMPILER");
     println!("cargo:rerun-if-env-changed=LLAMA_CMAKE_CXX_COMPILER");
-    println!("cargo:rerun-if-env-changed=LLAMA_CMAKE_USE_MSVC");
-    println!("cargo:rerun-if-env-changed=CMAKE_GENERATOR");
-    let explicit_c = env::var("LLAMA_CMAKE_C_COMPILER")
-        .ok()
-        .filter(|s| !s.trim().is_empty());
-    let explicit_cxx = env::var("LLAMA_CMAKE_CXX_COMPILER")
-        .ok()
-        .filter(|s| !s.trim().is_empty());
-    let force_msvc = env::var("LLAMA_CMAKE_USE_MSVC")
-        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "on"));
-    let auto_clang_cl: Option<String> = if cfg!(target_os = "windows")
-        && !force_msvc
-        && explicit_c.is_none()
-        && explicit_cxx.is_none()
-        && env::var("CMAKE_GENERATOR")
-            .is_ok_and(|g| g.trim().eq_ignore_ascii_case("ninja"))
-    {
-        let standard = PathBuf::from(r"C:\Program Files\LLVM\bin\clang-cl.exe");
-        if standard.is_file() {
-            Some(standard.to_string_lossy().into_owned())
-        } else {
-            env::var_os("PATH").and_then(|paths| {
-                env::split_paths(&paths)
-                    .map(|dir| dir.join("clang-cl.exe"))
-                    .find(|p| p.is_file())
-                    .map(|p| p.to_string_lossy().into_owned())
-            })
+    if let Ok(c_compiler) = env::var("LLAMA_CMAKE_C_COMPILER") {
+        if !c_compiler.trim().is_empty() {
+            config.define("CMAKE_C_COMPILER", c_compiler);
         }
-    } else {
-        None
-    };
-    if let Some(c_compiler) = explicit_c.or_else(|| auto_clang_cl.clone()) {
-        config.define("CMAKE_C_COMPILER", c_compiler);
     }
-    if let Some(cxx_compiler) = explicit_cxx.or(auto_clang_cl) {
-        config.define("CMAKE_CXX_COMPILER", cxx_compiler);
+    if let Ok(cxx_compiler) = env::var("LLAMA_CMAKE_CXX_COMPILER") {
+        if !cxx_compiler.trim().is_empty() {
+            config.define("CMAKE_CXX_COMPILER", cxx_compiler);
+        }
     }
 
     // General
