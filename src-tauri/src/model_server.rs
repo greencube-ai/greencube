@@ -357,6 +357,27 @@ fn thinking_asked(request: &Value) -> bool {
     explicit_thinking_asked(request).unwrap_or(false)
 }
 
+/// True when tool output reports a non-zero exit code (ignores `exit code 0`).
+fn has_nonzero_exit_code(lower: &str) -> bool {
+    for prefix in ["exit code ", "exit status "] {
+        let mut rest = lower;
+        while let Some(idx) = rest.find(prefix) {
+            let after = rest[idx + prefix.len()..].trim_start();
+            let digits: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                .collect();
+            if let Ok(code) = digits.parse::<i32>() {
+                if code != 0 {
+                    return true;
+                }
+            }
+            rest = &rest[idx + prefix.len()..];
+        }
+    }
+    false
+}
+
 /// Detects whether a Gemma 4 tool-calling session is currently stuck (the last
 /// two assistant tool calls repeated the exact same function+arguments, or the
 /// immediately preceding tool result reported an error/failure).
@@ -378,7 +399,7 @@ fn tool_loop_needs_recovery(request: &Value) -> bool {
                 || trimmed.contains("assertionerror")
                 || trimmed.contains("oldstring not found")
                 || trimmed.contains("command failed")
-                || trimmed.contains("exit code ")
+                || has_nonzero_exit_code(trimmed)
             {
                 return true;
             }
@@ -850,5 +871,31 @@ mod tests {
         assert!(enable_thinking_for_request(&tool_error, gemma), "tool error engages thinking to recover");
         assert!(!enable_thinking_for_request(&explicit_off, gemma), "explicit think:false is always respected");
         assert!(!enable_thinking_for_request(&repeated_call, qwen), "non-gemma models stay off unless asked");
+
+        let ok_exit = json!({
+            "tools": tools,
+            "messages": [
+                { "role": "user", "content": "Run tests" },
+                { "role": "tool", "content": "Command completed with exit code 0" }
+            ]
+        });
+        let fail_exit = json!({
+            "tools": tools,
+            "messages": [
+                { "role": "user", "content": "Run tests" },
+                { "role": "tool", "content": "Process finished with exit code 2" }
+            ]
+        });
+        let explicit_template_off = json!({
+            "tools": tools,
+            "chat_template_kwargs": { "enable_thinking": false },
+            "messages": [
+                { "role": "user", "content": "Run tests" },
+                { "role": "tool", "content": "Process finished with exit code 2" }
+            ]
+        });
+        assert!(!enable_thinking_for_request(&ok_exit, gemma), "exit code 0 is success, not recovery");
+        assert!(enable_thinking_for_request(&fail_exit, gemma), "non-zero exit code triggers recovery");
+        assert!(!enable_thinking_for_request(&explicit_template_off, gemma), "explicit enable_thinking:false is never overridden");
     }
 }

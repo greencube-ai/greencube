@@ -1282,16 +1282,19 @@ pub fn named_range(message: &str) -> Option<(f64, f64)> {
         if !CUES.contains(&tokens[i].as_str()) {
             continue;
         }
-        // Look up to 3 tokens after the cue for the lower bound (handles "en el intervalo -2 a 2").
+        // Look up to 3 tokens after the cue for the lower bound (handles
+        // "en el intervalo -2 a 2" and "from x = -3 to x = 3").
         for start in (i + 1)..(i + 4).min(raw_tokens.len()) {
             let Some(mut lo) = read_bound(raw_tokens[start]) else { continue };
             if start + 2 < raw_tokens.len() && JOINERS.contains(&tokens[start + 1].as_str()) {
-                if let Some(mut hi) = read_bound(raw_tokens[start + 2]) {
-                    if lo.is_finite() && hi.is_finite() && (hi - lo).abs() > 1e-9 {
-                        if lo > hi {
-                            std::mem::swap(&mut lo, &mut hi);
+                for hi_idx in (start + 2)..(start + 4).min(raw_tokens.len()) {
+                    if let Some(mut hi) = read_bound(raw_tokens[hi_idx]) {
+                        if lo.is_finite() && hi.is_finite() && (hi - lo).abs() > 1e-9 {
+                            if lo > hi {
+                                std::mem::swap(&mut lo, &mut hi);
+                            }
+                            return Some((lo, hi));
                         }
-                        return Some((lo, hi));
                     }
                 }
             }
@@ -2309,7 +2312,8 @@ The vertex is (1, 2).").is_none());
         assert!((read_bound("2π").unwrap() - 2.0 * std::f64::consts::PI).abs() < 1e-12);
         assert!(read_bound("x").is_none());
         assert_eq!(named_range("plot f(x) = cos(x) between -5 and 5"), Some((-5.0, 5.0)));
-        assert_eq!(named_range("hazme una gráfica de f(x) = x^2 + 1 entre -4 y 4"), Some((-4.0, 4.0)));
+        assert_eq!(named_range("dibuja la curva y = 3x - 2 desde -6 hasta 6"), Some((-6.0, 6.0)));
+        assert_eq!(named_range("sketch g(x) = x^3 from x = -3 to x = 3"), Some((-3.0, 3.0)));
         assert_eq!(named_range("graph x^2 on [-2.5, 2.5]"), Some((-2.5, 2.5)));
         let (lo, hi) = named_range("plot sin(x) from 0 to 2π").unwrap();
         assert!((lo - 0.0).abs() < 1e-12 && (hi - 2.0 * std::f64::consts::PI).abs() < 1e-12);
