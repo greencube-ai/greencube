@@ -436,10 +436,10 @@ fn measure(
 // both at chat's depth instead was tried and dropped: on the laptop it had
 // the card writing at 10 tok/s where the app writes at 15.)
 
-/// A typical message: half of 1,301 real ones read 225 new tokens or fewer
-/// (documents and web pages read thousands), and a quarter write 251 or more,
-/// which is where waiting is felt.
-const TYPICAL_READ: f64 = 500.0;
+/// A typical cached-chat turn (Turn 2+ with prefix caching): most of the
+/// conversation prefix is already cached, so a follow-up reads ~180 new tokens
+/// and writes ~250 tokens, which is where the wait is felt.
+const TYPICAL_READ: f64 = 180.0;
 const TYPICAL_WRITE: f64 = 250.0;
 /// How much quicker the processor has to be before the card is left out: the
 /// card is the default, and the processor's measured speed ran ~10% above
@@ -618,6 +618,32 @@ fn most_recent_measurement<T>(
     results.iter().rev().find_map(pick)
 }
 
+/// Hardware fingerprint that a saved GPU-vs-CPU verdict belongs to. Any change
+/// in RAM, VRAM, or CPU threads invalidates the cached verdict immediately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HardwareStamp {
+    total_ram_gb: u64,
+    gpu_vram_gb: u64,
+    cpu_threads: u64,
+}
+
+impl HardwareStamp {
+    fn current() -> Self {
+        let hw = hardware::detect();
+        Self {
+            total_ram_gb: hw.total_ram_gb,
+            gpu_vram_gb: hw.gpu_vram_gb,
+            cpu_threads: hw.cpu_threads,
+        }
+    }
+
+    fn matches(self, r: &BenchmarkResult) -> bool {
+        r.total_ram_gb == self.total_ram_gb
+            && r.gpu_vram_gb == self.gpu_vram_gb
+            && r.cpu_threads == self.cpu_threads
+    }
+}
+
 /// Check if a benchmark should run (none in last 24 hours).
 /// Did the graphics card actually win for this engine, last time we measured?
 ///
@@ -626,23 +652,29 @@ fn most_recent_measurement<T>(
 pub fn gpu_is_worth_it(model_path: &str) -> Option<bool> {
     let filename = Path::new(model_path).file_name()?.to_str()?;
     let benched = models::lookup_by_filename(filename)?;
-    last_verdict(&load_results(), benched.id, now_unix())
+    last_verdict(&load_results(), benched.id, HardwareStamp::current(), now_unix())
 }
 
-/// How long a verdict stands. The test runs daily, so a run that decided
-/// nothing leaves yesterday's verdict standing; older ones are stale (a
-/// 4-day-old "processor" for E4B, from another version, came back on the
-/// laptop on 2026-10-19 and kept E4B off the card).
-const VERDICT_KEEPS_SECS: u64 = 3 * 86_400;
+/// How long a verdict stands for the same (model, app version, hardware).
+/// Re-verifies automatically on any app update or hardware change, and after
+/// 30 days so driver updates are picked up without flipping every few days.
+const VERDICT_KEEPS_SECS: u64 = 30 * 86_400;
 
-/// The most recent run that compared the two for this engine, by this
-/// version, in the last three days. A run that decided nothing (busy card,
-/// cancelled, failed, another engine) leaves that verdict standing.
-fn last_verdict(results: &[BenchmarkResult], model_id: &str, now: u64) -> Option<bool> {
+/// The most recent run that compared the two for this engine, by this version,
+/// on this exact hardware, within the retention window. A run that decided
+/// nothing (busy card, cancelled, failed, another engine) leaves that verdict
+/// standing.
+fn last_verdict(
+    results: &[BenchmarkResult],
+    model_id: &str,
+    hw: HardwareStamp,
+    now: u64,
+) -> Option<bool> {
     most_recent_measurement(results, |r| {
         if r.selected_model_id != model_id
             || r.error.is_some()
             || r.app_version != env!("CARGO_PKG_VERSION")
+            || !hw.matches(r)
             || now.saturating_sub(r.timestamp) > VERDICT_KEEPS_SECS
         {
             return None;
@@ -828,16 +860,35 @@ mod tests {
 
     const NOW: u64 = 2_000_000_000;
 
+    const TEST_HW: HardwareStamp = HardwareStamp {
+        total_ram_gb: 16,
+        gpu_vram_gb: 0,
+        cpu_threads: 14,
+    };
+
     fn run(model: &str, mode: &str, write: f64, faster_on: Option<&str>) -> BenchmarkResult {
         BenchmarkResult {
             timestamp: NOW - 3_600,
             app_version: env!("CARGO_PKG_VERSION").into(),
+            total_ram_gb: TEST_HW.total_ram_gb,
+            gpu_vram_gb: TEST_HW.gpu_vram_gb,
+            cpu_threads: TEST_HW.cpu_threads,
             selected_model_id: model.into(),
             acceleration_mode: mode.into(),
             decode_tok_per_sec: Some(write),
             faster_on: faster_on.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn cached_chat_scoring_picks_fast_cpu_over_slow_igpu_and_keeps_fast_gpu() {
+        // Modern AVX-VNNI laptop CPU (68 read, 13.2 write) vs slower iGPU (150 read, 8.1 write): CPU wins.
+        assert_eq!(verdict_for_bench((150.0, 8.1), (68.0, 13.2)), Some("processor"));
+        // Discrete GPU (500 read, 55 write) vs CPU (68 read, 13.2 write): GPU wins decisively.
+        assert_eq!(verdict_for_bench((500.0, 55.0), (68.0, 13.2)), Some("graphics card"));
+        // Older slow CPU (15 read, 6.0 write) vs iGPU (120 read, 5.5 write): iGPU still wins on prefill.
+        assert_eq!(verdict_for_bench((120.0, 5.5), (15.0, 6.0)), Some("graphics card"));
     }
 
     /// The laptop, E2B (2026-10-19). In the app the card is quicker: reads 199
@@ -880,20 +931,25 @@ mod tests {
             run("gemma4-e2b", "Vulkan", 30.0, Some("processor")),
             BenchmarkResult { selected_model_id: "gemma4-e4b".into(), error: Some("Model load failed".into()), ..Default::default() },
         ];
-        assert_eq!(last_verdict(&history, "gemma4-e4b", NOW), Some(true));
-        assert_eq!(last_verdict(&history, "gemma4-e2b", NOW), Some(false));
-        assert_eq!(last_verdict(&history, "mellum", NOW), None);
+        assert_eq!(last_verdict(&history, "gemma4-e4b", TEST_HW, NOW), Some(true));
+        assert_eq!(last_verdict(&history, "gemma4-e2b", TEST_HW, NOW), Some(false));
+        assert_eq!(last_verdict(&history, "mellum", TEST_HW, NOW), None);
         history.push(run("gemma4-e4b", "Vulkan", 20.0, Some("processor")));
-        assert_eq!(last_verdict(&history, "gemma4-e4b", NOW), Some(false));
+        assert_eq!(last_verdict(&history, "gemma4-e4b", TEST_HW, NOW), Some(false));
     }
 
-    /// A verdict from days ago, or from another version, decides nothing.
+    /// A verdict from over 30 days ago, another version, or changed hardware is stale.
     #[test]
-    fn an_old_verdict_or_one_from_another_version_is_stale() {
-        let stale = BenchmarkResult { timestamp: NOW - 4 * 86_400, ..run("gemma4-e4b", "Vulkan", 9.0, Some("processor")) };
-        assert_eq!(last_verdict(&[stale], "gemma4-e4b", NOW), None);
-        let other = BenchmarkResult { app_version: "0.1.46".into(), ..run("gemma4-e4b", "Vulkan", 9.0, Some("processor")) };
-        assert_eq!(last_verdict(&[other], "gemma4-e4b", NOW), None);
+    fn an_old_verdict_or_changed_hardware_or_version_is_stale() {
+        let week_old = BenchmarkResult { timestamp: NOW - 7 * 86_400, ..run("gemma4-e4b", "Vulkan", 9.0, Some("processor")) };
+        assert_eq!(last_verdict(&[week_old], "gemma4-e4b", TEST_HW, NOW), Some(false));
+        let stale = BenchmarkResult { timestamp: NOW - 31 * 86_400, ..run("gemma4-e4b", "Vulkan", 9.0, Some("processor")) };
+        assert_eq!(last_verdict(&[stale], "gemma4-e4b", TEST_HW, NOW), None);
+        let other_ver = BenchmarkResult { app_version: "0.1.46".into(), ..run("gemma4-e4b", "Vulkan", 9.0, Some("processor")) };
+        assert_eq!(last_verdict(&[other_ver], "gemma4-e4b", TEST_HW, NOW), None);
+        let upgraded_gpu = HardwareStamp { gpu_vram_gb: 12, ..TEST_HW };
+        let old_hw = run("gemma4-e4b", "Vulkan", 9.0, Some("processor"));
+        assert_eq!(last_verdict(&[old_hw], "gemma4-e4b", upgraded_gpu, NOW), None);
     }
 }
 
