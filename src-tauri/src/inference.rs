@@ -629,6 +629,21 @@ fn take_next_parting(model: &LlamaModel, tokens: &[LlamaToken]) -> Option<usize>
     Some(hint.len())
 }
 
+/// Whether storing a new snapshot of `new_bytes` (replacing `replaced_bytes`
+/// already counted in `current_total`) fits within the 1/4-of-free-RAM budget.
+fn snapshot_fits_budget(
+    current_total: usize,
+    replaced_bytes: usize,
+    new_bytes: usize,
+    available_bytes: usize,
+) -> (bool, usize) {
+    let total_after = current_total
+        .saturating_sub(replaced_bytes)
+        .saturating_add(new_bytes);
+    let ok = available_bytes == 0 || total_after <= available_bytes / 4;
+    (ok, total_after)
+}
+
 /// Keep the state after `tokens` as a checkpoint, on the same memory terms as
 /// `remember_prefix`.
 fn remember_checkpoint(ctx: &LlamaContext, model_key: usize, ctx_window: u32, tokens: Vec<LlamaToken>) {
@@ -638,8 +653,30 @@ fn remember_checkpoint(ctx: &LlamaContext, model_key: usize, ctx_window: u32, to
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     let available = sys.available_memory() as usize;
-    let total_after = total_snapshot_bytes().saturating_add(state.byte_len());
-    if available > 0 && total_after > available / 4 {
+    let new_len = tokens.len();
+    let replaced_bytes = checkpoint()
+        .lock()
+        .ok()
+        .map(|cache| {
+            let base_len = cache
+                .base
+                .as_ref()
+                .filter(|base| base.model_key == model_key && base.n_ctx == ctx_window)
+                .map(|base| base.tokens.len());
+            if replaces_base(base_len, new_len) {
+                cache.base.as_ref().map_or(0, |p| p.state.byte_len())
+            } else {
+                cache.recent.as_ref().map_or(0, |p| p.state.byte_len())
+            }
+        })
+        .unwrap_or(0);
+    let (fits, total_after) = snapshot_fits_budget(
+        total_snapshot_bytes(),
+        replaced_bytes,
+        state.byte_len(),
+        available,
+    );
+    if !fits {
         log::info!(
             "Not keeping a checkpoint: {} MB total snapshots against {} MB free",
             total_after / 1_048_576,
@@ -1225,8 +1262,18 @@ fn remember_prefix(ctx: &LlamaContext, model_key: usize, ctx_window: u32, tokens
     sys.refresh_memory();
     let available = sys.available_memory() as usize;
     let snapshot = state.byte_len();
-    let total_after = total_snapshot_bytes().saturating_add(snapshot);
-    if available > 0 && total_after > available / 4 {
+    let replaced_bytes = prefix_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.as_ref().map(|p| p.state.byte_len()))
+        .unwrap_or(0);
+    let (fits, total_after) = snapshot_fits_budget(
+        total_snapshot_bytes(),
+        replaced_bytes,
+        snapshot,
+        available,
+    );
+    if !fits {
         log::info!(
             "Not keeping the read context: {} MB total snapshots against {} MB free",
             total_after / 1_048_576,
@@ -4774,5 +4821,18 @@ mod forced_artifact_grammar_tests {
         write_token_sidecar(&p, &sample);
         assert_eq!(read_token_sidecar(&p), Some(sample));
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn snapshot_budget_subtracts_replaced_slot() {
+        use super::snapshot_fits_budget;
+        const MB: usize = 1024 * 1024;
+        let (ok, after) = snapshot_fits_budget(172 * MB, 172 * MB, 175 * MB, 1_173 * MB);
+        assert!(ok, "replacing the existing 172 MB slot should fit");
+        assert_eq!(after, 175 * MB);
+
+        let (ok2, after2) = snapshot_fits_budget(172 * MB, 0, 175 * MB, 1_173 * MB);
+        assert!(!ok2);
+        assert_eq!(after2, 347 * MB);
     }
 }
