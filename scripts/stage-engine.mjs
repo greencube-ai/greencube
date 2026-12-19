@@ -62,20 +62,23 @@ function walkFindDirs(rootDir, matchFn, maxDepth = 7) {
   return found;
 }
 
-// The engine's own CMake output, release/build/llama-cpp-sys-2-*/out, under
-// CARGO_TARGET_DIR (and src-tauri/target as fallback). Only there: the picture
-// engine's build folder carries ggml DLLs of its own.
+// The engine's own CMake output under CARGO_TARGET_DIR (and src-tauri/target as
+// fallback), in either of Cargo's layouts: release/build/llama-cpp-sys-2-<hash>/out
+// (Cargo 1.94) or release/build/llama-cpp-sys-2/<hash>/out (Cargo 1.100, GitHub's
+// runners). Only there: the picture engine's build folder has ggml DLLs of its own.
 function engineOutDirs() {
   const roots = [release, join(root, "src-tauri", "target", "release")].filter(
     (d, i, arr) => existsSync(d) && arr.indexOf(d) === i,
   );
   if (!roots.length) fail(`no ${release}; run cargo build --release --features dynamic-backends first`);
+  const subdirs = (dir) => readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(dir, e.name));
   return roots.flatMap((r) => {
     const build = join(r, "build");
     if (!existsSync(build)) return [];
-    return readdirSync(build)
-      .filter((d) => d.startsWith("llama-cpp-sys-2-"))
-      .map((d) => join(build, d, "out"))
+    return subdirs(build)
+      .filter((d) => /^llama-cpp-sys-2(-[0-9a-f]+)?$/.test(basename(d)))
+      .flatMap((d) => (basename(d) === "llama-cpp-sys-2" ? subdirs(d) : [d]))
+      .map((d) => join(d, "out"))
       .filter((d) => existsSync(d));
   });
 }
