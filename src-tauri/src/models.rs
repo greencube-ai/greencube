@@ -1149,10 +1149,10 @@ pub fn recommended_coding_model_for_hw(total_ram_gb: u64, effective_vram_gb: u64
         .unwrap_or_else(|| recommended_model_for_hw(total_ram_gb, effective_vram_gb))
 }
 
-/// Fast CPU-friendly MoE alternative surfaced on the choosing ladder for modern
-/// multi-core CPU-only laptops (12+ GB RAM, >= 8 CPU threads, < 6 GB dedicated
-/// VRAM). LFM2.5 8B-A1B activates ~1B parameters per token and runs roughly 2x
-/// faster than dense 4B models on modern AVX2/AVX-VNNI CPUs.
+/// Sparse MoE alternative surfaced on the choosing ladder for modern multi-core
+/// CPU-only laptops (12+ GB RAM, >= 8 CPU threads, < 6 GB dedicated VRAM).
+/// LFM2.5 8B-A1B activates ~1B parameters per token (speed vs. dense 4B to be
+/// verified by 3-run interleaved medians before any marketing claim).
 pub fn cpu_fast_moe_for_hw(
     total_ram_gb: u64,
     effective_vram_gb: u64,

@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Bu PC'deki boş RAM'e göre otomatik ayarlanır. %{threshold} doluluğa ulaştığında eski mesajlar otomatik sıkıştırılır.",
   "Earlier {count} messages compacted into memory": "Önceki {count} mesaj belleğe sıkıştırıldı",
   "Compacted {count} earlier messages so I keep remembering this chat.": "Bu sohbeti hatırlamaya devam etmek için önceki {count} mesaj sıkıştırıldı.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Sohbet sıkıştırıldı — önceki {count} mesaj belleğe aktarıldı."
+  "Chat compacted — {count} earlier messages folded into memory.": "Sohbet sıkıştırıldı — önceki {count} mesaj belleğe aktarıldı.",
+  "What will you use GreenCube for {most}?": "GreenCube'u {most} ne için kullanacaksın?",
+  "most": "en çok",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Sana en uygun olanı seç. İki motor da bu bilgisayara göre ayarlandı ve istediğin zaman değiştirebilirsin.",
+  "Everyday": "Günlük kullanım",
+  "Chat, writing, photos, slides and study help.": "Sohbet, yazı, fotoğraf, sunum ve ders yardımı.",
+  "Mostly coding": "Daha çok kodlama",
+  "Writing code, fixing bugs and building apps.": "Kod yazma, hata ayıklama ve uygulama geliştirme.",
+  "You can switch or add a second model any time in Settings.": "Ayarlar'dan istediğin zaman başka bir modele geçebilir veya ikinci bir model ekleyebilirsin.",
+  "Faster on laptops": "Dizüstülerde daha hızlı",
+  "Answers quicker on laptops without a graphics card.": "Ekran kartı olmayan dizüstü bilgisayarlarda daha hızlı yanıt verir.",
+  "{cards} graphics cards · {count} GB": "{cards} ekran kartı · {count} GB",
+  "{count} graphics cards": "{count} ekran kartı",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "En zor sorular için isteğe bağlı ek motor. Yalnızca metin (fotoğraf okumaz)."
 }

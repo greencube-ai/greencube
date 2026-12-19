@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "इस पीसी की खाली RAM के अनुसार अपने आप बदलता है। {threshold}% पर पुराने संदेश अपने आप संक्षिप्त हो जाते हैं ताकि चैट याद रहे।",
   "Earlier {count} messages compacted into memory": "पिछले {count} संदेश मेमोरी में संक्षिप्त किए गए",
   "Compacted {count} earlier messages so I keep remembering this chat.": "इस चैट को याद रखने के लिए पिछले {count} संदेश संक्षिप्त किए गए।",
-  "Chat compacted — {count} earlier messages folded into memory.": "चैट संक्षिप्त हुई — पिछले {count} संदेश मेमोरी में सहेजे गए।"
+  "Chat compacted — {count} earlier messages folded into memory.": "चैट संक्षिप्त हुई — पिछले {count} संदेश मेमोरी में सहेजे गए।",
+  "What will you use GreenCube for {most}?": "आप GreenCube का उपयोग {most} किस काम के लिए करेंगे?",
+  "most": "सबसे ज़्यादा",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "जो आपके लिए सबसे सही हो उसे चुनें। दोनों इंजन इस पीसी के हिसाब से सेट हैं और आप कभी भी बदल सकते हैं।",
+  "Everyday": "रोज़मर्रा के काम",
+  "Chat, writing, photos, slides and study help.": "चैट, लेखन, फ़ोटो, स्लाइड और पढ़ाई में मदद।",
+  "Mostly coding": "ज़्यादातर कोडिंग",
+  "Writing code, fixing bugs and building apps.": "कोड लिखना, बग ठीक करना और ऐप बनाना।",
+  "You can switch or add a second model any time in Settings.": "आप सेटिंग्स में कभी भी मॉडल बदल सकते हैं या दूसरा मॉडल जोड़ सकते हैं।",
+  "Faster on laptops": "लैपटॉप पर तेज़",
+  "Answers quicker on laptops without a graphics card.": "बिना ग्राफ़िक्स कार्ड वाले लैपटॉप पर ज़्यादा तेज़ी से जवाब देता है।",
+  "{cards} graphics cards · {count} GB": "{cards} ग्राफ़िक्स कार्ड · {count} GB",
+  "{count} graphics cards": "{count} ग्राफ़िक्स कार्ड",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "सबसे कठिन सवालों के लिए वैकल्पिक अतिरिक्त इंजन। केवल टेक्स्ट (फ़ोटो नहीं पढ़ता)।"
 }

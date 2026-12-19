@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Автоматично підлаштовується під вільну ОЗП на цьому ПК. На {threshold}% попередні повідомлення стискаються автоматично, щоб пам'ятати розмову.",
   "Earlier {count} messages compacted into memory": "Стиснуто {count} попередніх повідомлень у пам'ять",
   "Compacted {count} earlier messages so I keep remembering this chat.": "Стиснуто {count} попередніх повідомлень, щоб і далі пам'ятати цей чат.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Чат стиснуто — {count} попередніх повідомлень збережено в пам'яті."
+  "Chat compacted — {count} earlier messages folded into memory.": "Чат стиснуто — {count} попередніх повідомлень збережено в пам'яті.",
+  "What will you use GreenCube for {most}?": "Для чого ви використовуватимете GreenCube {most}?",
+  "most": "найчастіше",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Оберіть те, що найкраще підходить вам. Обидва рушії підібрані під цей ПК, і ви зможете змінити вибір у будь-який момент.",
+  "Everyday": "Щодня",
+  "Chat, writing, photos, slides and study help.": "Чат, тексти, фото, презентації та допомога в навчанні.",
+  "Mostly coding": "Переважно код",
+  "Writing code, fixing bugs and building apps.": "Написання коду, виправлення помилок і створення застосунків.",
+  "You can switch or add a second model any time in Settings.": "Ви можете перемкнутися або додати другу модель у будь-який момент у Налаштуваннях.",
+  "Faster on laptops": "Швидше на ноутбуках",
+  "Answers quicker on laptops without a graphics card.": "Відповідає швидше на ноутбуках без відеокарти.",
+  "{cards} graphics cards · {count} GB": "{cards} відеокарти · {count} ГБ",
+  "{count} graphics cards": "{count} відеокарти",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Необов'язковий додатковий рушій для найскладніших питань. Лише текст (не читає фото)."
 }

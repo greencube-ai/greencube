@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "이 PC의 여유 RAM에 맞춰 자동 조절됩니다. {threshold}%에 도달하면 이전 메시지가 자동 압축되어 대화를 계속 기억합니다.",
   "Earlier {count} messages compacted into memory": "이전 메시지 {count}개를 메모리에 압축함",
   "Compacted {count} earlier messages so I keep remembering this chat.": "이 대화를 계속 기억하도록 이전 메시지 {count}개를 압축했습니다.",
-  "Chat compacted — {count} earlier messages folded into memory.": "대화 압축 완료 — 이전 메시지 {count}개를 메모리에 정리했습니다."
+  "Chat compacted — {count} earlier messages folded into memory.": "대화 압축 완료 — 이전 메시지 {count}개를 메모리에 정리했습니다.",
+  "What will you use GreenCube for {most}?": "GreenCube를 {most} 어디에 사용하시나요?",
+  "most": "주로",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "가장 잘 맞는 옵션을 선택하세요. 두 엔진 모두 이 PC에 맞춰져 있으며 언제든 바꿀 수 있습니다.",
+  "Everyday": "일상 작업",
+  "Chat, writing, photos, slides and study help.": "대화, 글쓰기, 사진 읽기, 슬라이드 및 학습 도우미.",
+  "Mostly coding": "주로 코딩",
+  "Writing code, fixing bugs and building apps.": "코드 작성, 버그 수정 및 앱 만들기.",
+  "You can switch or add a second model any time in Settings.": "설정에서 언제든 다른 모델로 바꾸거나 두 번째 모델을 추가할 수 있습니다.",
+  "Faster on laptops": "노트북에서 더 빠르게",
+  "Answers quicker on laptops without a graphics card.": "외장 그래픽 카드가 없는 노트북에서 더 빠르게 답합니다.",
+  "{cards} graphics cards · {count} GB": "그래픽 카드 {cards}개 · {count} GB",
+  "{count} graphics cards": "그래픽 카드 {count}개",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "가장 어려운 질문을 위한 선택형 추가 엔진입니다. 텍스트 전용(사진은 읽지 못함)."
 }

@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "根據此電腦的可用記憶體自動調整。達到 {threshold}% 時，較早訊息會自動壓縮以持續記住對話內容。",
   "Earlier {count} messages compacted into memory": "已將較早的 {count} 則訊息壓縮進記憶",
   "Compacted {count} earlier messages so I keep remembering this chat.": "已壓縮較早的 {count} 則訊息，以便持續記住此對話。",
-  "Chat compacted — {count} earlier messages folded into memory.": "對話已壓縮 — 已將較早的 {count} 則訊息歸入記憶。"
+  "Chat compacted — {count} earlier messages folded into memory.": "對話已壓縮 — 已將較早的 {count} 則訊息歸入記憶。",
+  "What will you use GreenCube for {most}?": "你{most}主要會用 GreenCube 做什麼？",
+  "most": "平時",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "選擇最適合你的方式。兩個引擎都已針對這台電腦調校，之後隨時都能在設定中切換。",
+  "Everyday": "日常使用",
+  "Chat, writing, photos, slides and study help.": "聊天、寫作、看圖、簡報與學習輔助。",
+  "Mostly coding": "主要寫程式",
+  "Writing code, fixing bugs and building apps.": "撰寫程式碼、除錯與開發應用程式。",
+  "You can switch or add a second model any time in Settings.": "你隨時可以在設定中切換或新增第二個模型。",
+  "Faster on laptops": "在筆電上更快",
+  "Answers quicker on laptops without a graphics card.": "在沒有獨立顯示卡的筆記型電腦上回覆更快。",
+  "{cards} graphics cards · {count} GB": "{cards} 張顯示卡 · {count} GB",
+  "{count} graphics cards": "{count} 張顯示卡",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "處理最困難問題的選用附加引擎。僅支援文字（無法讀取圖片）。"
 }

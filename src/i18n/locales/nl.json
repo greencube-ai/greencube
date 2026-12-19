@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Past zich automatisch aan het vrije RAM op deze pc aan. Bij {threshold}% worden eerdere berichten automatisch samengevat zodat ik deze chat blijf onthouden.",
   "Earlier {count} messages compacted into memory": "{count} eerdere berichten samengevat in geheugen",
   "Compacted {count} earlier messages so I keep remembering this chat.": "{count} eerdere berichten samengevat zodat ik deze chat blijf onthouden.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Chat samengevat — {count} eerdere berichten opgeslagen in geheugen."
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat samengevat — {count} eerdere berichten opgeslagen in geheugen.",
+  "What will you use GreenCube for {most}?": "Waarvoor ga je GreenCube {most} gebruiken?",
+  "most": "het meest",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Kies wat het beste bij je past. Beide engines zijn afgestemd op deze pc en je kunt op elk moment wisselen.",
+  "Everyday": "Dagelijks gebruik",
+  "Chat, writing, photos, slides and study help.": "Chatten, schrijven, foto's, presentaties en studiehulp.",
+  "Mostly coding": "Vooral programmeren",
+  "Writing code, fixing bugs and building apps.": "Code schrijven, bugs oplossen en apps bouwen.",
+  "You can switch or add a second model any time in Settings.": "Je kunt op elk moment wisselen of een tweede model toevoegen in Instellingen.",
+  "Faster on laptops": "Sneller op laptops",
+  "Answers quicker on laptops without a graphics card.": "Antwoordt sneller op laptops zonder videokaart.",
+  "{cards} graphics cards · {count} GB": "{cards} videokaarten · {count} GB",
+  "{count} graphics cards": "{count} videokaarten",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Optionele extra voor de moeilijkste vragen. Alleen tekst (leest geen foto's)."
 }

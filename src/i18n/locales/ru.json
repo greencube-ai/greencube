@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Автоматически подстраивается под свободную ОЗУ на этом ПК. На {threshold}% ранние сообщения сжимаются сами, чтобы чат сохранял память.",
   "Earlier {count} messages compacted into memory": "Сжато {count} ранних сообщений в память",
   "Compacted {count} earlier messages so I keep remembering this chat.": "Сжато {count} ранних сообщений, чтобы продолжать помнить этот чат.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Чат сжат — {count} ранних сообщений сохранены в памяти."
+  "Chat compacted — {count} earlier messages folded into memory.": "Чат сжат — {count} ранних сообщений сохранены в памяти.",
+  "What will you use GreenCube for {most}?": "Для чего вы будете использовать GreenCube {most}?",
+  "most": "чаще всего",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Выберите то, что подходит вам лучше всего. Оба движка подобраны под этот ПК, и вы сможете переключиться в любой момент.",
+  "Everyday": "На каждый день",
+  "Chat, writing, photos, slides and study help.": "Чат, тексты, фото, презентации и помощь с учёбой.",
+  "Mostly coding": "В основном код",
+  "Writing code, fixing bugs and building apps.": "Написание кода, исправление ошибок и создание приложений.",
+  "You can switch or add a second model any time in Settings.": "Вы можете переключиться или добавить вторую модель в любой момент в Настройках.",
+  "Faster on laptops": "Быстрее на ноутбуках",
+  "Answers quicker on laptops without a graphics card.": "Отвечает быстрее на ноутбуках без видеокарты.",
+  "{cards} graphics cards · {count} GB": "{cards} видеокарты · {count} ГБ",
+  "{count} graphics cards": "{count} видеокарты",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Дополнительный движок для самых сложных вопросов. Только текст (не читает фото)."
 }

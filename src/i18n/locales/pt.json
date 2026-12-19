@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Ajusta-se automaticamente à RAM livre deste PC. Em {threshold}%, mensagens antigas são compactadas automaticamente para eu continuar lembrando do chat.",
   "Earlier {count} messages compacted into memory": "{count} mensagens anteriores compactadas na memória",
   "Compacted {count} earlier messages so I keep remembering this chat.": "{count} mensagens anteriores compactadas para continuar lembrando deste chat.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Chat compactado — {count} mensagens anteriores guardadas na memória."
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat compactado — {count} mensagens anteriores guardadas na memória.",
+  "What will you use GreenCube for {most}?": "Para que você vai usar o GreenCube {most}?",
+  "most": "mais",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Escolha o que combina melhor com você. Os dois motores são ajustados para este PC e você pode trocar quando quiser.",
+  "Everyday": "Dia a dia",
+  "Chat, writing, photos, slides and study help.": "Chat, escrita, fotos, apresentações e ajuda nos estudos.",
+  "Mostly coding": "Mais para programar",
+  "Writing code, fixing bugs and building apps.": "Escrever código, corrigir erros e criar apps.",
+  "You can switch or add a second model any time in Settings.": "Você pode trocar ou adicionar um segundo modelo quando quiser em Configurações.",
+  "Faster on laptops": "Mais rápido em notebooks",
+  "Answers quicker on laptops without a graphics card.": "Responde mais rápido em notebooks sem placa de vídeo.",
+  "{cards} graphics cards · {count} GB": "{cards} placas de vídeo · {count} GB",
+  "{count} graphics cards": "{count} placas de vídeo",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Extra opcional para as perguntas mais difíceis. Apenas texto (não lê fotos)."
 }

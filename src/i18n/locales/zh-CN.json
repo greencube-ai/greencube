@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "根据此电脑的可用内存自动调整。达到 {threshold}% 时，较早消息会自动压缩以继续记住对话内容。",
   "Earlier {count} messages compacted into memory": "已将较早的 {count} 条消息压缩进记忆",
   "Compacted {count} earlier messages so I keep remembering this chat.": "已压缩较早的 {count} 条消息，以便继续记住此对话。",
-  "Chat compacted — {count} earlier messages folded into memory.": "对话已压缩 — 已将较早的 {count} 条消息归入记忆。"
+  "Chat compacted — {count} earlier messages folded into memory.": "对话已压缩 — 已将较早的 {count} 条消息归入记忆。",
+  "What will you use GreenCube for {most}?": "你{most}主要用 GreenCube 做什么？",
+  "most": "平时",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "选择最适合你的方式。两个引擎都已适配这台电脑，之后随时可以在设置中切换。",
+  "Everyday": "日常使用",
+  "Chat, writing, photos, slides and study help.": "聊天、写作、看图、演示文稿和学习辅导。",
+  "Mostly coding": "主要写代码",
+  "Writing code, fixing bugs and building apps.": "编写代码、排查错误和开发应用。",
+  "You can switch or add a second model any time in Settings.": "你随时可以在设置中切换或添加第二个模型。",
+  "Faster on laptops": "在笔记本上更快",
+  "Answers quicker on laptops without a graphics card.": "在没有独立显卡的笔记本电脑上响应更快。",
+  "{cards} graphics cards · {count} GB": "{cards} 张显卡 · {count} GB",
+  "{count} graphics cards": "{count} 张显卡",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "用于最难问题的可选附加引擎。仅支持文本（无法读取图片）。"
 }

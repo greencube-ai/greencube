@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Si adatta automaticamente alla RAM libera su questo PC. All’{threshold}%, i messaggi precedenti si compattano da soli per continuare a ricordare la chat.",
   "Earlier {count} messages compacted into memory": "{count} messaggi precedenti compattati in memoria",
   "Compacted {count} earlier messages so I keep remembering this chat.": "Compattati {count} messaggi precedenti per continuare a ricordare questa chat.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Chat compattata — {count} messaggi precedenti raccolti in memoria."
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat compattata — {count} messaggi precedenti raccolti in memoria.",
+  "What will you use GreenCube for {most}?": "Per cosa userai GreenCube {most}?",
+  "most": "di più",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Scegli ciò che fa più per te. Entrambi i motori sono adatti a questo PC e puoi cambiare in qualsiasi momento.",
+  "Everyday": "Tutti i giorni",
+  "Chat, writing, photos, slides and study help.": "Chat, scrittura, foto, presentazioni e aiuto allo studio.",
+  "Mostly coding": "Soprattutto codice",
+  "Writing code, fixing bugs and building apps.": "Scrivere codice, correggere bug e creare app.",
+  "You can switch or add a second model any time in Settings.": "Puoi cambiare o aggiungere un secondo modello in qualsiasi momento nelle Impostazioni.",
+  "Faster on laptops": "Più veloce sui portatili",
+  "Answers quicker on laptops without a graphics card.": "Risponde più velocemente sui portatili senza scheda grafica.",
+  "{cards} graphics cards · {count} GB": "{cards} schede grafiche · {count} GB",
+  "{count} graphics cards": "{count} schede grafiche",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Extra opzionale per le domande più difficili. Solo testo (non legge foto)."
 }

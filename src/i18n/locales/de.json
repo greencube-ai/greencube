@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Passt sich automatisch dem freien RAM auf diesem PC an. Ab {threshold}% werden ältere Nachrichten automatisch komprimiert, damit der Verlauf erhalten bleibt.",
   "Earlier {count} messages compacted into memory": "{count} ältere Nachrichten im Gedächtnis komprimiert",
   "Compacted {count} earlier messages so I keep remembering this chat.": "{count} ältere Nachrichten komprimiert, damit ich mich weiter an diesen Chat erinnere.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Chat komprimiert — {count} ältere Nachrichten zusammengefasst."
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat komprimiert — {count} ältere Nachrichten zusammengefasst.",
+  "What will you use GreenCube for {most}?": "Wofür nutzt du GreenCube {most}?",
+  "most": "am meisten",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Wähle, was am besten zu dir passt. Beide Motoren sind auf diesen PC abgestimmt, und du kannst jederzeit wechseln.",
+  "Everyday": "Alltag",
+  "Chat, writing, photos, slides and study help.": "Chatten, Schreiben, Fotos, Folien und Lernhilfe.",
+  "Mostly coding": "Hauptsächlich Code",
+  "Writing code, fixing bugs and building apps.": "Code schreiben, Fehler beheben und Apps bauen.",
+  "You can switch or add a second model any time in Settings.": "Du kannst jederzeit in den Einstellungen wechseln oder ein zweites Modell hinzufügen.",
+  "Faster on laptops": "Schneller auf Laptops",
+  "Answers quicker on laptops without a graphics card.": "Antwortet schneller auf Laptops ohne eigene Grafikkarte.",
+  "{cards} graphics cards · {count} GB": "{cards} Grafikkarten · {count} GB",
+  "{count} graphics cards": "{count} Grafikkarten",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Optionales Extra für die schwierigsten Fragen. Nur Text (liest keine Fotos)."
 }

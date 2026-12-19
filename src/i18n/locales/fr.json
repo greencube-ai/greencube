@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "S’adapte automatiquement à la RAM libre de ce PC. À {threshold}%, les anciens messages sont compactés automatiquement pour garder le fil.",
   "Earlier {count} messages compacted into memory": "{count} anciens messages compactés en mémoire",
   "Compacted {count} earlier messages so I keep remembering this chat.": "{count} anciens messages compactés pour continuer à me souvenir de ce chat.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Chat compacté — {count} anciens messages résumés en mémoire."
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat compacté — {count} anciens messages résumés en mémoire.",
+  "What will you use GreenCube for {most}?": "Pour quoi utiliserez-vous {most} GreenCube ?",
+  "most": "surtout",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Choisissez ce qui vous convient le mieux. Les deux moteurs sont adaptés à ce PC et vous pouvez changer à tout moment.",
+  "Everyday": "Au quotidien",
+  "Chat, writing, photos, slides and study help.": "Discussion, rédaction, photos, présentations et aide aux études.",
+  "Mostly coding": "Surtout pour coder",
+  "Writing code, fixing bugs and building apps.": "Écrire du code, corriger des bugs et créer des applications.",
+  "You can switch or add a second model any time in Settings.": "Vous pouvez changer ou ajouter un second moteur à tout moment dans les Paramètres.",
+  "Faster on laptops": "Plus rapide sur portable",
+  "Answers quicker on laptops without a graphics card.": "Répond plus vite sur les ordinateurs portables sans carte graphique.",
+  "{cards} graphics cards · {count} GB": "{cards} cartes graphiques · {count} Go",
+  "{count} graphics cards": "{count} cartes graphiques",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Option supplémentaire pour les questions les plus difficiles. Texte uniquement (ne lit pas les photos)."
 }

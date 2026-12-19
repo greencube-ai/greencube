@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Dostosowuje się automatycznie do wolnej pamięci RAM na tym PC. Przy {threshold}% starsze wiadomości są automatycznie kompaktowane, aby zachować kontekst.",
   "Earlier {count} messages compacted into memory": "Skompaktowano {count} wcześniejszych wiadomości w pamięci",
   "Compacted {count} earlier messages so I keep remembering this chat.": "Skompaktowano {count} wcześniejszych wiadomości, aby pamiętać ten czat.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Czat skompaktowany — {count} wcześniejszych wiadomości zapisano w pamięci."
+  "Chat compacted — {count} earlier messages folded into memory.": "Czat skompaktowany — {count} wcześniejszych wiadomości zapisano w pamięci.",
+  "What will you use GreenCube for {most}?": "Do czego będziesz używać GreenCube {most}?",
+  "most": "najczęściej",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Wybierz to, co najlepiej do Ciebie pasuje. Oba silniki są dopasowane do tego komputera i możesz je zmienić w dowolnej chwili.",
+  "Everyday": "Na co dzień",
+  "Chat, writing, photos, slides and study help.": "Czat, pisanie, zdjęcia, prezentacje i pomoc w nauce.",
+  "Mostly coding": "Głównie programowanie",
+  "Writing code, fixing bugs and building apps.": "Pisanie kodu, poprawianie błędów i tworzenie aplikacji.",
+  "You can switch or add a second model any time in Settings.": "Możesz przełączyć lub dodać drugi model w dowolnej chwili w Ustawieniach.",
+  "Faster on laptops": "Szybszy na laptopach",
+  "Answers quicker on laptops without a graphics card.": "Odpowiada szybciej na laptopach bez dedykowanej karty graficznej.",
+  "{cards} graphics cards · {count} GB": "{cards} karty graficzne · {count} GB",
+  "{count} graphics cards": "{count} karty graficzne",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Opcjonalny dodatek do najtrudniejszych pytań. Tylko tekst (nie odczytuje zdjęć)."
 }

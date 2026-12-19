@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Tự động điều chỉnh theo RAM trống trên PC này. Ở mức {threshold}%, các tin nhắn cũ được tự động nén để tiếp tục ghi nhớ cuộc trò chuyện.",
   "Earlier {count} messages compacted into memory": "Đã nén {count} tin nhắn trước vào bộ nhớ",
   "Compacted {count} earlier messages so I keep remembering this chat.": "Đã nén {count} tin nhắn trước để tiếp tục ghi nhớ cuộc trò chuyện này.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Đã nén cuộc trò chuyện — {count} tin nhắn trước được lưu vào bộ nhớ."
+  "Chat compacted — {count} earlier messages folded into memory.": "Đã nén cuộc trò chuyện — {count} tin nhắn trước được lưu vào bộ nhớ.",
+  "What will you use GreenCube for {most}?": "Bạn sẽ dùng GreenCube cho việc gì {most}?",
+  "most": "nhiều nhất",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Chọn lựa chọn phù hợp nhất với bạn. Cả hai động cơ đều được tối ưu cho máy tính này và bạn có thể đổi bất cứ lúc nào.",
+  "Everyday": "Hằng ngày",
+  "Chat, writing, photos, slides and study help.": "Trò chuyện, viết lách, đọc ảnh, làm slide và hỗ trợ học tập.",
+  "Mostly coding": "Chủ yếu lập trình",
+  "Writing code, fixing bugs and building apps.": "Viết mã, sửa lỗi và xây dựng ứng dụng.",
+  "You can switch or add a second model any time in Settings.": "Bạn có thể chuyển đổi hoặc thêm mô hình thứ hai bất cứ lúc nào trong Cài đặt.",
+  "Faster on laptops": "Nhanh hơn trên laptop",
+  "Answers quicker on laptops without a graphics card.": "Trả lời nhanh hơn trên laptop không có card đồ họa rời.",
+  "{cards} graphics cards · {count} GB": "{cards} card đồ họa · {count} GB",
+  "{count} graphics cards": "{count} card đồ họa",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Tùy chọn bổ sung cho những câu hỏi khó nhất. Chỉ văn bản (không đọc ảnh)."
 }

@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "ปรับอัตโนมัติตาม RAM ที่ว่างบนพีซีเครื่องนี้ เมื่อถึง {threshold}% ข้อความเก่าจะถูกบีบอัดอัตโนมัติเพื่อคงความจำของแชต",
   "Earlier {count} messages compacted into memory": "บีบอัดข้อความก่อนหน้า {count} ข้อความลงความจำแล้ว",
   "Compacted {count} earlier messages so I keep remembering this chat.": "บีบอัดข้อความก่อนหน้า {count} ข้อความแล้วเพื่อให้จำแชตนี้ได้ต่อเนื่อง",
-  "Chat compacted — {count} earlier messages folded into memory.": "บีบอัดแชตแล้ว — เก็บข้อความก่อนหน้า {count} ข้อความลงความจำ"
+  "Chat compacted — {count} earlier messages folded into memory.": "บีบอัดแชตแล้ว — เก็บข้อความก่อนหน้า {count} ข้อความลงความจำ",
+  "What will you use GreenCube for {most}?": "คุณจะใช้ GreenCube ทำอะไรมาก{most}?",
+  "most": "ที่สุด",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "เลือกแบบที่เหมาะกับคุณที่สุด ทั้งสองเอนจินปรับให้เข้ากับพีซีเครื่องนี้แล้ว และคุณเปลี่ยนได้ทุกเมื่อ",
+  "Everyday": "ใช้งานทั่วไป",
+  "Chat, writing, photos, slides and study help.": "แชท เขียนงาน ดูรูป ทำสไลด์ และช่วยเรียน",
+  "Mostly coding": "เน้นเขียนโค้ด",
+  "Writing code, fixing bugs and building apps.": "เขียนโค้ด แก้บั๊ก และสร้างแอป",
+  "You can switch or add a second model any time in Settings.": "คุณสามารถเปลี่ยนหรือเพิ่มโมเดลที่สองได้ทุกเมื่อในการตั้งค่า",
+  "Faster on laptops": "เร็วกว่าบนโน้ตบุ๊ก",
+  "Answers quicker on laptops without a graphics card.": "ตอบเร็วขึ้นบนโน้ตบุ๊กที่ไม่มีการ์ดจอแยก",
+  "{cards} graphics cards · {count} GB": "การ์ดจอ {cards} ตัว · {count} GB",
+  "{count} graphics cards": "การ์ดจอ {count} ตัว",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "ตัวเลือกเสริมสำหรับคำถามที่ยากที่สุด ข้อความเท่านั้น (ไม่อ่านรูปภาพ)"
 }

@@ -1629,5 +1629,6 @@
   "Faster on laptops": "Más rápido en portátiles",
   "Answers quicker on laptops without a graphics card.": "Responde más rápido en portátiles sin tarjeta gráfica.",
   "{cards} graphics cards · {count} GB": "{cards} tarjetas gráficas · {count} GB",
-  "{count} graphics cards": "{count} tarjetas gráficas"
+  "{count} graphics cards": "{count} tarjetas gráficas",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Extra opcional para las preguntas más difíciles. Solo texto (no lee fotos)."
 }

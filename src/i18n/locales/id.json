@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Menyesuaikan otomatis dengan RAM kosong di PC ini. Di {threshold}%, pesan lama diringkas otomatis agar obrolan tetap diingat.",
   "Earlier {count} messages compacted into memory": "{count} pesan sebelumnya diringkas ke memori",
   "Compacted {count} earlier messages so I keep remembering this chat.": "{count} pesan sebelumnya diringkas agar saya tetap mengingat obrolan ini.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Obrolan diringkas — {count} pesan sebelumnya disimpan ke memori."
+  "Chat compacted — {count} earlier messages folded into memory.": "Obrolan diringkas — {count} pesan sebelumnya disimpan ke memori.",
+  "What will you use GreenCube for {most}?": "GreenCube paling {most} akan kamu pakai untuk apa?",
+  "most": "sering",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Pilih yang paling cocok untukmu. Kedua mesin sudah disesuaikan dengan PC ini dan kamu bisa ganti kapan saja.",
+  "Everyday": "Sehari-hari",
+  "Chat, writing, photos, slides and study help.": "Obrolan, menulis, foto, slide, dan bantuan belajar.",
+  "Mostly coding": "Kebanyakan koding",
+  "Writing code, fixing bugs and building apps.": "Menulis kode, memperbaiki bug, dan membuat aplikasi.",
+  "You can switch or add a second model any time in Settings.": "Kamu bisa beralih atau menambah model kedua kapan saja di Pengaturan.",
+  "Faster on laptops": "Lebih cepat di laptop",
+  "Answers quicker on laptops without a graphics card.": "Menjawab lebih cepat di laptop tanpa kartu grafis.",
+  "{cards} graphics cards · {count} GB": "{cards} kartu grafis · {count} GB",
+  "{count} graphics cards": "{count} kartu grafis",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "Tambahan opsional untuk pertanyaan tersulit. Hanya teks (tidak membaca foto)."
 }

@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "يتكيف تلقائياً مع الذاكرة المتاحة على هذا الجهاز. عند {threshold}% تُضغط الرسائل السابقة تلقائياً للحفاظ على تذكر المحادثة.",
   "Earlier {count} messages compacted into memory": "تم ضغط {count} من الرسائل السابقة في الذاكرة",
   "Compacted {count} earlier messages so I keep remembering this chat.": "تم ضغط {count} من الرسائل السابقة لمواصلة تذكر هذه المحادثة.",
-  "Chat compacted — {count} earlier messages folded into memory.": "تم ضغط المحادثة — تم حفظ {count} من الرسائل السابقة في الذاكرة."
+  "Chat compacted — {count} earlier messages folded into memory.": "تم ضغط المحادثة — تم حفظ {count} من الرسائل السابقة في الذاكرة.",
+  "What will you use GreenCube for {most}?": "فيمَ ستستخدم GreenCube {most}؟",
+  "most": "في الغالب",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "اختر ما يناسبك أكثر. كلا المحركين مضبوطان لهذا الجهاز ويمكنك التبديل في أي وقت.",
+  "Everyday": "للاستخدام اليومي",
+  "Chat, writing, photos, slides and study help.": "الدردشة، الكتابة، الصور، العروض التقديمية والمساعدة الدراسية.",
+  "Mostly coding": "للبرمجة غالباً",
+  "Writing code, fixing bugs and building apps.": "كتابة الشيفرة، إصلاح الأخطاء وبناء التطبيقات.",
+  "You can switch or add a second model any time in Settings.": "يمكنك التبديل أو إضافة نموذج ثانٍ في أي وقت من الإعدادات.",
+  "Faster on laptops": "أسرع على الحواسيب المحمولة",
+  "Answers quicker on laptops without a graphics card.": "يجيب بسرعة أكبر على الحواسيب المحمولة بدون بطاقة رسوميات.",
+  "{cards} graphics cards · {count} GB": "{cards} بطاقات رسوميات · {count} غيغابايت",
+  "{count} graphics cards": "{count} بطاقات رسوميات",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "إضافة اختيارية لأصعب الأسئلة. نصوص فقط (لا يقرأ الصور)."
 }

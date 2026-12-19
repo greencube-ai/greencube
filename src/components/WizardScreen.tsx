@@ -48,9 +48,9 @@ function ladderForHardware(hw: HardwareProfile | null): { tier: Tier; id: string
             : vram >= 6
               ? "gemma4-12b-compact"
               : "gemma4-12b";
-  // On 20 GB+ cards and workstations, surface Inkling 2 Mini (our verified #1
-  // overall blind thinker) as the optional Deep companion alongside native-vision
-  // Cube 26B / Cube 31B.
+  // On 20 GB+ cards and workstations, surface Inkling 2 Mini (text-only looped
+  // MoE; see catalog notes in src-tauri/src/models.rs for Dec 11 blind tally)
+  // as the optional Deep companion alongside native-vision Cube 26B / Cube 31B.
   const deepId = vram >= 20 ? "inkling2-mini" : "gemma4-26b-moe";
   return [
     { tier: "light", id: "gemma4-e2b" },
@@ -562,7 +562,11 @@ function LadderView({
               </h3>
               <div className="mt-1 text-[15.5px] font-semibold text-ink">{model.display_name}</div>
               <div className="mt-px text-[12px] text-ink-faint">{gb(model.size_bytes)}</div>
-              <p className="mt-2.5 text-[13px] leading-snug text-ink-soft">{tierText(tier)}</p>
+              <p className="mt-2.5 text-[13px] leading-snug text-ink-soft">
+                {isDeep && !model.native_vision
+                  ? t("Optional extra for the hardest questions. Text only (does not read photos).")
+                  : tierText(tier)}
+              </p>
               {!ok && (
                 <div className="mt-3 border-t border-dashed border-[var(--border)] pt-[9px] text-[11.5px] text-ink-soft">
                   {t("Needs a graphics card with {need} GB. This PC has {have}.", { need: model.min_vram_gb, have: haveCard })}

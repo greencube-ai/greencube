@@ -1617,5 +1617,18 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "このPCの空きRAMに合わせて自動調整されます。{threshold}%に達すると以前のメッセージが自動で要約され、会話の記憶を保ちます。",
   "Earlier {count} messages compacted into memory": "以前の{count}件のメッセージをメモリに要約済み",
   "Compacted {count} earlier messages so I keep remembering this chat.": "この会話を覚えておくため、以前の{count}件のメッセージを要約しました。",
-  "Chat compacted — {count} earlier messages folded into memory.": "チャットを要約しました — 以前の{count}件のメッセージをメモリにまとめました。"
+  "Chat compacted — {count} earlier messages folded into memory.": "チャットを要約しました — 以前の{count}件のメッセージをメモリにまとめました。",
+  "What will you use GreenCube for {most}?": "GreenCubeを{most}何に使いますか？",
+  "most": "主に",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "いちばん合う方を選んでください。どちらもこのPCに最適化されており、いつでも切り替えられます。",
+  "Everyday": "ふだん使い",
+  "Chat, writing, photos, slides and study help.": "チャット、文章作成、写真、スライド、学習サポート。",
+  "Mostly coding": "主にコーディング",
+  "Writing code, fixing bugs and building apps.": "コード作成、バグ修正、アプリ開発。",
+  "You can switch or add a second model any time in Settings.": "設定からいつでも別のモデルに切り替えたり、2つ目を追加したりできます。",
+  "Faster on laptops": "ノートPCでより高速",
+  "Answers quicker on laptops without a graphics card.": "専用GPUのないノートPCでもより素早く応答します。",
+  "{cards} graphics cards · {count} GB": "グラフィックボード {cards}基 · {count} GB",
+  "{count} graphics cards": "グラフィックボード {count}基",
+  "Optional extra for the hardest questions. Text only (does not read photos).": "最難関の質問向けの追加オプション。テキスト専用（写真は読み取れません）。"
 }
