@@ -3,6 +3,7 @@ export interface HardwareProfile {
   available_ram_gb: number;
   usable_ram_gb: number;
   gpu_vram_gb: number;
+  gpu_count?: number;
   gpu_acceleration_enabled: boolean;
   cpu_threads: number;
   has_battery: boolean;

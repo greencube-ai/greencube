@@ -32,22 +32,26 @@ type Tier = "light" | "balanced" | "strong" | "deep";
 type OnboardingFocus = "everyday" | "coding";
 
 // Build the 4-rung onboarding ladder dynamically for THIS PC's actual hardware so
-// 6 GB / 8 GB / 16 GB / 24 GB GPUs are offered their Dec 2026 benchmark-winning engines
-// (12B Compact on 6 GB, 12B IQ4_XS on 8–12 GB, Qwen 4 35B on 16 GB, Gemma 4 26B on 20–24 GB)
-// instead of downgrading strong PCs to older defaults.
+// every tier from 6 GB GPUs through 32 GB RTX 5090s and 48-256 GB+ multi-GPU or
+// unified-memory workstations gets its benchmark-winning engines cleanly.
 function ladderForHardware(hw: HardwareProfile | null): { tier: Tier; id: string }[] {
   const vram = hw?.gpu_vram_gb ?? 0;
   const strongId =
-    vram >= 20
-      ? "gemma4-26b-moe"
-      : vram >= 16
-        ? "qwen4-35b-a3b"
-        : vram >= 8
-          ? "gemma4-12b"
-          : vram >= 6
-            ? "gemma4-12b-compact"
-            : "gemma4-12b";
-  const deepId = vram >= 28 ? "gemma4-31b" : "gemma4-26b-moe";
+    vram >= 28
+      ? "gemma4-31b"
+      : vram >= 20
+        ? "gemma4-26b-moe"
+        : vram >= 16
+          ? "qwen4-35b-a3b"
+          : vram >= 8
+            ? "gemma4-12b"
+            : vram >= 6
+              ? "gemma4-12b-compact"
+              : "gemma4-12b";
+  // On 20 GB+ cards and workstations, surface Inkling 2 Mini (our verified #1
+  // overall blind thinker) as the optional Deep companion alongside native-vision
+  // Cube 26B / Cube 31B.
+  const deepId = vram >= 20 ? "inkling2-mini" : "gemma4-26b-moe";
   return [
     { tier: "light", id: "gemma4-e2b" },
     { tier: "balanced", id: "gemma4-e4b" },
@@ -322,7 +326,11 @@ function PickView({
         <div className="mt-3 flex flex-wrap gap-1.5">
           <Chip icon="mem">{t("{count} GB memory", { count: hw.total_ram_gb })}</Chip>
           <Chip icon="card">
-            {hasCard ? t("{count} GB graphics card", { count: hw.gpu_vram_gb }) : t("No graphics card")}
+            {hasCard
+              ? (hw.gpu_count ?? 1) > 1
+                ? t("{cards} graphics cards · {count} GB", { cards: hw.gpu_count ?? 1, count: hw.gpu_vram_gb })
+                : t("{count} GB graphics card", { count: hw.gpu_vram_gb })
+              : t("No graphics card")}
           </Chip>
         </div>
 

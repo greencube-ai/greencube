@@ -53199,6 +53199,7 @@ pub struct HardwareProfile {
     pub available_ram_gb: u64,
     pub usable_ram_gb: u64,
     pub gpu_vram_gb: u64,
+    pub gpu_count: u64,
     pub gpu_acceleration_enabled: bool,
     pub cpu_threads: u64,
     pub has_battery: bool,
@@ -53261,6 +53262,7 @@ pub fn get_hardware_profile() -> HardwareProfile {
         available_ram_gb: hw.available_ram_gb,
         usable_ram_gb: models::usable_ram_gb(hw.total_ram_gb),
         gpu_vram_gb: hw.gpu_vram_gb,
+        gpu_count: hw.gpu_count,
         gpu_acceleration_enabled: gpu_accel,
         cpu_threads: hw.cpu_threads,
         has_battery: hw.has_battery,
@@ -74633,6 +74635,7 @@ fn run_vision_sidecar_batch(
 pub struct MachineReport {
     pub total_ram_gb: u64,
     pub gpu_vram_gb: u64,
+    pub gpu_count: u64,
     pub cpu_threads: u64,
     pub engine_name: String,
     /// "CPU", "Vulkan" or "Metal" — how the last load actually ran.
@@ -74670,6 +74673,7 @@ pub fn get_machine_report(state: State<AppState>) -> MachineReport {
     MachineReport {
         total_ram_gb: hw.total_ram_gb,
         gpu_vram_gb: hw.gpu_vram_gb,
+        gpu_count: hw.gpu_count,
         cpu_threads: hw.cpu_threads,
         engine_name: state.model_name.clone(),
         running_on,

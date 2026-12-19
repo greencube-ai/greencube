@@ -1627,5 +1627,7 @@
   "Writing code, fixing bugs and building apps.": "Escribir código, arreglar fallos y crear apps.",
   "You can switch or add a second model any time in Settings.": "Puedes cambiar o añadir un segundo motor cuando quieras en Ajustes.",
   "Faster on laptops": "Más rápido en portátiles",
-  "Answers quicker on laptops without a graphics card.": "Responde más rápido en portátiles sin tarjeta gráfica."
+  "Answers quicker on laptops without a graphics card.": "Responde más rápido en portátiles sin tarjeta gráfica.",
+  "{cards} graphics cards · {count} GB": "{cards} tarjetas gráficas · {count} GB",
+  "{count} graphics cards": "{count} tarjetas gráficas"
 }

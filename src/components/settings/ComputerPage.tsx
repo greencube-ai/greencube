@@ -12,6 +12,7 @@ import { Btn, Card, Fine, Lead, PageTitle, Problem, Row, rawError } from "./ui";
 interface MachineReport {
   total_ram_gb: number;
   gpu_vram_gb: number;
+  gpu_count?: number;
   cpu_threads: number;
   engine_name: string;
   running_on: string;
@@ -104,7 +105,13 @@ export default function ComputerPage() {
                 tint="var(--m-jasmine)"
                 amount={30}
                 value={hasCard ? `${report.gpu_vram_gb} GB` : t("None")}
-                label={hasCard ? t("Graphics card") : t("Graphics card it can use")}
+                label={
+                  hasCard
+                    ? (report.gpu_count ?? 1) > 1
+                      ? t("{count} graphics cards", { count: report.gpu_count ?? 1 })
+                      : t("Graphics card")
+                    : t("Graphics card it can use")
+                }
               />
               {/* Threads, not cores: that is what the system reports, and a
                   number that is not what it says it is would be a lie. */}
