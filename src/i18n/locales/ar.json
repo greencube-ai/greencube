@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "تحدّث بدل الكتابة",
   "Read aloud": "اقرأ بصوت عالٍ",
   "Stop reading": "إيقاف القراءة",
-  "Bring your own": "استخدم أداتك"
+  "Bring your own": "استخدم أداتك",
+  "Context window": "نافذة السياق",
+  "on this PC": "على هذا الجهاز",
+  "Compacting…": "جارٍ الضغط…",
+  "Compacting earlier messages": "جارٍ ضغط الرسائل السابقة",
+  "Compacting earlier messages…": "جارٍ ضغط الرسائل السابقة…",
+  "Compact chat now": "ضغط المحادثة الآن",
+  "Available after a few turns in this chat.": "متاح بعد بضع رسائل في هذه المحادثة.",
+  "{used} / {limit} tokens": "{used} / {limit} رمز",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "نافذة السياق: {pct}% ({used} / {limit} رمز) · ضغط تلقائي عند {threshold}%",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "يتكيف تلقائياً مع الذاكرة المتاحة على هذا الجهاز. عند {threshold}% تُضغط الرسائل السابقة تلقائياً للحفاظ على تذكر المحادثة.",
+  "Earlier {count} messages compacted into memory": "تم ضغط {count} من الرسائل السابقة في الذاكرة",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "تم ضغط {count} من الرسائل السابقة لمواصلة تذكر هذه المحادثة.",
+  "Chat compacted — {count} earlier messages folded into memory.": "تم ضغط المحادثة — تم حفظ {count} من الرسائل السابقة في الذاكرة."
 }

@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "入力する代わりに話す",
   "Read aloud": "読み上げる",
   "Stop reading": "読み上げを止める",
-  "Bring your own": "自分のものを使う"
+  "Bring your own": "自分のものを使う",
+  "Context window": "コンテキストウィンドウ",
+  "on this PC": "このPC",
+  "Compacting…": "要約中…",
+  "Compacting earlier messages": "以前のメッセージを要約中",
+  "Compacting earlier messages…": "以前のメッセージを要約中…",
+  "Compact chat now": "今すぐチャットを要約",
+  "Available after a few turns in this chat.": "このチャットで数回やり取りすると利用できます。",
+  "{used} / {limit} tokens": "{used} / {limit} トークン",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "コンテキストウィンドウ: {pct}% ({used} / {limit} トークン) · {threshold}%で自動要約",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "このPCの空きRAMに合わせて自動調整されます。{threshold}%に達すると以前のメッセージが自動で要約され、会話の記憶を保ちます。",
+  "Earlier {count} messages compacted into memory": "以前の{count}件のメッセージをメモリに要約済み",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "この会話を覚えておくため、以前の{count}件のメッセージを要約しました。",
+  "Chat compacted — {count} earlier messages folded into memory.": "チャットを要約しました — 以前の{count}件のメッセージをメモリにまとめました。"
 }

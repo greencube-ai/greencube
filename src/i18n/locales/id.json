@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "Bicara alih-alih mengetik",
   "Read aloud": "Bacakan",
   "Stop reading": "Berhenti membacakan",
-  "Bring your own": "Bawa sendiri"
+  "Bring your own": "Bawa sendiri",
+  "Context window": "Jendela konteks",
+  "on this PC": "di PC ini",
+  "Compacting…": "Meringkas…",
+  "Compacting earlier messages": "Meringkas pesan sebelumnya",
+  "Compacting earlier messages…": "Meringkas pesan sebelumnya…",
+  "Compact chat now": "Ringkas obrolan sekarang",
+  "Available after a few turns in this chat.": "Tersedia setelah beberapa pesan di obrolan ini.",
+  "{used} / {limit} tokens": "{used} / {limit} token",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "Jendela konteks: {pct}% ({used} / {limit} token) · Otomatis ringkas di {threshold}%",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Menyesuaikan otomatis dengan RAM kosong di PC ini. Di {threshold}%, pesan lama diringkas otomatis agar obrolan tetap diingat.",
+  "Earlier {count} messages compacted into memory": "{count} pesan sebelumnya diringkas ke memori",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "{count} pesan sebelumnya diringkas agar saya tetap mengingat obrolan ini.",
+  "Chat compacted — {count} earlier messages folded into memory.": "Obrolan diringkas — {count} pesan sebelumnya disimpan ke memori."
 }

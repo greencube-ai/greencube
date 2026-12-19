@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "टाइप करने के बजाय बोलें",
   "Read aloud": "ज़ोर से पढ़ें",
   "Stop reading": "पढ़ना बंद करें",
-  "Bring your own": "अपना लाएँ"
+  "Bring your own": "अपना लाएँ",
+  "Context window": "कॉन्टेक्स्ट विंडो",
+  "on this PC": "इस पीसी पर",
+  "Compacting…": "संक्षिप्त किया जा रहा है…",
+  "Compacting earlier messages": "पिछले संदेश संक्षिप्त किए जा रहे हैं",
+  "Compacting earlier messages…": "पिछले संदेश संक्षिप्त किए जा रहे हैं…",
+  "Compact chat now": "चैट अभी संक्षिप्त करें",
+  "Available after a few turns in this chat.": "इस चैट में कुछ संदेशों के बाद उपलब्ध।",
+  "{used} / {limit} tokens": "{used} / {limit} टोकन",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "कॉन्टेक्स्ट विंडो: {pct}% ({used} / {limit} टोकन) · {threshold}% पर ऑटो-कॉम्पैक्ट",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "इस पीसी की खाली RAM के अनुसार अपने आप बदलता है। {threshold}% पर पुराने संदेश अपने आप संक्षिप्त हो जाते हैं ताकि चैट याद रहे।",
+  "Earlier {count} messages compacted into memory": "पिछले {count} संदेश मेमोरी में संक्षिप्त किए गए",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "इस चैट को याद रखने के लिए पिछले {count} संदेश संक्षिप्त किए गए।",
+  "Chat compacted — {count} earlier messages folded into memory.": "चैट संक्षिप्त हुई — पिछले {count} संदेश मेमोरी में सहेजे गए।"
 }

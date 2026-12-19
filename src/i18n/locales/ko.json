@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "입력 대신 말하기",
   "Read aloud": "소리 내어 읽기",
   "Stop reading": "읽기 중지",
-  "Bring your own": "직접 가져오기"
+  "Bring your own": "직접 가져오기",
+  "Context window": "컨텍스트 창",
+  "on this PC": "이 PC 기준",
+  "Compacting…": "압축 중…",
+  "Compacting earlier messages": "이전 메시지 압축 중",
+  "Compacting earlier messages…": "이전 메시지 압축 중…",
+  "Compact chat now": "지금 대화 압축",
+  "Available after a few turns in this chat.": "이 대화에서 몇 차례 주고받은 뒤 사용할 수 있습니다.",
+  "{used} / {limit} tokens": "{used} / {limit} 토큰",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "컨텍스트 창: {pct}% ({used} / {limit} 토큰) · {threshold}%에서 자동 압축",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "이 PC의 여유 RAM에 맞춰 자동 조절됩니다. {threshold}%에 도달하면 이전 메시지가 자동 압축되어 대화를 계속 기억합니다.",
+  "Earlier {count} messages compacted into memory": "이전 메시지 {count}개를 메모리에 압축함",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "이 대화를 계속 기억하도록 이전 메시지 {count}개를 압축했습니다.",
+  "Chat compacted — {count} earlier messages folded into memory.": "대화 압축 완료 — 이전 메시지 {count}개를 메모리에 정리했습니다."
 }

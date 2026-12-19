@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "Говорите вместо того, чтобы печатать",
   "Read aloud": "Прочитать вслух",
   "Stop reading": "Остановить чтение",
-  "Bring your own": "Свой агент"
+  "Bring your own": "Свой агент",
+  "Context window": "Окно контекста",
+  "on this PC": "на этом ПК",
+  "Compacting…": "Сжатие…",
+  "Compacting earlier messages": "Сжатие ранних сообщений",
+  "Compacting earlier messages…": "Сжатие ранних сообщений…",
+  "Compact chat now": "Сжать чат сейчас",
+  "Available after a few turns in this chat.": "Доступно после нескольких сообщений в чате.",
+  "{used} / {limit} tokens": "{used} / {limit} токенов",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "Окно контекста: {pct}% ({used} / {limit} токенов) · Автосжатие на {threshold}%",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Автоматически подстраивается под свободную ОЗУ на этом ПК. На {threshold}% ранние сообщения сжимаются сами, чтобы чат сохранял память.",
+  "Earlier {count} messages compacted into memory": "Сжато {count} ранних сообщений в память",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "Сжато {count} ранних сообщений, чтобы продолжать помнить этот чат.",
+  "Chat compacted — {count} earlier messages folded into memory.": "Чат сжат — {count} ранних сообщений сохранены в памяти."
 }
