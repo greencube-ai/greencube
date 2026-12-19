@@ -914,10 +914,40 @@ struct FitCacheKey {
     one_card: bool,
 }
 
+/// Re-probe the full ladder weekly even on unchanged hardware so a temporary
+/// tighter-VRAM launch (e.g. a game open once) never locks the app on a lower rung.
+const FIT_CACHE_TTL_SECS: u64 = 7 * 86_400;
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct CachedFitEntry {
     key: FitCacheKey,
     hint: CachedFitHint,
+    #[serde(default)]
+    saved_at_unix: u64,
+}
+
+fn fit_cache_now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn find_fresh_fit_hint(
+    entries: &[CachedFitEntry],
+    key: &FitCacheKey,
+    now_unix: u64,
+) -> Option<CachedFitHint> {
+    entries.iter().find_map(|e| {
+        if &e.key == key
+            && e.saved_at_unix > 0
+            && now_unix.saturating_sub(e.saved_at_unix) <= FIT_CACHE_TTL_SECS
+        {
+            Some(e.hint)
+        } else {
+            None
+        }
+    })
 }
 
 fn fit_cache_path() -> std::path::PathBuf {
@@ -961,7 +991,7 @@ fn build_fit_cache_key(path: &str, one_card: bool) -> Option<FitCacheKey> {
 fn load_cached_fit_hint(key: &FitCacheKey) -> Option<CachedFitHint> {
     let raw = std::fs::read_to_string(fit_cache_path()).ok()?;
     let entries: Vec<CachedFitEntry> = serde_json::from_str(&raw).ok()?;
-    entries.into_iter().find(|e| &e.key == key).map(|e| e.hint)
+    find_fresh_fit_hint(&entries, key, fit_cache_now_unix())
 }
 
 fn save_cached_fit_hint(key: FitCacheKey, hint: CachedFitHint) {
@@ -974,7 +1004,11 @@ fn save_cached_fit_hint(key: FitCacheKey, hint: CachedFitHint) {
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default();
     entries.retain(|e| e.key != key);
-    entries.push(CachedFitEntry { key, hint });
+    entries.push(CachedFitEntry {
+        key,
+        hint,
+        saved_at_unix: fit_cache_now_unix(),
+    });
     if entries.len() > 32 {
         let excess = entries.len() - 32;
         entries.drain(0..excess);
@@ -3078,5 +3112,30 @@ mod launch_memory_tests {
         .expect("fallback ladder should recover on Rung 3");
         assert!(fallback_probes > 1, "missed hint must re-probe the full ladder");
         assert_eq!(win2.rung, FitRung::Rung3TightMargin);
+
+        // 3. Cached hints expire after 7 days so temporary low-VRAM launches never stick forever.
+        let key = super::FitCacheKey {
+            filename: "gemma-4-E4B.gguf".into(),
+            file_size_bytes: 4_200_000_000,
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            gpu_vram_gb: 8,
+            free_ram_bucket_gb: 4,
+            compact_swa: false,
+            kv_env: String::new(),
+            one_card: true,
+        };
+        let now = 2_000_000_000u64;
+        let fresh = vec![super::CachedFitEntry {
+            key: key.clone(),
+            hint: r3_hint,
+            saved_at_unix: now - 3 * 86_400,
+        }];
+        let expired = vec![super::CachedFitEntry {
+            key: key.clone(),
+            hint: r3_hint,
+            saved_at_unix: now - 8 * 86_400,
+        }];
+        assert_eq!(super::find_fresh_fit_hint(&fresh, &key, now), Some(r3_hint));
+        assert_eq!(super::find_fresh_fit_hint(&expired, &key, now), None);
     }
 }
