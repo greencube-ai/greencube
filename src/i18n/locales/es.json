@@ -1617,5 +1617,15 @@
   "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Se ajusta automáticamente a la RAM libre de este PC. Al {threshold}%, los mensajes antiguos se compactan solos para seguir recordando el chat.",
   "Earlier {count} messages compacted into memory": "{count} mensajes anteriores compactados en memoria",
   "Compacted {count} earlier messages so I keep remembering this chat.": "Se compactaron {count} mensajes anteriores para seguir recordando este chat.",
-  "Chat compacted — {count} earlier messages folded into memory.": "Chat compactado: {count} mensajes anteriores guardados en memoria."
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat compactado: {count} mensajes anteriores guardados en memoria.",
+  "What will you use GreenCube for {most}?": "¿Para qué vas a usar GreenCube {most}?",
+  "most": "más",
+  "Pick what fits you best. Both engines are matched to this PC, and you can switch any time.": "Elige lo que mejor encaja contigo. Los dos motores están ajustados a este PC y puedes cambiar cuando quieras.",
+  "Everyday": "Día a día",
+  "Chat, writing, photos, slides and study help.": "Chat, escritura, fotos, presentaciones y ayuda para estudiar.",
+  "Mostly coding": "Sobre todo código",
+  "Writing code, fixing bugs and building apps.": "Escribir código, arreglar fallos y crear apps.",
+  "You can switch or add a second model any time in Settings.": "Puedes cambiar o añadir un segundo motor cuando quieras en Ajustes.",
+  "Faster on laptops": "Más rápido en portátiles",
+  "Answers quicker on laptops without a graphics card.": "Responde más rápido en portátiles sin tarjeta gráfica."
 }

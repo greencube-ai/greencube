@@ -29,6 +29,7 @@ interface Props {
 }
 
 type Tier = "light" | "balanced" | "strong" | "deep";
+type OnboardingFocus = "everyday" | "coding";
 
 // Build the 4-rung onboarding ladder dynamically for THIS PC's actual hardware so
 // 6 GB / 8 GB / 16 GB / 24 GB GPUs are offered their Dec 2026 benchmark-winning engines
@@ -107,6 +108,7 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [view, setView] = useState<"pick" | "ladder" | "own" | "download">("pick");
+  const [focus, setFocus] = useState<OnboardingFocus>("everyday");
   const [tier, setTier] = useState<Tier | null>(null);
   const [customPickId, setCustomPickId] = useState<string | null>(null);
   const [withDeep, setWithDeep] = useState(false);
@@ -137,8 +139,27 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
 
   const best = hardware && models.length ? pickedTier(hardware, models) : null;
   const chosen = tier ?? best;
+  const everydayEngine = useMemo(() => {
+    if (!hardware || !models.length) return undefined;
+    const rawEveryday = models.find((m) => m.id === (hardware.everyday_model_id || hardware.recommended_model_id));
+    // If Everyday and Coding resolved to the same visionless model (e.g. 16 GB GPU -> Qwen 4 35B),
+    // pair Everyday with Cube 12B (native vision) so the two onboarding cards stay distinct.
+    if (rawEveryday && rawEveryday.id === hardware.coding_model_id && !rawEveryday.native_vision) {
+      return models.find((m) => m.id === "gemma4-12b") ?? rawEveryday;
+    }
+    return rawEveryday ?? (best ? byTier[best] : undefined);
+  }, [hardware, models, best, byTier]);
+  const codingEngine = useMemo(() => {
+    if (!hardware || !models.length) return undefined;
+    return models.find((m) => m.id === hardware.coding_model_id);
+  }, [hardware, models]);
+  const cpuFastMoeEngine = useMemo(() => {
+    if (!hardware?.cpu_fast_moe_id || !models.length) return undefined;
+    return models.find((m) => m.id === hardware.cpu_fast_moe_id);
+  }, [hardware, models]);
   const customEngine = customPickId ? models.find((m) => m.id === customPickId) : undefined;
-  const engine = customEngine ?? (chosen ? byTier[chosen] : undefined);
+  const focusEngine = focus === "coding" && codingEngine ? codingEngine : everydayEngine;
+  const engine = customEngine ?? (tier ? byTier[tier] : focusEngine) ?? (chosen ? byTier[chosen] : undefined);
   const deepModel = byTier.deep && byTier.deep.id !== byTier.strong?.id ? byTier.deep : undefined;
   const deepShown = !!hardware && hardware.gpu_vram_gb >= DEEP_SHOWN_FROM_VRAM_GB && !!deepModel;
   const deepFits = !!hardware && deepShown && fits(deepModel, "deep", hardware);
@@ -176,6 +197,14 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
           <PickView
             hw={hardware}
             engine={engine}
+            everydayEngine={everydayEngine ?? engine}
+            codingEngine={codingEngine}
+            focus={focus}
+            onFocus={(next) => {
+              setFocus(next);
+              setTier(null);
+              setCustomPickId(null);
+            }}
             tier={chosen}
             deep={deepFits ? deepModel : undefined}
             onDownload={() => startDownload()}
@@ -187,6 +216,7 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
             hw={hardware}
             models={models}
             byTier={byTier}
+            cpuFastMoeEngine={cpuFastMoeEngine}
             best={best!}
             chosen={chosen}
             customPickId={customPickId}
@@ -236,6 +266,10 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
 function PickView({
   hw,
   engine,
+  everydayEngine,
+  codingEngine,
+  focus,
+  onFocus,
   tier,
   deep,
   onDownload,
@@ -244,6 +278,10 @@ function PickView({
 }: {
   hw: HardwareProfile;
   engine: ModelStatus;
+  everydayEngine: ModelStatus;
+  codingEngine?: ModelStatus;
+  focus: OnboardingFocus;
+  onFocus: (next: OnboardingFocus) => void;
   tier: Tier;
   deep?: ModelStatus;
   onDownload: () => void;
@@ -251,11 +289,13 @@ function PickView({
   onOwn: () => void;
 }) {
   const hasCard = hw.gpu_acceleration_enabled && hw.gpu_vram_gb > 0;
+  const showTwoChoices = !!codingEngine && codingEngine.id !== everydayEngine.id;
   // Only what is true of this PC and this file: the card holding it is the
   // catalog's own test; nothing here promises a speed.
   const cardHoldsIt = hasCard && hw.gpu_vram_gb >= engine.min_vram_gb;
-  const lede =
-    tier === "light"
+  const lede = showTwoChoices
+    ? t("Pick what fits you best. Both engines are matched to this PC, and you can switch any time.")
+    : tier === "light"
       ? t("The best fit for {ram} GB: light enough that your other apps keep running, and it still does all of this.", { ram: hw.total_ram_gb })
       : tier === "strong"
         ? t("Your graphics card is big enough for our larger engine, so you get it. It does all of this, with more depth.")
@@ -264,15 +304,19 @@ function PickView({
           : t("The best fit for this PC's memory. It does all of this.");
 
   return (
-    <div className="grid w-full max-w-[900px] grid-cols-[250px_1fr] items-center gap-11">
+    <div className="grid w-full max-w-[920px] grid-cols-[240px_1fr] items-center gap-10">
       <div className="grid h-[230px] place-items-center">
         <TurtleMood mood="calm" width={190} />
       </div>
       <div className="rounded-[20px] border border-[var(--border)] bg-[var(--surface-card)] px-7 py-[26px] shadow-[var(--shadow-md)]">
-        <h1 className="m-0 text-[34px] leading-[1.15]" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
-          {tr("This PC gets {engine}", {
-            engine: <em className="text-[var(--m-sage-deep)]">{engine.display_name}</em>,
-          })}
+        <h1 className="m-0 text-[32px] leading-[1.15]" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
+          {showTwoChoices
+            ? tr("What will you use GreenCube for {most}?", {
+                most: <em className="text-[var(--m-sage-deep)]">{t("most")}</em>,
+              })
+            : tr("This PC gets {engine}", {
+                engine: <em className="text-[var(--m-sage-deep)]">{engine.display_name}</em>,
+              })}
         </h1>
         <p className="mt-2.5 text-[14.5px] leading-relaxed text-ink-soft">{lede}</p>
         <div className="mt-3 flex flex-wrap gap-1.5">
@@ -281,7 +325,79 @@ function PickView({
             {hasCard ? t("{count} GB graphics card", { count: hw.gpu_vram_gb }) : t("No graphics card")}
           </Chip>
         </div>
-        <WhatItDoes />
+
+        {showTwoChoices ? (
+          <div className="mt-6 grid grid-cols-2 gap-3.5">
+            {([
+              {
+                key: "everyday" as const,
+                selected: focus === "everyday" && engine.id === everydayEngine.id,
+                badge: t("Recommended"),
+                color: "var(--m-sage)",
+                icon: "chat" as const,
+                title: t("Everyday"),
+                model: everydayEngine,
+                body: t("Chat, writing, photos, slides and study help."),
+              },
+              {
+                key: "coding" as const,
+                selected: focus === "coding" && engine.id === codingEngine.id,
+                badge: null,
+                color: "var(--m-wisteria)",
+                icon: "code" as const,
+                title: t("Mostly coding"),
+                model: codingEngine,
+                body: t("Writing code, fixing bugs and building apps."),
+              },
+            ]).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                aria-pressed={opt.selected}
+                onClick={() => onFocus(opt.key)}
+                className={
+                  "relative rounded-[18px] border px-[18px] pb-4 pt-[18px] text-left transition-spring " +
+                  (opt.selected
+                    ? "-translate-y-[3px] cursor-pointer border-ink-rich bg-[var(--surface-card)] shadow-[var(--shadow-md)]"
+                    : "cursor-pointer border-[var(--border)] bg-transparent hover:-translate-y-0.5 hover:shadow-[var(--shadow-sm)]")
+                }
+              >
+                {opt.badge && (
+                  <span className="absolute -top-2.5 left-4 rounded-full bg-[var(--m-jasmine)] px-[9px] py-[3px] text-[11px] font-semibold text-[var(--m-jasmine-deep)]">
+                    {opt.badge}
+                  </span>
+                )}
+                <span
+                  aria-hidden="true"
+                  className={
+                    "absolute right-4 top-4 grid h-5 w-5 place-items-center rounded-full border text-[11px] " +
+                    (opt.selected ? "border-ink-rich bg-ink-rich text-white" : "border-[var(--border)] text-transparent")
+                  }
+                >
+                  ✓
+                </span>
+                <span
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-[12px] border"
+                  style={{
+                    background: `color-mix(in srgb, ${opt.color} 22%, var(--surface-card))`,
+                    borderColor: `color-mix(in srgb, ${opt.color} 40%, transparent)`,
+                  }}
+                >
+                  <Icon name={opt.icon} size={18} />
+                </span>
+                <h3 className="m-0 mt-3 text-[23px] leading-tight text-ink" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
+                  {opt.title}
+                </h3>
+                <div className="mt-1 text-[14.5px] font-semibold text-ink">{opt.model.display_name}</div>
+                <div className="mt-px text-[12px] text-ink-faint">{gb(opt.model.size_bytes)}</div>
+                <p className="mt-2.5 text-[13px] leading-snug text-ink-soft">{opt.body}</p>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <WhatItDoes />
+        )}
+
         <div className="mt-[22px] flex flex-wrap items-center gap-x-[18px] gap-y-2">
           <DownloadButton engine={engine} onClick={onDownload} />
           <LinkButton onClick={onOther}>{t("Choose another model")}</LinkButton>
@@ -295,7 +411,7 @@ function PickView({
                 size: gb(deep.size_bytes),
                 add: <LinkButton onClick={onOther}>{t("Add it")}</LinkButton>,
               })
-            : t("You can switch to another engine any time in Settings.")}
+            : t("You can switch or add a second model any time in Settings.")}
         </p>
       </div>
     </div>
@@ -339,6 +455,7 @@ function LadderView({
   hw,
   models,
   byTier,
+  cpuFastMoeEngine,
   best,
   chosen,
   customPickId,
@@ -356,6 +473,7 @@ function LadderView({
   hw: HardwareProfile;
   models: ModelStatus[];
   byTier: Record<Tier, ModelStatus | undefined>;
+  cpuFastMoeEngine?: ModelStatus;
   best: Tier;
   chosen: Tier;
   customPickId: string | null;
@@ -446,6 +564,47 @@ function LadderView({
           );
         })}
       </div>
+
+      {cpuFastMoeEngine && (
+        <button
+          type="button"
+          onClick={() => onChooseCatalog(cpuFastMoeEngine.id)}
+          aria-pressed={customPickId === cpuFastMoeEngine.id}
+          className={
+            "mt-4 flex w-full items-center justify-between gap-4 rounded-[18px] border px-5 py-3.5 text-left transition-spring " +
+            (customPickId === cpuFastMoeEngine.id
+              ? "-translate-y-0.5 cursor-pointer border-ink-rich bg-[var(--surface-card)] shadow-[var(--shadow-md)]"
+              : "cursor-pointer border-[var(--border)] bg-transparent hover:-translate-y-0.5 hover:shadow-[var(--shadow-sm)]")
+          }
+        >
+          <div>
+            <div className="flex items-center gap-2">
+              <span
+                className="rounded-full px-[9px] py-[2px] text-[11px] font-semibold text-[var(--m-sage-deep)]"
+                style={{ background: "color-mix(in srgb, var(--m-sage) 26%, var(--surface-card))" }}
+              >
+                {t("Faster on laptops")}
+              </span>
+              <span className="text-[14.5px] font-semibold text-ink">{cpuFastMoeEngine.display_name}</span>
+              <span className="text-[12px] text-ink-faint">{gb(cpuFastMoeEngine.size_bytes)}</span>
+            </div>
+            <div className="mt-1 text-[12.5px] text-ink-soft">
+              {t("Answers quicker on laptops without a graphics card.")}
+            </div>
+          </div>
+          <span
+            aria-hidden="true"
+            className={
+              "grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[11px] " +
+              (customPickId === cpuFastMoeEngine.id
+                ? "border-ink-rich bg-ink-rich text-white"
+                : "border-[var(--border)] text-transparent")
+            }
+          >
+            ✓
+          </span>
+        </button>
+      )}
 
       {extraCatalog.length > 0 && (
         <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] px-5 py-3.5">
