@@ -68625,17 +68625,24 @@ pub fn send_message_streaming(
                         }
                     }
                     card_check!("if let Some((template card)) = fixed.filter(_ drawing_wanted && genera");
-                    let range_named = crate::graph::names_a_range(&understood);
+                    let typed_range = crate::graph::named_range(&understood);
+                    let range_named = typed_range.is_some() || crate::graph::names_a_range(&understood);
                     card_check!("let range_named = crate::graph::names_a_range(&understood)");
                     let drawn = if !drawing_wanted {
                         None
                     } else if crate::graph::asks_for_a_graph(&understood) {
-                        // The functions the person typed win over the form's.
+                        // The functions and explicit range the person typed win over the form's.
                         let typed = crate::graph::functions_in(&understood);
                         Some(("graph", crate::graph::FORM_GRAMMAR, Box::new(move |form: &serde_json::Value| {
                             let mut form = form.clone();
                             if !typed.is_empty() && form.is_object() {
                                 form["functions"] = serde_json::json!(typed);
+                            }
+                            if let Some((lo, hi)) = typed_range {
+                                if form.is_object() {
+                                    form["from"] = serde_json::json!(lo);
+                                    form["to"] = serde_json::json!(hi);
+                                }
                             }
                             crate::graph::card_from_form(&form, range_named)
                         }) as Box<dyn Fn(&serde_json::Value) -> Option<serde_json::Value>>))
