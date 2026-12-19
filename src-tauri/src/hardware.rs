@@ -101,8 +101,15 @@ pub fn select_model_for_hardware(
 
 fn effective_gpu_vram_gb(gpu_vram_gb: u64) -> u64 {
     if cfg!(feature = "vulkan") || cfg!(target_os = "macos") {
-        // Reserve 500 MB for driver/Metal overhead
-        gpu_vram_gb.saturating_sub(1)
+        // Reserve 1 GB for driver/WDDM overhead on smaller (< 12 GB) cards where
+        // 1 GB is a big share of total VRAM. Cards with 12 GB+ already have
+        // headroom baked into each catalog entry's `min_vram_gb`, so subtracting
+        // 1 GB there falsely locked 16 GB and 20 GB cards out of their tiers.
+        if gpu_vram_gb >= 12 {
+            gpu_vram_gb
+        } else {
+            gpu_vram_gb.saturating_sub(1)
+        }
     } else {
         0
     }
@@ -1070,6 +1077,19 @@ mod tests {
             choose_decode_threads_from_classes(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
             9
         );
+    }
+
+    #[test]
+    fn effective_gpu_vram_preserves_12gb_plus_tiers_and_8gb_safety() {
+        if cfg!(feature = "vulkan") || cfg!(target_os = "macos") {
+            assert_eq!(effective_gpu_vram_gb(8), 7);
+            assert_eq!(effective_gpu_vram_gb(12), 12);
+            assert_eq!(effective_gpu_vram_gb(16), 16);
+            assert_eq!(effective_gpu_vram_gb(20), 20);
+            assert_eq!(effective_gpu_vram_gb(24), 24);
+            assert_eq!(select_model_for_hardware(32, 16, 16, false, false).id, "qwen4-35b-a3b");
+            assert_eq!(select_model_for_hardware(48, 20, 16, false, false).id, "gemma4-26b-moe");
+        }
     }
 
     #[test]
