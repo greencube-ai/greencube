@@ -236,7 +236,7 @@ pub(crate) const MTP_RUNTIME_OVERHEAD_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const PARTIAL_OFFLOAD_MAX_WINDOW: u32 = 8_192;
 
 /// Which KV cache precision the Auto-Fit Ladder selected for the loaded model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum FitKvMode {
     /// No ladder override (before load, CPU-only load, or Rung 1 default on
@@ -268,7 +268,7 @@ impl FitKvMode {
 }
 
 /// Which rung of the 4-rung Auto-Fit Ladder won for the currently loaded model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum FitRung {
     /// No GPU fit active (before load, CPU-only load, or manual experiment override).
@@ -778,7 +778,7 @@ fn mtp_companion_size_bytes(model_path: &str) -> u64 {
 }
 
 /// Which KV cache configuration a single Auto-Fit Ladder probe asks `fit_params` to size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum FitProbeKv {
     /// Preferred KV for this backend: F16 + FA OFF on discrete AMD Vulkan,
     /// llama.cpp default (F16 + FA AUTO) elsewhere.
@@ -788,7 +788,7 @@ enum FitProbeKv {
 }
 
 /// How long a conversation a single probe asks the card to hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum FitWindow {
     /// As long as fits, never under `GOOD_FIT_CONTEXT`.
     Roomy,
@@ -800,7 +800,7 @@ enum FitWindow {
 }
 
 /// Parameters for a single `fit_params()` attempt inside the 4-rung Auto-Fit Ladder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct FitAttemptSpec {
     kv: FitProbeKv,
     margin_bytes: usize,
@@ -889,6 +889,99 @@ struct FitLadderResult<P> {
     kv_mode: FitKvMode,
     margin_bytes: usize,
     gpu_mtp_allowed: bool,
+    winning_spec: FitAttemptSpec,
+}
+
+/// Cached Auto-Fit Ladder winner persisted across cold launches so repeat starts
+/// verify the winning rung in a single probe instead of paying 2-8s of failed
+/// earlier rungs. Automatically falls back to the full ladder if free VRAM drops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct CachedFitHint {
+    rung: FitRung,
+    kv_mode: FitKvMode,
+    spec: FitAttemptSpec,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct FitCacheKey {
+    filename: String,
+    file_size_bytes: u64,
+    app_version: String,
+    gpu_vram_gb: u64,
+    free_ram_bucket_gb: u64,
+    compact_swa: bool,
+    kv_env: String,
+    one_card: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct CachedFitEntry {
+    key: FitCacheKey,
+    hint: CachedFitHint,
+}
+
+fn fit_cache_path() -> std::path::PathBuf {
+    if cfg!(target_os = "windows") {
+        crate::models::models_dir()
+            .parent()
+            .unwrap_or(&std::path::PathBuf::from("C:\\"))
+            .join("greencube_benchmarks")
+            .join("fit_ladder_cache.json")
+    } else {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+        std::path::PathBuf::from(home)
+            .join(".greencube")
+            .join("benchmarks")
+            .join("fit_ladder_cache.json")
+    }
+}
+
+fn build_fit_cache_key(path: &str, one_card: bool) -> Option<FitCacheKey> {
+    let filename = std::path::Path::new(path).file_name()?.to_str()?.to_string();
+    let file_size_bytes = std::fs::metadata(path).ok()?.len();
+    let hw = crate::hardware::detect();
+    // 2 GB buckets absorb normal OS jitter while invalidating on real memory drops.
+    let free_ram_bucket_gb = hw.available_ram_gb / 2;
+    let kv_env = std::env::var("GREENCUBE_KV")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    Some(FitCacheKey {
+        filename,
+        file_size_bytes,
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        gpu_vram_gb: hw.gpu_vram_gb,
+        free_ram_bucket_gb,
+        compact_swa: crate::inference::use_compact_swa(),
+        kv_env,
+        one_card,
+    })
+}
+
+fn load_cached_fit_hint(key: &FitCacheKey) -> Option<CachedFitHint> {
+    let raw = std::fs::read_to_string(fit_cache_path()).ok()?;
+    let entries: Vec<CachedFitEntry> = serde_json::from_str(&raw).ok()?;
+    entries.into_iter().find(|e| &e.key == key).map(|e| e.hint)
+}
+
+fn save_cached_fit_hint(key: FitCacheKey, hint: CachedFitHint) {
+    let path = fit_cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut entries: Vec<CachedFitEntry> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    entries.retain(|e| e.key != key);
+    entries.push(CachedFitEntry { key, hint });
+    if entries.len() > 32 {
+        let excess = entries.len() - 32;
+        entries.drain(0..excess);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&entries) {
+        let _ = std::fs::write(&path, json);
+    }
 }
 
 fn normalize_fit_window(n_ctx: u32) -> u32 {
@@ -988,7 +1081,7 @@ where
     let mut best_partial: Option<FitLadderResult<P>> = None;
 
     let mut consider_partial =
-        |outcome: FitAttemptOutcome<P>, kv_mode: FitKvMode, margin_bytes: usize| {
+        |outcome: FitAttemptOutcome<P>, kv_mode: FitKvMode, margin_bytes: usize, spec: FitAttemptSpec| {
             let layers = fitted_layer_count(outcome.raw_n_gpu_layers);
             // 1 is the output layer alone (see `layers_on_card`): no real layer
             // on the card, and the processor is the better place for all of it.
@@ -1005,6 +1098,7 @@ where
                 kv_mode,
                 margin_bytes,
                 gpu_mtp_allowed: false,
+                winning_spec: spec,
             };
             let replace = match &best_partial {
                 None => true,
@@ -1037,12 +1131,13 @@ where
     let r1_kv_mode = rung1_kv_mode(policy);
 
     // ── Rung 1 (ideal): preferred KV + 1536 MiB margin ──
-    let r1_fitted_nothing = match probe(FitAttemptSpec {
+    let r1_spec = FitAttemptSpec {
         kv: r1_probe_kv,
         margin_bytes: IDEAL_MARGIN_BYTES,
         window: FitWindow::Roomy,
         yes_or_no: quick,
-    }) {
+    };
+    let r1_fitted_nothing = match probe(r1_spec) {
         Ok(outcome) => {
             if outcome.every_layer_on_card {
                 let fit_window = normalize_fit_window(outcome.n_ctx);
@@ -1061,10 +1156,11 @@ where
                     kv_mode: r1_kv_mode,
                     margin_bytes: IDEAL_MARGIN_BYTES,
                     gpu_mtp_allowed: mtp_ok,
+                    winning_spec: r1_spec,
                 });
             }
             let zero = outcome.raw_n_gpu_layers == 0;
-            consider_partial(outcome, r1_kv_mode, IDEAL_MARGIN_BYTES);
+            consider_partial(outcome, r1_kv_mode, IDEAL_MARGIN_BYTES, r1_spec);
             zero
         }
         Err(FitProbeError::HardError) => return None,
@@ -1077,12 +1173,13 @@ where
     // Rung 1 could not fit even a single layer at 1536 MiB margin (0 layers or
     // NoFit means VRAM < 1536 MiB headroom; jump straight to Rung 3's 768 MiB).
     if policy.allow_q8_kv && r1_probe_kv != FitProbeKv::Q8_0 && !r1_fitted_nothing {
-        match probe(FitAttemptSpec {
+        let r2_spec = FitAttemptSpec {
             kv: FitProbeKv::Q8_0,
             margin_bytes: IDEAL_MARGIN_BYTES,
             window: FitWindow::Roomy,
             yes_or_no: quick,
-        }) {
+        };
+        match probe(r2_spec) {
             Ok(outcome) => {
                 if outcome.every_layer_on_card {
                     let fit_window = normalize_fit_window(outcome.n_ctx);
@@ -1101,9 +1198,10 @@ where
                         kv_mode: FitKvMode::Q8_0,
                         margin_bytes: IDEAL_MARGIN_BYTES,
                         gpu_mtp_allowed: mtp_ok,
+                        winning_spec: r2_spec,
                     });
                 }
-                consider_partial(outcome, FitKvMode::Q8_0, IDEAL_MARGIN_BYTES);
+                consider_partial(outcome, FitKvMode::Q8_0, IDEAL_MARGIN_BYTES, r2_spec);
             }
             Err(FitProbeError::HardError) => return None,
             Err(FitProbeError::NoFit) => {}
@@ -1111,18 +1209,12 @@ where
     }
 
     // ── Rung 3 (tighter 768 MiB margin, GPU MTP forced OFF) ──
-    // For Q8-safe architectures, probe Q8_0 directly at 768 MiB rather than
-    // F16 @ 768 MiB: live RX 5700 XT testing proved F16 @ 768 MiB leaves <1 GiB
-    // free on Windows WDDM and triggers VRAM eviction (3.0 tok/s), whereas Q8_0
-    // frees ~700+ MiB of real VRAM headroom and maximizes layer count for Rung 4.
-    // Non-Q8 architectures (Llama, Qwen, Mellum, or explicit GREENCUBE_KV=f16)
-    // probe Preferred (F16) at 768 MiB.
     let (r3_probe_kv, r3_kv_mode) = if policy.allow_q8_kv {
         (FitProbeKv::Q8_0, FitKvMode::Q8_0)
     } else {
         (FitProbeKv::Preferred, pref_kv)
     };
-    let rung3 = |outcome: FitAttemptOutcome<P>| FitLadderResult {
+    let rung3 = |outcome: FitAttemptOutcome<P>, spec: FitAttemptSpec| FitLadderResult {
         params: outcome.params,
         fitted_layers: fitted_layer_count(outcome.raw_n_gpu_layers),
         fit_window: normalize_fit_window(outcome.n_ctx),
@@ -1132,18 +1224,20 @@ where
         kv_mode: r3_kv_mode,
         margin_bytes: TIGHT_MARGIN_BYTES,
         gpu_mtp_allowed: false,
+        winning_spec: spec,
     };
     for window in [FitWindow::JustEnough, FitWindow::LastResort] {
-        match probe(FitAttemptSpec {
+        let r3_spec = FitAttemptSpec {
             kv: r3_probe_kv,
             margin_bytes: TIGHT_MARGIN_BYTES,
             window,
             yes_or_no: quick || window == FitWindow::LastResort,
-        }) {
-            Ok(outcome) if outcome.every_layer_on_card => return Some(rung3(outcome)),
+        };
+        match probe(r3_spec) {
+            Ok(outcome) if outcome.every_layer_on_card => return Some(rung3(outcome, r3_spec)),
             Ok(outcome) => {
                 let nothing_fits = outcome.raw_n_gpu_layers == 0;
-                consider_partial(outcome, r3_kv_mode, TIGHT_MARGIN_BYTES);
+                consider_partial(outcome, r3_kv_mode, TIGHT_MARGIN_BYTES, r3_spec);
                 if nothing_fits {
                     break;
                 }
@@ -1162,20 +1256,96 @@ where
     // ── Rung 4 (honest partial offload): max GPU layers, MTP off GPU ──
     // Asked quickly, nothing was counted yet: count once, at Rung 3's settings.
     if quick {
-        match probe(FitAttemptSpec {
+        let r4_spec = FitAttemptSpec {
             kv: r3_probe_kv,
             margin_bytes: TIGHT_MARGIN_BYTES,
             window: FitWindow::JustEnough,
             yes_or_no: false,
-        }) {
+        };
+        match probe(r4_spec) {
             // Memory freed up since the quick answer.
-            Ok(outcome) if outcome.every_layer_on_card => return Some(rung3(outcome)),
-            Ok(outcome) => consider_partial(outcome, r3_kv_mode, TIGHT_MARGIN_BYTES),
+            Ok(outcome) if outcome.every_layer_on_card => return Some(rung3(outcome, r4_spec)),
+            Ok(outcome) => consider_partial(outcome, r3_kv_mode, TIGHT_MARGIN_BYTES, r4_spec),
             Err(FitProbeError::HardError) => return None,
             Err(FitProbeError::NoFit) => {}
         }
     }
     best_partial
+}
+
+/// Fast-path wrapper around `run_fit_ladder`: when a cached winning rung from a
+/// previous launch exists for the same (model, version, hardware, free-RAM
+/// bucket), verify that exact winning spec in 1 probe first. On miss (e.g. VRAM
+/// tightened because another app opened), transparently run the full 4-rung ladder.
+fn run_fit_ladder_with_hint<P, F>(
+    policy: FitLadderPolicy,
+    cached_hint: Option<CachedFitHint>,
+    mut probe: F,
+) -> Option<FitLadderResult<P>>
+where
+    F: FnMut(FitAttemptSpec) -> std::result::Result<FitAttemptOutcome<P>, FitProbeError>,
+{
+    if let Some(hint) = cached_hint {
+        // Only fast-path when skipping failed earlier rungs (Rung 2, 3, or 4);
+        // Rung 1 is already probed first with zero extra calls.
+        if hint.rung != FitRung::Rung1Ideal && hint.rung != FitRung::None {
+            match probe(hint.spec) {
+                Ok(outcome) => {
+                    let full_fit = outcome.every_layer_on_card;
+                    let layers = fitted_layer_count(outcome.raw_n_gpu_layers);
+                    let fit_window = normalize_fit_window(outcome.n_ctx);
+                    if matches!(hint.rung, FitRung::Rung2QuantizedKv | FitRung::Rung3TightMargin)
+                        && full_fit
+                    {
+                        let mtp_ok = hint.rung == FitRung::Rung2QuantizedKv
+                            && gpu_mtp_fits_headroom(
+                                fit_window,
+                                outcome.experts_in_memory,
+                                policy.mtp_companion_bytes,
+                            );
+                        log::info!(
+                            "Auto-Fit cache hit: verified {} in 1 probe (skipped earlier rungs)",
+                            hint.rung.label()
+                        );
+                        return Some(FitLadderResult {
+                            params: outcome.params,
+                            fitted_layers: layers,
+                            fit_window,
+                            experts_in_memory: outcome.experts_in_memory,
+                            buft_override_count: outcome.buft_override_count,
+                            rung: hint.rung,
+                            kv_mode: hint.kv_mode,
+                            margin_bytes: hint.spec.margin_bytes,
+                            gpu_mtp_allowed: mtp_ok,
+                            winning_spec: hint.spec,
+                        });
+                    }
+                    if hint.rung == FitRung::Rung4PartialOffload && !full_fit && layers >= 2 {
+                        log::info!(
+                            "Auto-Fit cache hit: verified Rung 4 partial offload ({layers} layers) in 1 probe"
+                        );
+                        return Some(FitLadderResult {
+                            params: outcome.params,
+                            fitted_layers: layers,
+                            fit_window,
+                            experts_in_memory: outcome.experts_in_memory,
+                            buft_override_count: outcome.buft_override_count,
+                            rung: FitRung::Rung4PartialOffload,
+                            kv_mode: hint.kv_mode,
+                            margin_bytes: hint.spec.margin_bytes,
+                            gpu_mtp_allowed: false,
+                            winning_spec: hint.spec,
+                        });
+                    }
+                }
+                Err(FitProbeError::HardError) => return None,
+                Err(FitProbeError::NoFit) => {
+                    log::info!("Auto-Fit cache hint missed (VRAM tighter); re-probing full ladder");
+                }
+            }
+        }
+    }
+    run_fit_ladder(policy, probe)
 }
 
 /// Ask llama.cpp how much of this model this machine's card can actually hold,
@@ -1248,7 +1418,9 @@ fn fitted_gpu_params(path: &str) -> Option<(std::pin::Pin<Box<LlamaModelParams>>
         }
     };
 
-    let winner = run_fit_ladder(policy, |spec| {
+    let cache_key = build_fit_cache_key(path, policy.one_card);
+    let cached_hint = cache_key.as_ref().and_then(load_cached_fit_hint);
+    let winner = run_fit_ladder_with_hint(policy, cached_hint, |spec| {
         // Asked for every layer up front, the fitter only answers yes (it fits,
         // perhaps with a shorter window) or no, and skips counting layers.
         let mut params = Box::pin(if spec.yes_or_no {
@@ -1315,6 +1487,16 @@ fn fitted_gpu_params(path: &str) -> Option<(std::pin::Pin<Box<LlamaModelParams>>
 
     match winner {
         Some(win) => {
+            if let Some(key) = cache_key {
+                save_cached_fit_hint(
+                    key,
+                    CachedFitHint {
+                        rung: win.rung,
+                        kv_mode: win.kv_mode,
+                        spec: win.winning_spec,
+                    },
+                );
+            }
             store_fit_decision(
                 win.rung,
                 win.kv_mode,
@@ -2818,5 +3000,83 @@ mod launch_memory_tests {
         assert!(!too_big_to_load_unasked(7 * GB, 8 * GB));
         assert!(!too_big_to_load_unasked(3 * GB, 3 * GB));
         assert!(!too_big_to_load_unasked(GB, 0));
+    }
+
+    #[test]
+    fn cached_fit_hint_skips_failed_rungs_and_falls_back_when_vram_drops() {
+        use super::{
+            run_fit_ladder_with_hint, CachedFitHint, FitAttemptOutcome, FitAttemptSpec,
+            FitKvMode, FitLadderPolicy, FitProbeError, FitProbeKv, FitRung, FitWindow,
+            IDEAL_MARGIN_BYTES, TIGHT_MARGIN_BYTES,
+        };
+        let policy = FitLadderPolicy {
+            prefer_f16_amd_vulkan: false,
+            allow_q8_kv: true,
+            prefer_q8_kv: false,
+            mtp_companion_bytes: 0,
+            one_card: true,
+        };
+        let r3_hint = CachedFitHint {
+            rung: FitRung::Rung3TightMargin,
+            kv_mode: FitKvMode::Q8_0,
+            spec: FitAttemptSpec {
+                kv: FitProbeKv::Q8_0,
+                margin_bytes: TIGHT_MARGIN_BYTES,
+                window: FitWindow::JustEnough,
+                yes_or_no: true,
+            },
+        };
+
+        // 1. Cache hit: verifies Rung 3 in exactly 1 probe (skips Rung 1 & Rung 2).
+        let mut probes = 0usize;
+        let win = run_fit_ladder_with_hint(policy, Some(r3_hint), |spec| {
+            probes += 1;
+            if spec.margin_bytes == TIGHT_MARGIN_BYTES && spec.kv == FitProbeKv::Q8_0 {
+                Ok(FitAttemptOutcome {
+                    params: (),
+                    every_layer_on_card: true,
+                    raw_n_gpu_layers: -1,
+                    n_ctx: 8_192,
+                    experts_in_memory: false,
+                    buft_override_count: 0,
+                })
+            } else {
+                Err(FitProbeError::NoFit)
+            }
+        })
+        .expect("cached rung 3 should win");
+        assert_eq!(probes, 1, "cached rung 3 must take exactly 1 probe");
+        assert_eq!(win.rung, FitRung::Rung3TightMargin);
+
+        // 2. VRAM dropped (cached Rung 2 misses): cleanly falls back to full ladder and wins Rung 3.
+        let r2_hint = CachedFitHint {
+            rung: FitRung::Rung2QuantizedKv,
+            kv_mode: FitKvMode::Q8_0,
+            spec: FitAttemptSpec {
+                kv: FitProbeKv::Q8_0,
+                margin_bytes: IDEAL_MARGIN_BYTES,
+                window: FitWindow::Roomy,
+                yes_or_no: true,
+            },
+        };
+        let mut fallback_probes = 0usize;
+        let win2 = run_fit_ladder_with_hint(policy, Some(r2_hint), |spec| {
+            fallback_probes += 1;
+            if spec.margin_bytes == TIGHT_MARGIN_BYTES && spec.kv == FitProbeKv::Q8_0 {
+                Ok(FitAttemptOutcome {
+                    params: (),
+                    every_layer_on_card: true,
+                    raw_n_gpu_layers: -1,
+                    n_ctx: 8_192,
+                    experts_in_memory: false,
+                    buft_override_count: 0,
+                })
+            } else {
+                Err(FitProbeError::NoFit)
+            }
+        })
+        .expect("fallback ladder should recover on Rung 3");
+        assert!(fallback_probes > 1, "missed hint must re-probe the full ladder");
+        assert_eq!(win2.rung, FitRung::Rung3TightMargin);
     }
 }
