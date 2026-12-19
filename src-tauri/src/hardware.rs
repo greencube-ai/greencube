@@ -65,6 +65,7 @@ pub struct HardwareInfo {
     pub total_ram_gb: u64,
     pub available_ram_gb: u64,
     pub gpu_vram_gb: u64,
+    pub gpu_count: u64,
     pub cpu_threads: u64,
     pub has_battery: bool,
     pub is_laptop_likely: bool,
@@ -108,12 +109,19 @@ pub fn select_cpu_fast_moe_for_hardware(
     models::cpu_fast_moe_for_hw(total_ram_gb, effective_gpu_vram_gb(gpu_vram_gb), cpu_threads)
 }
 
-/// Plain machine-class bucket derived from RAM, effective VRAM, and CPU threads
-/// so the choosing ladder and onboarding can tailor defaults cleanly.
+/// Plain machine-class bucket derived from RAM, effective VRAM (summed across
+/// all discrete GPUs or Apple unified memory), and CPU threads so the choosing
+/// ladder and onboarding scale smoothly from 8 GB laptops to 256 GB+ workstations.
 pub fn machine_class(total_ram_gb: u64, gpu_vram_gb: u64, cpu_threads: u64) -> &'static str {
     let eff_vram = effective_gpu_vram_gb(gpu_vram_gb);
-    if eff_vram >= 20 {
-        "gpu_20gb_plus"
+    if eff_vram >= 96 {
+        "gpu_96gb_plus"
+    } else if eff_vram >= 48 {
+        "gpu_48gb_plus"
+    } else if eff_vram >= 32 {
+        "gpu_32gb"
+    } else if eff_vram >= 20 {
+        "gpu_24gb"
     } else if eff_vram >= 16 {
         "gpu_16gb"
     } else if eff_vram >= 12 {
@@ -169,11 +177,19 @@ pub fn recommendation_reason(info: &HardwareInfo) -> String {
             info.gpu_vram_gb
         )
     } else if vram_boosted {
-        format!(
-            "Your GPU has {} GB VRAM — enough to run {} entirely on the GPU, which is faster \
-             than what {} GB RAM alone would support.",
-            info.gpu_vram_gb, info.selected_model.display_name, info.total_ram_gb
-        )
+        if info.gpu_count > 1 {
+            format!(
+                "Your {} graphics cards have {} GB total VRAM — enough to run {} across your GPUs, \
+                 which is faster than what {} GB RAM alone would support.",
+                info.gpu_count, info.gpu_vram_gb, info.selected_model.display_name, info.total_ram_gb
+            )
+        } else {
+            format!(
+                "Your GPU has {} GB VRAM — enough to run {} entirely on the GPU, which is faster \
+                 than what {} GB RAM alone would support.",
+                info.gpu_vram_gb, info.selected_model.display_name, info.total_ram_gb
+            )
+        }
     } else if info.gpu_vram_gb > 0 && !cfg!(feature = "vulkan") && !cfg!(target_os = "macos") {
         format!(
             "GPU detected with {} GB VRAM, but this build does not include GPU acceleration, \
@@ -262,10 +278,44 @@ fn detect_power_profile() -> (bool, bool) {
     (has_battery, has_battery && !on_ac)
 }
 
-static GPU_VRAM_GB: OnceLock<u64> = OnceLock::new();
+static GPU_VRAM_AND_COUNT: OnceLock<(u64, u64)> = OnceLock::new();
 
 pub fn detect_gpu_vram_gb() -> u64 {
-    *GPU_VRAM_GB.get_or_init(detect_gpu_vram_gb_inner)
+    GPU_VRAM_AND_COUNT.get_or_init(detect_gpu_vram_and_count_inner).0
+}
+
+pub fn detect_gpu_count() -> u64 {
+    GPU_VRAM_AND_COUNT.get_or_init(detect_gpu_vram_and_count_inner).1
+}
+
+/// Minimum dedicated VRAM (1.5 GiB) for an adapter to count as a discrete GPU
+/// in multi-GPU summation, filtering out integrated graphics (typically 128-512 MiB
+/// dedicated + shared system RAM) so multi-GPU rigs sum only real cards.
+const DISCRETE_GPU_MIN_BYTES: u64 = 1_536 * 1024 * 1024;
+
+/// Summarize dedicated VRAM across all physical adapters into `(total_vram_gb, gpu_count)`.
+/// Sums every discrete GPU (>= 1.5 GiB dedicated) so 2x 3090 (48 GB), 2x 5090 (64 GB),
+/// 4x GPUs (96-128 GB+), and multi-card workstations get 100% of their real VRAM.
+fn summarize_discrete_gpus(adapter_vram_bytes: &[u64]) -> (u64, u64) {
+    let mut total_discrete_bytes: u64 = 0;
+    let mut discrete_count: u64 = 0;
+    let mut max_bytes: u64 = 0;
+
+    for &bytes in adapter_vram_bytes {
+        max_bytes = max_bytes.max(bytes);
+        if bytes >= DISCRETE_GPU_MIN_BYTES {
+            total_discrete_bytes = total_discrete_bytes.saturating_add(bytes);
+            discrete_count += 1;
+        }
+    }
+
+    if discrete_count > 0 {
+        let total_gb = (total_discrete_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+        (total_gb, discrete_count)
+    } else {
+        let fallback_gb = (max_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+        (fallback_gb, if fallback_gb > 0 { 1 } else { 0 })
+    }
 }
 
 /// The most this machine's graphics may take from system memory (what Windows
@@ -384,23 +434,14 @@ fn gpu_adapter_present_inner() -> bool {
     detect_gpu_vram_gb() > 0
 }
 
-/// Detect dedicated VRAM via DXGI — the proper Windows graphics API.
-/// Returns the LARGEST DedicatedVideoMemory across all enumerated adapters.
+/// Detect dedicated VRAM across all physical GPUs via DXGI on Windows.
+/// Deduplicates adapters by LUID so a single card with multiple monitors is never
+/// double-counted, skips software renderers, and sums all discrete GPUs so multi-GPU
+/// rigs (2x 3090/4090/5090, 4x workstations, etc.) report 100% of their combined VRAM.
 ///
-/// DedicatedVideoMemory is what we actually want for offload decisions:
-///   - Discrete GPU (NVIDIA/AMD/Intel Arc): returns the real VRAM size
-///   - Integrated GPU (Intel UHD/Iris, AMD Vega iGPU): returns 0 or near 0
-///     because iGPUs use SharedSystemMemory, not dedicated. We ignore shared
-///     memory here because this number sizes MODEL recommendations; whether a
-///     Vulkan attempt is worthwhile is a separate question answered by
-///     gpu_adapter_present() (iGPU Vulkan measured faster than CPU for
-///     batch/prefill work on this project's benchmark hardware).
-///   - No GPU at all: returns 0
-///
-/// Falls back to the legacy wmic path only if DXGI itself fails to
-/// initialize (rare — DXGI ships with every Windows since Vista).
+/// Falls back to the legacy wmic path only if DXGI itself fails to initialize.
 #[cfg(windows)]
-fn detect_gpu_vram_gb_inner() -> u64 {
+fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
 
     // SAFETY: DXGI factory creation is the canonical entry point. We're not
@@ -409,13 +450,15 @@ fn detect_gpu_vram_gb_inner() -> u64 {
         Ok(f) => f,
         Err(e) => {
             log::warn!("CreateDXGIFactory1 failed: {e:?}; falling back to wmic");
-            return detect_gpu_vram_gb_via_wmic();
+            let gb = detect_gpu_vram_gb_via_wmic();
+            return (gb, if gb > 0 { 1 } else { 0 });
         }
     };
 
-    let mut max_dedicated_bytes: u64 = 0;
+    let mut seen_luids: Vec<(i32, u32)> = Vec::new();
+    let mut discrete_bytes: Vec<u64> = Vec::new();
+    let mut discrete_names: Vec<String> = Vec::new();
     let mut adapter_count = 0u32;
-    let mut best_name: Option<String> = None;
 
     let mut i = 0u32;
     loop {
@@ -426,6 +469,13 @@ fn detect_gpu_vram_gb_inner() -> u64 {
         adapter_count += 1;
         match unsafe { adapter.GetDesc() } {
             Ok(desc) => {
+                let luid = (desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart);
+                if seen_luids.contains(&luid) {
+                    i += 1;
+                    continue;
+                }
+                seen_luids.push(luid);
+
                 let dedicated = desc.DedicatedVideoMemory as u64;
                 let shared = desc.SharedSystemMemory as u64;
                 let name_end = desc
@@ -442,10 +492,10 @@ fn detect_gpu_vram_gb_inner() -> u64 {
                 );
                 if !name.contains("Basic Render") {
                     SHARED_GRAPHICS_BYTES.fetch_max(shared, std::sync::atomic::Ordering::Relaxed);
-                }
-                if dedicated > max_dedicated_bytes {
-                    max_dedicated_bytes = dedicated;
-                    best_name = Some(name);
+                    discrete_bytes.push(dedicated);
+                    if dedicated >= DISCRETE_GPU_MIN_BYTES {
+                        discrete_names.push(name);
+                    }
                 }
             }
             Err(e) => log::warn!("DXGI adapter #{i} GetDesc failed: {e:?}"),
@@ -455,14 +505,16 @@ fn detect_gpu_vram_gb_inner() -> u64 {
 
     if adapter_count == 0 {
         log::warn!("DXGI enumerated 0 adapters; falling back to wmic");
-        return detect_gpu_vram_gb_via_wmic();
+        let gb = detect_gpu_vram_gb_via_wmic();
+        return (gb, if gb > 0 { 1 } else { 0 });
     }
 
-    let gb = (max_dedicated_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+    let (gb, gpu_count) = summarize_discrete_gpus(&discrete_bytes);
     if gb > 0 {
         log::info!(
-            "GPU acceleration target: '{}' with {} GB dedicated VRAM",
-            best_name.unwrap_or_else(|| "unknown".to_string()),
+            "GPU acceleration target: {} card(s) [{}] with {} GB total dedicated VRAM",
+            gpu_count,
+            discrete_names.join(" + "),
             gb
         );
     } else {
@@ -471,7 +523,7 @@ fn detect_gpu_vram_gb_inner() -> u64 {
              will use CPU path"
         );
     }
-    gb
+    (gb, gpu_count)
 }
 
 /// Legacy fallback for when DXGI itself fails. wmic was removed from
@@ -512,9 +564,9 @@ fn detect_gpu_vram_gb_via_wmic() -> u64 {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn detect_gpu_vram_gb_inner() -> u64 {
+fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
     // Apple Silicon: unified memory, GPU can use most of it.
-    // Report 75% of total as available VRAM.
+    // Report 75% of total as available VRAM (scales cleanly to 128/256/512 GB Macs).
     let mut sys = System::new();
     sys.refresh_memory();
     let total_gb = normalize_total_ram_gb(sys.total_memory());
@@ -524,7 +576,7 @@ fn detect_gpu_vram_gb_inner() -> u64 {
         total_gb,
         vram
     );
-    vram
+    (vram, if vram > 0 { 1 } else { 0 })
 }
 
 /// Intel Macs have discrete or integrated graphics memory rather than Apple
@@ -533,16 +585,16 @@ fn detect_gpu_vram_gb_inner() -> u64 {
 /// `system_profiler` reports values like "VRAM (Total): 4 GB" or
 /// "VRAM (Dynamic, Max): 1536 MB".
 #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
-fn detect_gpu_vram_gb_inner() -> u64 {
+fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
     let output = match std::process::Command::new("system_profiler")
         .arg("SPDisplaysDataType")
         .output()
     {
         Ok(output) if output.status.success() => output,
-        _ => return 0,
+        _ => return (0, 0),
     };
     let text = String::from_utf8_lossy(&output.stdout);
-    let vram = text
+    let adapter_bytes: Vec<u64> = text
         .lines()
         .filter(|line| line.contains("VRAM"))
         .filter_map(|line| line.split_once(':').map(|(_, value)| value.trim()))
@@ -550,24 +602,25 @@ fn detect_gpu_vram_gb_inner() -> u64 {
             let mut parts = value.split_whitespace();
             let amount = parts.next()?.replace(',', ".").parse::<f64>().ok()?;
             let unit = parts.next()?.to_ascii_uppercase();
-            let gib = match unit.as_str() {
-                "GB" => amount,
-                "MB" => amount / 1024.0,
+            let bytes = match unit.as_str() {
+                "GB" => (amount * (BYTES_PER_GIB as f64)) as u64,
+                "MB" => (amount * (1024.0 * 1024.0)) as u64,
                 _ => return None,
             };
-            Some(gib.ceil() as u64)
+            Some(bytes)
         })
-        .max()
-        .unwrap_or(0);
-    log::info!("Intel Mac graphics memory detected: {} GB", vram);
-    vram
+        .collect();
+    let (vram, count) = summarize_discrete_gpus(&adapter_bytes);
+    log::info!("Intel Mac graphics memory detected: {} GB ({} card(s))", vram, count);
+    (vram, count)
 }
 
 #[cfg(target_os = "linux")]
-fn detect_gpu_vram_gb_inner() -> u64 {
-    let mut max_bytes: u64 = 0;
+fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
+    let mut adapter_bytes: Vec<u64> = Vec::new();
+    let mut nvidia_reported = false;
 
-    // 1. NVIDIA: nvidia-smi reports dedicated VRAM in MiB per GPU
+    // 1. NVIDIA: nvidia-smi reports dedicated VRAM in MiB per GPU (sums all GPUs)
     if let Ok(o) = std::process::Command::new("nvidia-smi")
         .no_console_window()
         .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
@@ -576,36 +629,46 @@ fn detect_gpu_vram_gb_inner() -> u64 {
         if o.status.success() {
             for line in String::from_utf8_lossy(&o.stdout).lines() {
                 if let Ok(mib) = line.trim().parse::<u64>() {
-                    max_bytes = max_bytes.max(mib.saturating_mul(1024 * 1024));
+                    adapter_bytes.push(mib.saturating_mul(1024 * 1024));
+                    nvidia_reported = true;
                 }
             }
         }
     }
 
-    // 2. AMD / Intel discrete GPUs: sysfs exposes exact dedicated VRAM bytes
+    // 2. AMD / Intel discrete GPUs: sysfs exposes exact dedicated VRAM bytes.
+    // Skip NVIDIA vendor (0x10de) when nvidia-smi already reported them to avoid double-counting.
     if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
         for entry in entries.flatten() {
-            let vram_path = entry.path().join("device/mem_info_vram_total");
+            let dev_dir = entry.path().join("device");
+            if nvidia_reported {
+                if let Ok(vendor) = std::fs::read_to_string(dev_dir.join("vendor")) {
+                    if vendor.trim().eq_ignore_ascii_case("0x10de") {
+                        continue;
+                    }
+                }
+            }
+            let vram_path = dev_dir.join("mem_info_vram_total");
             if let Ok(text) = std::fs::read_to_string(vram_path) {
                 if let Ok(bytes) = text.trim().parse::<u64>() {
-                    max_bytes = max_bytes.max(bytes);
+                    adapter_bytes.push(bytes);
                 }
             }
         }
     }
 
-    let gb = (max_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+    let (gb, count) = summarize_discrete_gpus(&adapter_bytes);
     log::info!(
-        "Linux GPU VRAM detected: {} GB ({} MiB)",
+        "Linux GPU VRAM detected: {} GB across {} card(s)",
         gb,
-        max_bytes / (1024 * 1024)
+        count
     );
-    gb
+    (gb, count)
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-fn detect_gpu_vram_gb_inner() -> u64 {
-    0
+fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
+    (0, 0)
 }
 
 /// Memory we can realistically expect to get, in bytes.
@@ -821,6 +884,7 @@ pub fn detect() -> HardwareInfo {
     let total_ram_gb = machine_ram_gb(sys.total_memory());
     let available_ram_gb = normalize_total_ram_gb(available_memory_bytes(&sys));
     let gpu_vram_gb = detect_gpu_vram_gb();
+    let gpu_count = detect_gpu_count();
     let (has_battery, on_battery_power) = detect_power_profile();
     let is_laptop_likely = has_battery;
     let selected_model = select_model_for_hardware(
@@ -835,6 +899,7 @@ pub fn detect() -> HardwareInfo {
         total_ram_gb,
         available_ram_gb,
         gpu_vram_gb,
+        gpu_count,
         cpu_threads,
         has_battery,
         is_laptop_likely,
@@ -1133,10 +1198,39 @@ mod tests {
             assert_eq!(machine_class(16, 8, 12), "gpu_8gb");
             assert_eq!(machine_class(32, 12, 16), "gpu_12gb");
             assert_eq!(machine_class(32, 16, 16), "gpu_16gb");
-            assert_eq!(machine_class(64, 24, 16), "gpu_20gb_plus");
+            assert_eq!(machine_class(64, 24, 16), "gpu_24gb");
+            assert_eq!(machine_class(32, 32, 16), "gpu_32gb");
+            assert_eq!(machine_class(64, 48, 24), "gpu_48gb_plus");
+            assert_eq!(machine_class(128, 64, 32), "gpu_48gb_plus");
+            assert_eq!(machine_class(128, 96, 32), "gpu_96gb_plus");
+            assert_eq!(machine_class(256, 192, 32), "gpu_96gb_plus");
             assert_eq!(select_coding_model_for_hardware(16, 8).id, "qwen3.5-9b");
             assert_eq!(select_coding_model_for_hardware(32, 24).id, "qwen4-35b-a3b");
+            assert_eq!(select_model_for_hardware(32, 32, 16, false, false).id, "gemma4-31b");
         }
+    }
+
+    #[test]
+    fn summarize_discrete_gpus_sums_multi_gpu_and_ignores_igpu() {
+        let mib = 1024 * 1024;
+        // Laptop iGPU only (128 MiB dedicated): 0 GB, 0 cards
+        assert_eq!(summarize_discrete_gpus(&[128 * mib]), (0, 0));
+        // Single RTX 5090 (32 GB) + Intel iGPU (128 MiB): 32 GB, 1 card
+        assert_eq!(summarize_discrete_gpus(&[128 * mib, 32 * BYTES_PER_GIB]), (32, 1));
+        // Dual RTX 3090 (2x 24 GB) + iGPU: 48 GB, 2 cards
+        assert_eq!(
+            summarize_discrete_gpus(&[128 * mib, 24 * BYTES_PER_GIB, 24 * BYTES_PER_GIB]),
+            (48, 2)
+        );
+        // Dual RTX 5090 (2x 32 GB): 64 GB, 2 cards
+        assert_eq!(
+            summarize_discrete_gpus(&[32 * BYTES_PER_GIB, 32 * BYTES_PER_GIB]),
+            (64, 2)
+        );
+        // Quad RTX 5090 (4x 32 GB): 128 GB, 4 cards
+        assert_eq!(summarize_discrete_gpus(&[32 * BYTES_PER_GIB; 4]), (128, 4));
+        // Dual RTX PRO 6000 (2x 96 GB): 192 GB, 2 cards
+        assert_eq!(summarize_discrete_gpus(&[96 * BYTES_PER_GIB; 2]), (192, 2));
     }
 
     #[test]
