@@ -1473,6 +1473,30 @@ pub(crate) fn use_compact_swa() -> bool {
         .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
 }
 
+/// Device LRFU MoE expert cache size in bytes when routed experts live in system
+/// RAM (`experts_run_from_memory() == true`). Overridable via
+/// `GREENCUBE_MOE_CACHE_MIB` (0 = disabled). Automatically allocates a safe
+/// 512 MiB cache only when the Auto-Fit Ladder kept a roomy >= 1536 MiB VRAM
+/// margin on a dedicated card so tight cards never evict under WDDM.
+fn moe_cache_bytes_for(
+    env_mib: Option<&str>,
+    experts_in_memory: bool,
+    processor_only: bool,
+    integrated: bool,
+    fit_margin_mib: u32,
+) -> usize {
+    if let Some(raw) = env_mib {
+        if let Ok(mib) = raw.trim().parse::<usize>() {
+            return mib.saturating_mul(1024 * 1024);
+        }
+    }
+    if experts_in_memory && !processor_only && !integrated && fit_margin_mib >= 1_536 {
+        512 * 1024 * 1024
+    } else {
+        0
+    }
+}
+
 /// The window (tokens) of the last context made for an answer, 0 before the first. What the app sizes
 /// the emails and files it attaches to: 14,000 characters of email overflowed a 4,096 window on Qwen
 /// (set g, m41). Side contexts (`new_side_context`) never set it.
@@ -1643,6 +1667,17 @@ pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContext
     // Measuring only: a smaller micro-batch for the card's compute buffer.
     if let Some(ubatch) = std::env::var("GREENCUBE_UBATCH").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
         params = params.with_n_ubatch(ubatch);
+    }
+
+    let moe_cache = moe_cache_bytes_for(
+        std::env::var("GREENCUBE_MOE_CACHE_MIB").ok().as_deref(),
+        crate::runtime::experts_run_from_memory(),
+        is_processor_only_context(),
+        graphics_is_integrated(),
+        crate::runtime::fit_margin_mib(),
+    );
+    if moe_cache > 0 {
+        params = params.with_moe_cache_size(moe_cache);
     }
 
     if quantized_kv {
@@ -4834,5 +4869,18 @@ mod forced_artifact_grammar_tests {
         let (ok2, after2) = snapshot_fits_budget(172 * MB, 0, 175 * MB, 1_173 * MB);
         assert!(!ok2);
         assert_eq!(after2, 347 * MB);
+    }
+
+    #[test]
+    fn moe_cache_only_enables_for_roomy_dedicated_gpu_with_ram_experts() {
+        use super::moe_cache_bytes_for;
+        const MIB: usize = 1024 * 1024;
+        assert_eq!(moe_cache_bytes_for(None, true, false, false, 1_536), 512 * MIB);
+        assert_eq!(moe_cache_bytes_for(None, true, false, false, 768), 0);
+        assert_eq!(moe_cache_bytes_for(None, true, true, false, 1_536), 0);
+        assert_eq!(moe_cache_bytes_for(None, true, false, true, 1_536), 0);
+        assert_eq!(moe_cache_bytes_for(None, false, false, false, 1_536), 0);
+        assert_eq!(moe_cache_bytes_for(Some("0"), true, false, false, 1_536), 0);
+        assert_eq!(moe_cache_bytes_for(Some("1024"), false, false, false, 0), 1024 * MIB);
     }
 }
