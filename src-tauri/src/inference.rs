@@ -1417,6 +1417,15 @@ fn batch_threads(topology: crate::hardware::CpuTopology) -> i32 {
     inference_threads(topology.physical_cores) as i32
 }
 
+/// Whether sliding-window attention layers (e.g. Gemma 4's 5:1 SWA layers) use
+/// compact ring-buffer KV caches (`swa_full = false`). GreenCube always runs
+/// `n_seq_max = 1` and validates `window_intact()` before prefix reuse. Set
+/// `GREENCUBE_SWA_FULL=1` to force full-size SWA caches for A/B benchmarks.
+pub(crate) fn use_compact_swa() -> bool {
+    !std::env::var("GREENCUBE_SWA_FULL")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+}
+
 /// The window (tokens) of the last context made for an answer, 0 before the first. What the app sizes
 /// the emails and files it attaches to: 14,000 characters of email overflowed a 4,096 window on Qwen
 /// (set g, m41). Side contexts (`new_side_context`) never set it.
@@ -1582,7 +1591,8 @@ pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContext
         .with_n_ctx(NonZeroU32::new(safe_ctx))
         .with_n_threads(n_threads)
         .with_n_threads_batch(n_threads_batch)
-        .with_n_batch(safe_ctx.min(2048));
+        .with_n_batch(safe_ctx.min(2048))
+        .with_swa_full(!use_compact_swa());
     // Measuring only: a smaller micro-batch for the card's compute buffer.
     if let Some(ubatch) = std::env::var("GREENCUBE_UBATCH").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
         params = params.with_n_ubatch(ubatch);

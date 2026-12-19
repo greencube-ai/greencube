@@ -1206,7 +1206,11 @@ fn fitted_gpu_params(path: &str) -> Option<(std::pin::Pin<Box<LlamaModelParams>>
     let build_cparams = |kv: FitProbeKv| -> LlamaContextParams {
         // The window left open (0): llama.cpp keeps every layer it can and
         // shrinks the window down to the minimum it is given before spilling any.
-        let base = LlamaContextParams::default().with_n_ctx(None);
+        // Match inference's compact SWA policy so the ladder sees the real
+        // sliding-window KV footprint on SWA models.
+        let base = LlamaContextParams::default()
+            .with_n_ctx(None)
+            .with_swa_full(!crate::inference::use_compact_swa());
         match kv {
             FitProbeKv::Preferred => {
                 if policy.prefer_f16_amd_vulkan {
