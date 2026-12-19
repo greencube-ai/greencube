@@ -288,34 +288,128 @@ pub fn detect_gpu_count() -> u64 {
     GPU_VRAM_AND_COUNT.get_or_init(detect_gpu_vram_and_count_inner).1
 }
 
-/// Minimum dedicated VRAM (1.5 GiB) for an adapter to count as a discrete GPU
-/// in multi-GPU summation, filtering out integrated graphics (typically 128-512 MiB
-/// dedicated + shared system RAM) so multi-GPU rigs sum only real cards.
+/// Minimum dedicated VRAM (1.5 GiB) for a discrete GPU, and minimum UMA pool
+/// (4 GiB) for a standalone large-UMA integrated GPU (e.g. AMD Strix Halo) when
+/// no discrete GPU is present.
 const DISCRETE_GPU_MIN_BYTES: u64 = 1_536 * 1024 * 1024;
+const UNIFIED_IGPU_MIN_BYTES: u64 = 4 * BYTES_PER_GIB;
 
-/// Summarize dedicated VRAM across all physical adapters into `(total_vram_gb, gpu_count)`.
-/// Sums every discrete GPU (>= 1.5 GiB dedicated) so 2x 3090 (48 GB), 2x 5090 (64 GB),
-/// 4x GPUs (96-128 GB+), and multi-card workstations get 100% of their real VRAM.
-fn summarize_discrete_gpus(adapter_vram_bytes: &[u64]) -> (u64, u64) {
-    let mut total_discrete_bytes: u64 = 0;
-    let mut discrete_count: u64 = 0;
-    let mut max_bytes: u64 = 0;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GpuAdapterInfo {
+    vram_bytes: u64,
+    is_integrated: bool,
+}
 
-    for &bytes in adapter_vram_bytes {
-        max_bytes = max_bytes.max(bytes);
-        if bytes >= DISCRETE_GPU_MIN_BYTES {
-            total_discrete_bytes = total_discrete_bytes.saturating_add(bytes);
-            discrete_count += 1;
+/// Summarize physical GPU adapters into `(total_vram_gb, gpu_count)`:
+/// - If any discrete GPU is present: ignore integrated GPUs (even Ryzen APUs
+///   with 2-4 GB UMA carve-out) and sum only discrete cards within 2x of the
+///   largest card (so RTX 4090 24 GB + old 6 GB display card stays 24 GB / 1 card,
+///   while 2x RTX 3090 = 48 GB / 2 cards and 4x RTX 5090 = 128 GB / 4 cards).
+/// - If NO discrete GPU is present: allow a single large-UMA integrated GPU
+///   (>= 4 GiB carved out, e.g. Strix Halo 64-96 GB) while keeping standard
+///   laptop iGPUs (128 MiB - 2 GB) at `(0, 0)` so laptops stay on the CPU/iGPU tier.
+fn summarize_gpu_adapters(adapters: &[GpuAdapterInfo]) -> (u64, u64) {
+    let max_discrete = adapters
+        .iter()
+        .filter(|a| !a.is_integrated && a.vram_bytes >= DISCRETE_GPU_MIN_BYTES)
+        .map(|a| a.vram_bytes)
+        .max()
+        .unwrap_or(0);
+
+    if max_discrete > 0 {
+        let mut total_bytes: u64 = 0;
+        let mut count: u64 = 0;
+        for a in adapters {
+            if !a.is_integrated
+                && a.vram_bytes >= DISCRETE_GPU_MIN_BYTES
+                && a.vram_bytes.saturating_mul(2) >= max_discrete
+            {
+                total_bytes = total_bytes.saturating_add(a.vram_bytes);
+                count += 1;
+            }
         }
+        let total_gb = (total_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+        return (total_gb, count);
     }
 
-    if discrete_count > 0 {
-        let total_gb = (total_discrete_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
-        (total_gb, discrete_count)
+    let max_igpu = adapters
+        .iter()
+        .filter(|a| a.is_integrated && a.vram_bytes >= UNIFIED_IGPU_MIN_BYTES)
+        .map(|a| a.vram_bytes)
+        .max()
+        .unwrap_or(0);
+
+    if max_igpu > 0 {
+        let gb = (max_igpu + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
+        (gb, 1)
     } else {
-        let fallback_gb = (max_bytes + BYTES_PER_GIB / 2) / BYTES_PER_GIB;
-        (fallback_gb, if fallback_gb > 0 { 1 } else { 0 })
+        (0, 0)
     }
+}
+
+/// Query llama.cpp's ggml device list when GPU backends are loaded: Vulkan/CUDA
+/// report the exact hardware device type (`Gpu` vs `IntegratedGpu`) and memory.
+fn detect_gpu_adapters_from_ggml() -> Option<Vec<GpuAdapterInfo>> {
+    use llama_cpp_2::LlamaBackendDeviceType::{Gpu, IntegratedGpu};
+    let devices = llama_cpp_2::list_llama_ggml_backend_devices();
+    let mut seen_ids: Vec<String> = Vec::new();
+    let mut out: Vec<GpuAdapterInfo> = Vec::new();
+    for dev in devices {
+        let is_integrated = match dev.device_type {
+            Gpu if dev.backend != "RPC" => false,
+            IntegratedGpu => true,
+            _ => continue,
+        };
+        if let Some(id) = dev.device_id.as_ref() {
+            if seen_ids.contains(id) {
+                continue;
+            }
+            seen_ids.push(id.clone());
+        }
+        out.push(GpuAdapterInfo {
+            vram_bytes: dev.memory_total as u64,
+            is_integrated,
+        });
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Classify a DXGI/PCI adapter as integrated vs discrete when ggml GPU backends
+/// are not yet loaded. Handles AMD Ryzen APUs (2-4 GB UMA carve-out) and Intel
+/// UHD/Iris/integrated Arc accurately.
+#[cfg(any(windows, test))]
+fn is_integrated_adapter_hint(vendor_id: u32, name: &str, dedicated_bytes: u64) -> bool {
+    const VENDOR_INTEL: u32 = 0x8086;
+    const VENDOR_AMD: u32 = 0x1002;
+    let lower = name.to_ascii_lowercase();
+    if vendor_id == VENDOR_INTEL {
+        // Intel discrete Arc cards ship with >= 6 GB dedicated VRAM; integrated
+        // Core Ultra "Arc Graphics" and UHD/Iris report tiny dedicated pools.
+        return !lower.contains("arc") || dedicated_bytes < 4 * BYTES_PER_GIB;
+    }
+    if vendor_id == VENDOR_AMD {
+        let discrete_marker = lower.contains(" rx ")
+            || lower.contains(" pro ")
+            || lower.contains("instinct")
+            || lower.contains("firepro")
+            || lower.contains("radeon vii");
+        if discrete_marker {
+            return false;
+        }
+        // Ryzen APUs ("AMD Radeon(TM) Graphics", 680M/760M/780M/880M/890M,
+        // 8050S/8060S, Vega mobile) are integrated even with 2-4+ GB UMA carve-out.
+        return lower.contains("radeon(tm) graphics")
+            || lower.contains("radeon graphics")
+            || lower.contains("vega")
+            || lower.contains("680m")
+            || lower.contains("760m")
+            || lower.contains("780m")
+            || lower.contains("880m")
+            || lower.contains("890m")
+            || lower.contains("8050s")
+            || lower.contains("8060s");
+    }
+    dedicated_bytes < DISCRETE_GPU_MIN_BYTES
 }
 
 /// The most this machine's graphics may take from system memory (what Windows
@@ -456,8 +550,8 @@ fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
     };
 
     let mut seen_luids: Vec<(i32, u32)> = Vec::new();
-    let mut discrete_bytes: Vec<u64> = Vec::new();
-    let mut discrete_names: Vec<String> = Vec::new();
+    let mut dxgi_adapters: Vec<GpuAdapterInfo> = Vec::new();
+    let mut adapter_labels: Vec<String> = Vec::new();
     let mut adapter_count = 0u32;
 
     let mut i = 0u32;
@@ -484,18 +578,25 @@ fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
                     .position(|&c| c == 0)
                     .unwrap_or(desc.Description.len());
                 let name = String::from_utf16_lossy(&desc.Description[..name_end]);
+                let is_integrated = is_integrated_adapter_hint(desc.VendorId, &name, dedicated);
                 log::info!(
-                    "DXGI adapter #{i}: '{name}' \
+                    "DXGI adapter #{i}: '{name}' vendor=0x{:04x} integrated={is_integrated} \
                      dedicated_vram={} MiB shared_system={} MiB",
+                    desc.VendorId,
                     dedicated / (1024 * 1024),
                     shared / (1024 * 1024)
                 );
                 if !name.contains("Basic Render") {
                     SHARED_GRAPHICS_BYTES.fetch_max(shared, std::sync::atomic::Ordering::Relaxed);
-                    discrete_bytes.push(dedicated);
-                    if dedicated >= DISCRETE_GPU_MIN_BYTES {
-                        discrete_names.push(name);
-                    }
+                    dxgi_adapters.push(GpuAdapterInfo {
+                        vram_bytes: dedicated,
+                        is_integrated,
+                    });
+                    adapter_labels.push(format!(
+                        "{name} ({} MiB, {})",
+                        dedicated / (1024 * 1024),
+                        if is_integrated { "iGPU" } else { "dGPU" }
+                    ));
                 }
             }
             Err(e) => log::warn!("DXGI adapter #{i} GetDesc failed: {e:?}"),
@@ -509,18 +610,20 @@ fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
         return (gb, if gb > 0 { 1 } else { 0 });
     }
 
-    let (gb, gpu_count) = summarize_discrete_gpus(&discrete_bytes);
+    let adapters = detect_gpu_adapters_from_ggml().unwrap_or(dxgi_adapters);
+    let (gb, gpu_count) = summarize_gpu_adapters(&adapters);
     if gb > 0 {
         log::info!(
-            "GPU acceleration target: {} card(s) [{}] with {} GB total dedicated VRAM",
+            "GPU acceleration target: {} card(s) with {} GB usable VRAM (adapters: {})",
             gpu_count,
-            discrete_names.join(" + "),
-            gb
+            gb,
+            adapter_labels.join(" | ")
         );
     } else {
         log::info!(
-            "No discrete GPU detected (best adapter has 0 GB dedicated VRAM) — \
-             will use CPU path"
+            "GPU acceleration target: 0 discrete cards (integrated graphics only; adapters: {}) — \
+             will use CPU/iGPU path",
+            adapter_labels.join(" | ")
         );
     }
     (gb, gpu_count)
@@ -610,17 +713,30 @@ fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
             Some(bytes)
         })
         .collect();
-    let (vram, count) = summarize_discrete_gpus(&adapter_bytes);
+    let adapters: Vec<GpuAdapterInfo> = adapter_bytes
+        .into_iter()
+        .map(|vram_bytes| GpuAdapterInfo {
+            vram_bytes,
+            is_integrated: vram_bytes < DISCRETE_GPU_MIN_BYTES,
+        })
+        .collect();
+    let (vram, count) = summarize_gpu_adapters(&adapters);
     log::info!("Intel Mac graphics memory detected: {} GB ({} card(s))", vram, count);
     (vram, count)
 }
 
 #[cfg(target_os = "linux")]
 fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
-    let mut adapter_bytes: Vec<u64> = Vec::new();
+    if let Some(ggml_adapters) = detect_gpu_adapters_from_ggml() {
+        let (gb, count) = summarize_gpu_adapters(&ggml_adapters);
+        log::info!("Linux GPU VRAM detected via ggml: {} GB across {} card(s)", gb, count);
+        return (gb, count);
+    }
+
+    let mut adapters: Vec<GpuAdapterInfo> = Vec::new();
     let mut nvidia_reported = false;
 
-    // 1. NVIDIA: nvidia-smi reports dedicated VRAM in MiB per GPU (sums all GPUs)
+    // 1. NVIDIA: nvidia-smi reports dedicated VRAM in MiB per discrete GPU
     if let Ok(o) = std::process::Command::new("nvidia-smi")
         .no_console_window()
         .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
@@ -629,35 +745,46 @@ fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
         if o.status.success() {
             for line in String::from_utf8_lossy(&o.stdout).lines() {
                 if let Ok(mib) = line.trim().parse::<u64>() {
-                    adapter_bytes.push(mib.saturating_mul(1024 * 1024));
+                    adapters.push(GpuAdapterInfo {
+                        vram_bytes: mib.saturating_mul(1024 * 1024),
+                        is_integrated: false,
+                    });
                     nvidia_reported = true;
                 }
             }
         }
     }
 
-    // 2. AMD / Intel discrete GPUs: sysfs exposes exact dedicated VRAM bytes.
-    // Skip NVIDIA vendor (0x10de) when nvidia-smi already reported them to avoid double-counting.
+    // 2. AMD / Intel GPUs: sysfs exposes dedicated VRAM bytes and boot_vga.
+    // Skip NVIDIA vendor (0x10de) when nvidia-smi already reported them.
     if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
         for entry in entries.flatten() {
             let dev_dir = entry.path().join("device");
-            if nvidia_reported {
-                if let Ok(vendor) = std::fs::read_to_string(dev_dir.join("vendor")) {
-                    if vendor.trim().eq_ignore_ascii_case("0x10de") {
-                        continue;
-                    }
-                }
+            let vendor = std::fs::read_to_string(dev_dir.join("vendor"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            if nvidia_reported && vendor == "0x10de" {
+                continue;
             }
             let vram_path = dev_dir.join("mem_info_vram_total");
             if let Ok(text) = std::fs::read_to_string(vram_path) {
                 if let Ok(bytes) = text.trim().parse::<u64>() {
-                    adapter_bytes.push(bytes);
+                    // Integrated AMD/Intel APUs commonly expose <= 4 GiB carve-out
+                    // with boot_vga=1 alongside a discrete GPU; treat as integrated
+                    // when a discrete NVIDIA card is also present and bytes <= 4 GiB.
+                    let is_integrated = (vendor == "0x8086" && bytes < 4 * BYTES_PER_GIB)
+                        || (vendor == "0x1002" && nvidia_reported && bytes <= 4 * BYTES_PER_GIB);
+                    adapters.push(GpuAdapterInfo {
+                        vram_bytes: bytes,
+                        is_integrated,
+                    });
                 }
             }
         }
     }
 
-    let (gb, count) = summarize_discrete_gpus(&adapter_bytes);
+    let (gb, count) = summarize_gpu_adapters(&adapters);
     log::info!(
         "Linux GPU VRAM detected: {} GB across {} card(s)",
         gb,
@@ -769,8 +896,9 @@ pub struct CpuTopology {
     pub fast_decode_cores: usize,
 }
 
-/// Pure hybrid-CPU decode thread selector from per-physical-core efficiency
-/// classes (higher = faster P-core, lower = E-core / LP-E core).
+/// Pure decode thread selector from physical core efficiency classes.
+/// Leaves 1 physical core free for the OS/UI on >= 4-core CPUs; on hybrid CPUs
+/// with >= 6 fast P-cores and 2 classes, uses the fast P-core count.
 pub(crate) fn choose_decode_threads_from_classes(classes: &[u8]) -> usize {
     let total = classes.len();
     if total == 0 {
@@ -783,13 +911,6 @@ pub(crate) fn choose_decode_threads_from_classes(classes: &[u8]) -> usize {
     if distinct.len() <= 1 {
         return fallback;
     }
-    if distinct.len() >= 3 {
-        // Drop the slowest tier (LP-E cores on Intel Core Ultra Series 1/2/3).
-        let slowest = distinct[0];
-        let without_lpe = classes.iter().filter(|&&c| c > slowest).count();
-        return without_lpe.max(1).min(fallback.max(without_lpe));
-    }
-    // Exactly 2 tiers (P-cores + E-cores).
     let fastest = *distinct.last().unwrap_or(&0);
     let p_cores = classes.iter().filter(|&&c| c == fastest).count();
     if p_cores >= 6 {
@@ -797,6 +918,41 @@ pub(crate) fn choose_decode_threads_from_classes(classes: &[u8]) -> usize {
     } else {
         fallback
     }
+}
+
+/// Parse a raw `GetLogicalProcessorInformationEx(RelationProcessorCore)` buffer.
+/// Uses each variable-length record's own `Size` header (8-byte header: 4-byte
+/// `Relationship` + 4-byte `Size`; `EfficiencyClass` sits at offset +9) instead
+/// of `size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()` (80 bytes), which
+/// previously dropped the trailing 48-byte `RelationProcessorCore` record.
+pub(crate) fn parse_windows_core_efficiency_classes(buf: &[u8]) -> Vec<u8> {
+    const RELATION_PROCESSOR_CORE: i32 = 0;
+    const HEADER_BYTES: usize = 8;
+    const EFFICIENCY_CLASS_OFFSET: usize = 9;
+    let mut classes = Vec::new();
+    let mut offset = 0usize;
+    while offset + HEADER_BYTES <= buf.len() {
+        let rel = i32::from_ne_bytes([
+            buf[offset],
+            buf[offset + 1],
+            buf[offset + 2],
+            buf[offset + 3],
+        ]);
+        let size = u32::from_ne_bytes([
+            buf[offset + 4],
+            buf[offset + 5],
+            buf[offset + 6],
+            buf[offset + 7],
+        ]) as usize;
+        if size < HEADER_BYTES || offset.saturating_add(size) > buf.len() {
+            break;
+        }
+        if rel == RELATION_PROCESSOR_CORE && size > EFFICIENCY_CLASS_OFFSET {
+            classes.push(buf[offset + EFFICIENCY_CLASS_OFFSET]);
+        }
+        offset = offset.saturating_add(size);
+    }
+    classes
 }
 
 #[cfg(windows)]
@@ -822,22 +978,8 @@ fn query_windows_core_efficiency_classes() -> Option<Vec<u8>> {
     if ok.is_err() {
         return None;
     }
-    let mut classes = Vec::new();
-    let mut offset = 0usize;
     let total_len = (len as usize).min(buf.len());
-    while offset + std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>() <= total_len {
-        let info = unsafe {
-            &*(buf.as_ptr().add(offset).cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>())
-        };
-        if info.Size == 0 {
-            break;
-        }
-        if info.Relationship == RelationProcessorCore {
-            let eff = unsafe { info.Anonymous.Processor.EfficiencyClass };
-            classes.push(eff);
-        }
-        offset = offset.saturating_add(info.Size as usize);
-    }
+    let classes = parse_windows_core_efficiency_classes(&buf[..total_len]);
     (!classes.is_empty()).then_some(classes)
 }
 
@@ -1156,21 +1298,33 @@ mod tests {
     }
 
     #[test]
-    fn hybrid_cpu_decode_threads_skip_lpe_stragglers() {
+    fn windows_core_efficiency_parser_keeps_trailing_48_byte_records() {
+        // Reproduce Windows GetLogicalProcessorInformationEx returning twelve
+        // 48-byte RelationProcessorCore records (smaller than the 80-byte union).
+        let expected: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0];
+        let mut buf = Vec::with_capacity(12 * 48);
+        for &eff in &expected {
+            let mut rec = [0u8; 48];
+            rec[0..4].copy_from_slice(&0i32.to_ne_bytes()); // RelationProcessorCore
+            rec[4..8].copy_from_slice(&48u32.to_ne_bytes());
+            rec[9] = eff;
+            buf.extend_from_slice(&rec);
+        }
+        assert_eq!(parse_windows_core_efficiency_classes(&buf), expected);
+    }
+
+    #[test]
+    fn decode_threads_from_core_classes_are_conservative() {
         assert_eq!(choose_decode_threads_from_classes(&[0, 0]), 2);
         assert_eq!(choose_decode_threads_from_classes(&[0, 0, 0, 0]), 3);
         assert_eq!(choose_decode_threads_from_classes(&[0; 8]), 7);
-        assert_eq!(
-            choose_decode_threads_from_classes(&[2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]),
-            10
-        );
         assert_eq!(
             choose_decode_threads_from_classes(&[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
             6
         );
         assert_eq!(
-            choose_decode_threads_from_classes(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
-            9
+            choose_decode_threads_from_classes(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]),
+            11
         );
     }
 
@@ -1211,26 +1365,47 @@ mod tests {
     }
 
     #[test]
-    fn summarize_discrete_gpus_sums_multi_gpu_and_ignores_igpu() {
+    fn summarize_gpu_adapters_handles_apus_mismatched_cards_and_multi_gpu() {
         let mib = 1024 * 1024;
-        // Laptop iGPU only (128 MiB dedicated): 0 GB, 0 cards
-        assert_eq!(summarize_discrete_gpus(&[128 * mib]), (0, 0));
-        // Single RTX 5090 (32 GB) + Intel iGPU (128 MiB): 32 GB, 1 card
-        assert_eq!(summarize_discrete_gpus(&[128 * mib, 32 * BYTES_PER_GIB]), (32, 1));
+        let igpu = |bytes| GpuAdapterInfo { vram_bytes: bytes, is_integrated: true };
+        let dgpu = |bytes| GpuAdapterInfo { vram_bytes: bytes, is_integrated: false };
+
+        // Laptop Intel iGPU only (128 MiB dedicated): 0 GB, 0 cards
+        assert_eq!(summarize_gpu_adapters(&[igpu(128 * mib)]), (0, 0));
+        // Ryzen gaming laptop: RTX 4060 8 GB + Radeon 780M 2 GB UMA -> (8, 1), never (10, 2)
+        assert_eq!(
+            summarize_gpu_adapters(&[dgpu(8 * BYTES_PER_GIB), igpu(2 * BYTES_PER_GIB)]),
+            (8, 1)
+        );
+        // Mismatched discrete cards: RTX 4090 24 GB + old GTX 1660 6 GB -> (24, 1)
+        assert_eq!(
+            summarize_gpu_adapters(&[dgpu(24 * BYTES_PER_GIB), dgpu(6 * BYTES_PER_GIB)]),
+            (24, 1)
+        );
         // Dual RTX 3090 (2x 24 GB) + iGPU: 48 GB, 2 cards
         assert_eq!(
-            summarize_discrete_gpus(&[128 * mib, 24 * BYTES_PER_GIB, 24 * BYTES_PER_GIB]),
+            summarize_gpu_adapters(&[igpu(128 * mib), dgpu(24 * BYTES_PER_GIB), dgpu(24 * BYTES_PER_GIB)]),
             (48, 2)
         );
         // Dual RTX 5090 (2x 32 GB): 64 GB, 2 cards
         assert_eq!(
-            summarize_discrete_gpus(&[32 * BYTES_PER_GIB, 32 * BYTES_PER_GIB]),
+            summarize_gpu_adapters(&[dgpu(32 * BYTES_PER_GIB), dgpu(32 * BYTES_PER_GIB)]),
             (64, 2)
         );
         // Quad RTX 5090 (4x 32 GB): 128 GB, 4 cards
-        assert_eq!(summarize_discrete_gpus(&[32 * BYTES_PER_GIB; 4]), (128, 4));
+        assert_eq!(summarize_gpu_adapters(&[dgpu(32 * BYTES_PER_GIB); 4]), (128, 4));
         // Dual RTX PRO 6000 (2x 96 GB): 192 GB, 2 cards
-        assert_eq!(summarize_discrete_gpus(&[96 * BYTES_PER_GIB; 2]), (192, 2));
+        assert_eq!(summarize_gpu_adapters(&[dgpu(96 * BYTES_PER_GIB); 2]), (192, 2));
+        // Standalone AMD Strix Halo large UMA (64 GB carved out, no dGPU): (64, 1)
+        assert_eq!(summarize_gpu_adapters(&[igpu(64 * BYTES_PER_GIB)]), (64, 1));
+
+        // Vendor/name integrated classifier sanity checks
+        assert!(is_integrated_adapter_hint(0x1002, "AMD Radeon(TM) 780M Graphics", 2 * BYTES_PER_GIB));
+        assert!(is_integrated_adapter_hint(0x1002, "AMD Radeon(TM) Graphics", 4 * BYTES_PER_GIB));
+        assert!(!is_integrated_adapter_hint(0x1002, "AMD Radeon RX 7900 XTX", 24 * BYTES_PER_GIB));
+        assert!(is_integrated_adapter_hint(0x8086, "Intel(R) Arc(TM) Graphics", 128 * mib));
+        assert!(!is_integrated_adapter_hint(0x8086, "Intel(R) Arc(TM) A770 Graphics", 16 * BYTES_PER_GIB));
+        assert!(!is_integrated_adapter_hint(0x10DE, "NVIDIA GeForce RTX 4060 Laptop GPU", 8 * BYTES_PER_GIB));
     }
 
     #[test]
