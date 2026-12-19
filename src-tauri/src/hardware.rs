@@ -660,6 +660,122 @@ mod memory_tests {
     }
 }
 
+/// Physical CPU topology for thread sizing on homogeneous and hybrid CPUs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuTopology {
+    pub physical_cores: usize,
+    /// Recommended thread count for single-token decode (excludes slow LP-E
+    /// barrier stragglers on hybrid Intel/AMD CPUs).
+    pub fast_decode_cores: usize,
+}
+
+/// Pure hybrid-CPU decode thread selector from per-physical-core efficiency
+/// classes (higher = faster P-core, lower = E-core / LP-E core).
+pub(crate) fn choose_decode_threads_from_classes(classes: &[u8]) -> usize {
+    let total = classes.len();
+    if total == 0 {
+        return 4;
+    }
+    let fallback = if total >= 4 { total - 1 } else { total.max(1) };
+    let mut distinct: Vec<u8> = classes.to_vec();
+    distinct.sort_unstable();
+    distinct.dedup();
+    if distinct.len() <= 1 {
+        return fallback;
+    }
+    if distinct.len() >= 3 {
+        // Drop the slowest tier (LP-E cores on Intel Core Ultra Series 1/2/3).
+        let slowest = distinct[0];
+        let without_lpe = classes.iter().filter(|&&c| c > slowest).count();
+        return without_lpe.max(1).min(fallback.max(without_lpe));
+    }
+    // Exactly 2 tiers (P-cores + E-cores).
+    let fastest = *distinct.last().unwrap_or(&0);
+    let p_cores = classes.iter().filter(|&&c| c == fastest).count();
+    if p_cores >= 6 {
+        p_cores
+    } else {
+        fallback
+    }
+}
+
+#[cfg(windows)]
+fn query_windows_core_efficiency_classes() -> Option<Vec<u8>> {
+    use windows::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformationEx, RelationProcessorCore,
+        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    };
+
+    let mut len: u32 = 0;
+    let _ = unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut len) };
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; len as usize];
+    let ok = unsafe {
+        GetLogicalProcessorInformationEx(
+            RelationProcessorCore,
+            Some(buf.as_mut_ptr().cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()),
+            &mut len,
+        )
+    };
+    if ok.is_err() {
+        return None;
+    }
+    let mut classes = Vec::new();
+    let mut offset = 0usize;
+    let total_len = (len as usize).min(buf.len());
+    while offset + std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>() <= total_len {
+        let info = unsafe {
+            &*(buf.as_ptr().add(offset).cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>())
+        };
+        if info.Size == 0 {
+            break;
+        }
+        if info.Relationship == RelationProcessorCore {
+            let eff = unsafe { info.Anonymous.Processor.EfficiencyClass };
+            classes.push(eff);
+        }
+        offset = offset.saturating_add(info.Size as usize);
+    }
+    (!classes.is_empty()).then_some(classes)
+}
+
+#[cfg(not(windows))]
+fn query_windows_core_efficiency_classes() -> Option<Vec<u8>> {
+    None
+}
+
+/// Cached physical CPU topology (queried once per process).
+pub fn cpu_core_topology() -> CpuTopology {
+    static TOPOLOGY: OnceLock<CpuTopology> = OnceLock::new();
+    *TOPOLOGY.get_or_init(|| {
+        if let Some(classes) = query_windows_core_efficiency_classes() {
+            let physical_cores = classes.len();
+            let fast_decode_cores = choose_decode_threads_from_classes(&classes);
+            log::info!(
+                "CPU topology: {physical_cores} physical cores, {fast_decode_cores} fast decode threads (classes={classes:?})"
+            );
+            return CpuTopology {
+                physical_cores,
+                fast_decode_cores,
+            };
+        }
+        let mut sys = System::new();
+        sys.refresh_cpu();
+        let physical_cores = sys.physical_core_count().unwrap_or(4).max(1);
+        let fast_decode_cores = if physical_cores >= 4 {
+            physical_cores - 1
+        } else {
+            physical_cores
+        };
+        CpuTopology {
+            physical_cores,
+            fast_decode_cores,
+        }
+    })
+}
+
 pub fn detect() -> HardwareInfo {
     let mut sys = System::new_all();
     sys.refresh_memory();
@@ -935,6 +1051,25 @@ mod tests {
         assert!(machine_ram_gb(14 * BYTES_PER_GIB) >= 14);
         #[cfg(windows)]
         assert_eq!(machine_ram_gb(0), normalize_total_ram_gb(installed_memory_bytes().expect("installed memory")));
+    }
+
+    #[test]
+    fn hybrid_cpu_decode_threads_skip_lpe_stragglers() {
+        assert_eq!(choose_decode_threads_from_classes(&[0, 0]), 2);
+        assert_eq!(choose_decode_threads_from_classes(&[0, 0, 0, 0]), 3);
+        assert_eq!(choose_decode_threads_from_classes(&[0; 8]), 7);
+        assert_eq!(
+            choose_decode_threads_from_classes(&[2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]),
+            10
+        );
+        assert_eq!(
+            choose_decode_threads_from_classes(&[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            6
+        );
+        assert_eq!(
+            choose_decode_threads_from_classes(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            9
+        );
     }
 
     #[test]

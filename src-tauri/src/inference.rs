@@ -1391,9 +1391,10 @@ pub(crate) fn default_threads() -> i32 {
 }
 
 /// Decode thread count (single-token matmul is memory-bandwidth bound and stalls
-/// on slow LP-E barrier stragglers on hybrid Intel CPUs; overridable via
-/// `GREENCUBE_DECODE_THREADS` or `GREENCUBE_THREADS` for sweeps).
-fn decode_threads(physical_cores: usize) -> i32 {
+/// on slow LP-E barrier stragglers on hybrid Intel/AMD CPUs; uses hardware
+/// topology `fast_decode_cores`, overridable via `GREENCUBE_DECODE_THREADS` or
+/// `GREENCUBE_THREADS` for sweeps).
+fn decode_threads(topology: crate::hardware::CpuTopology) -> i32 {
     if let Some(n) = std::env::var("GREENCUBE_DECODE_THREADS")
         .or_else(|_| std::env::var("GREENCUBE_THREADS"))
         .ok()
@@ -1402,10 +1403,10 @@ fn decode_threads(physical_cores: usize) -> i32 {
     {
         return n;
     }
-    inference_threads(physical_cores) as i32
+    topology.fast_decode_cores as i32
 }
 
-fn batch_threads(physical_cores: usize) -> i32 {
+fn batch_threads(topology: crate::hardware::CpuTopology) -> i32 {
     if let Some(n) = std::env::var("GREENCUBE_THREADS")
         .ok()
         .and_then(|v| v.trim().parse::<i32>().ok())
@@ -1413,7 +1414,7 @@ fn batch_threads(physical_cores: usize) -> i32 {
     {
         return n;
     }
-    inference_threads(physical_cores) as i32
+    inference_threads(topology.physical_cores) as i32
 }
 
 /// The window (tokens) of the last context made for an answer, 0 before the first. What the app sizes
@@ -1573,11 +1574,9 @@ fn build_ctx_params_inner(n_ctx: u32, quantized_kv: bool, commit_hysteresis: boo
 /// cache type and attention, exactly as the engine will answer with them. Also what
 /// `runtime` measures a window's memory with, so the measurement matches the answer.
 pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContextParams {
-    let mut sys = sysinfo::System::new();
-    sys.refresh_cpu();
-    let physical = sys.physical_core_count().unwrap_or(4);
-    let n_threads = decode_threads(physical);
-    let n_threads_batch = batch_threads(physical);
+    let topology = crate::hardware::cpu_core_topology();
+    let n_threads = decode_threads(topology);
+    let n_threads_batch = batch_threads(topology);
     let safe_ctx = window;
     let mut params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(safe_ctx))
