@@ -231,11 +231,27 @@ enum MtpPlacement {
     Skip,
 }
 
-fn decide_mtp_placement(target_on_gpu: bool, ladder_allows_gpu_mtp: bool) -> MtpPlacement {
-    match (target_on_gpu, ladder_allows_gpu_mtp) {
-        (true, true) => MtpPlacement::Gpu,
-        (true, false) => MtpPlacement::Skip,
-        (false, _) => MtpPlacement::Cpu,
+fn mtp_explicitly_requested() -> bool {
+    std::env::var("GREENCUBE_MTP")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+}
+
+fn decide_mtp_placement(
+    target_on_gpu: bool,
+    ladder_allows_gpu_mtp: bool,
+    explicit_cpu_mtp: bool,
+) -> MtpPlacement {
+    match (target_on_gpu, ladder_allows_gpu_mtp, explicit_cpu_mtp) {
+        (true, true, _) => MtpPlacement::Gpu,
+        (true, false, _) => MtpPlacement::Skip,
+        // On CPU, batch verification is compute-bound rather than memory-bandwidth
+        // free: 3-run medians on Core Ultra 5 125U (Clang-cl AVX-VNNI, 19 Dec)
+        // measured n_max=2 at -11.1% on Cube 4B (11.00 vs 12.38 tok/s) and -8.5%
+        // on Cube 2B (20.51 vs 22.41 tok/s), n_max=3 break-even (1.003x), and
+        // n_max=5 at -25.2%. Skip MTP on CPU by default to save RAM, load time,
+        // and decode speed; keep GREENCUBE_MTP=1 for manual experiments.
+        (false, _, true) => MtpPlacement::Cpu,
+        (false, _, false) => MtpPlacement::Skip,
     }
 }
 
@@ -254,11 +270,15 @@ pub fn load_mtp_companion(
         return;
     };
     let draft_str = draft_path.to_string_lossy();
-    let placement = decide_mtp_placement(use_gpu, crate::runtime::gpu_mtp_allowed());
+    let placement = decide_mtp_placement(
+        use_gpu,
+        crate::runtime::gpu_mtp_allowed(),
+        mtp_explicitly_requested(),
+    );
     let loaded: Option<(LlamaModel, bool)> = match placement {
         MtpPlacement::Skip => {
             log::info!(
-                "Skipping MTP speculative drafter ({}; keeping tight VRAM for target layers & KV cache and avoiding cross-device CPU↔GPU sync)",
+                "Skipping MTP speculative drafter (target_on_gpu={use_gpu}, rung={})",
                 crate::runtime::fit_rung().label()
             );
             return;
@@ -4658,12 +4678,14 @@ mod tests {
             8_192,
             40,
         ));
-        // MTP placement gate honours the ladder's gpu_mtp_allowed decision and
-        // skips cross-device CPU MTP when the target model runs on GPU.
-        assert_eq!(decide_mtp_placement(true, true), MtpPlacement::Gpu);
-        assert_eq!(decide_mtp_placement(true, false), MtpPlacement::Skip);
-        assert_eq!(decide_mtp_placement(false, true), MtpPlacement::Cpu);
-        assert_eq!(decide_mtp_placement(false, false), MtpPlacement::Cpu);
+        // MTP placement gate honours the ladder's gpu_mtp_allowed decision,
+        // skips cross-device CPU MTP when target is on GPU, and skips CPU MTP
+        // by default unless explicitly opted in via GREENCUBE_MTP=1.
+        assert_eq!(decide_mtp_placement(true, true, false), MtpPlacement::Gpu);
+        assert_eq!(decide_mtp_placement(true, false, false), MtpPlacement::Skip);
+        assert_eq!(decide_mtp_placement(false, true, false), MtpPlacement::Skip);
+        assert_eq!(decide_mtp_placement(false, false, false), MtpPlacement::Skip);
+        assert_eq!(decide_mtp_placement(false, false, true), MtpPlacement::Cpu);
     }
 
     #[test]
