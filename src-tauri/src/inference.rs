@@ -1732,19 +1732,46 @@ fn is_processor_only_context() -> bool {
 /// - Integrated graphics or non-NVIDIA Vulkan (AMD/Intel): Flash Attention OFF
 ///   (avoids Intel iGPU E4B hangs and wins +16-60% on AMD Vulkan).
 /// - NVIDIA on Vulkan: leave llama.cpp's default (needed for large contexts on 5 GB cards).
+/// Decide the flash attention policy for a 16-bit KV cache:
+/// - `Some(1)`: Force Flash Attention ON (CUDA on GPU).
+/// - `Some(0)`: Force Flash Attention OFF (running on integrated GPU or non-NVIDIA Vulkan,
+///   where Intel iGPU can hang on E4B and AMD Vulkan gains +16-60% without FA).
+/// - `None`: Leave llama.cpp's default (CPU runs and NVIDIA Vulkan; keeps FA auto-enabled
+///   on CPU even on laptops that have an integrated GPU, which gave +13.6% real-chat prefill
+///   and +4.2% decode on Cube 2B on Core Ultra 5 125U, 19 Dec 3-run medians).
+fn f16_flash_attention_policy(
+    is_cuda: bool,
+    is_processor_only: bool,
+    is_integrated_gpu: bool,
+    is_vulkan_build: bool,
+    has_nvidia: bool,
+) -> Option<i32> {
+    if is_processor_only {
+        return None;
+    }
+    if is_cuda {
+        return Some(1);
+    }
+    let is_amd_or_intel_vulkan = is_integrated_gpu || (is_vulkan_build && !has_nvidia);
+    if is_amd_or_intel_vulkan {
+        Some(0)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn f16_cache_attention(params: LlamaContextParams) -> LlamaContextParams {
     let is_cuda = crate::engine_backends::gpu_engine() == Some(crate::engine_backends::GpuEngine::Cuda);
-    let is_amd_or_intel_vulkan = graphics_is_integrated()
-        || (cfg!(feature = "vulkan")
-            && !is_cuda
-            && !crate::hardware::nvidia_adapter_present()
-            && !is_processor_only_context());
-    let params = if is_cuda {
-        params.with_flash_attention_policy(1)
-    } else if is_amd_or_intel_vulkan {
-        params.with_flash_attention_policy(0)
-    } else {
-        params
+    let policy = f16_flash_attention_policy(
+        is_cuda,
+        is_processor_only_context(),
+        graphics_is_integrated(),
+        cfg!(feature = "vulkan"),
+        crate::hardware::nvidia_adapter_present(),
+    );
+    let params = match policy {
+        Some(p) => params.with_flash_attention_policy(p),
+        None => params,
     };
     measuring_flash_attention(on_processor_only(params))
 }
@@ -4637,6 +4664,20 @@ mod tests {
         assert_eq!(decide_mtp_placement(true, false), MtpPlacement::Skip);
         assert_eq!(decide_mtp_placement(false, true), MtpPlacement::Cpu);
         assert_eq!(decide_mtp_placement(false, false), MtpPlacement::Cpu);
+    }
+
+    #[test]
+    fn f16_flash_attention_stays_default_on_cpu_for_igpu_laptops() {
+        // Integrated GPU laptop running on CPU must NOT disable flash attention.
+        assert_eq!(f16_flash_attention_policy(false, true, true, true, false), None);
+        // Same laptop running ON the integrated GPU still disables flash attention.
+        assert_eq!(f16_flash_attention_policy(false, false, true, true, false), Some(0));
+        // Discrete AMD Vulkan on GPU disables flash attention; on CPU leaves default.
+        assert_eq!(f16_flash_attention_policy(false, false, false, true, false), Some(0));
+        assert_eq!(f16_flash_attention_policy(false, true, false, true, false), None);
+        // CUDA on GPU forces flash attention ON; NVIDIA Vulkan leaves default.
+        assert_eq!(f16_flash_attention_policy(true, false, false, true, true), Some(1));
+        assert_eq!(f16_flash_attention_policy(false, false, false, true, true), None);
     }
 
     /// F16 fallback after Q8_0 failure must halve the window (~same memory
