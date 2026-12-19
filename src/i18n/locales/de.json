@@ -1604,5 +1604,18 @@
   "Talk instead of typing": "Sprechen statt tippen",
   "Read aloud": "Vorlesen",
   "Stop reading": "Vorlesen beenden",
-  "Bring your own": "Eigenen verwenden"
+  "Bring your own": "Eigenen verwenden",
+  "Context window": "Kontextfenster",
+  "on this PC": "auf diesem PC",
+  "Compacting…": "Wird komprimiert…",
+  "Compacting earlier messages": "Ältere Nachrichten werden komprimiert",
+  "Compacting earlier messages…": "Ältere Nachrichten werden komprimiert…",
+  "Compact chat now": "Chat jetzt komprimieren",
+  "Available after a few turns in this chat.": "Nach ein paar Nachrichten verfügbar.",
+  "{used} / {limit} tokens": "{used} / {limit} Tokens",
+  "Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%": "Kontextfenster: {pct}% ({used} / {limit} Tokens) · Auto-Komprimierung bei {threshold}%",
+  "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.": "Passt sich automatisch dem freien RAM auf diesem PC an. Ab {threshold}% werden ältere Nachrichten automatisch komprimiert, damit der Verlauf erhalten bleibt.",
+  "Earlier {count} messages compacted into memory": "{count} ältere Nachrichten im Gedächtnis komprimiert",
+  "Compacted {count} earlier messages so I keep remembering this chat.": "{count} ältere Nachrichten komprimiert, damit ich mich weiter an diesen Chat erinnere.",
+  "Chat compacted — {count} earlier messages folded into memory.": "Chat komprimiert — {count} ältere Nachrichten zusammengefasst."
 }

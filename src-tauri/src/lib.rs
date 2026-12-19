@@ -73,6 +73,7 @@ pub mod caldav;
 pub mod carddav;
 pub mod channel_agents;
 pub mod code_check;
+pub mod compaction;
 pub mod code_edit;
 pub mod code_smoke;
 pub mod page_server;
@@ -756,6 +757,8 @@ pub fn run() {
             commands::load_conversation,
             commands::remove_messages_from_user_turn,
             commands::get_conversation_summary,
+            commands::get_conversation_context_status,
+            commands::compact_conversation,
             commands::get_conversation_preview,
             commands::get_conversation_folder,
             commands::update_conversation_folder,

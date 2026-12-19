@@ -27,6 +27,7 @@ import {
   MessageCircle,
 } from "lucide-react";
 import Composer from "./Composer";
+import { ContextMeter, type ConversationContextStatus } from "./ContextMeter";
 import ModelPicker from "./ModelPicker";
 import OnlineModeToggle from "./OnlineModeToggle";
 // Aliased twice over: this file already has a local `ModelStatus` COMPONENT
@@ -7447,24 +7448,29 @@ function ContextWarning({
 function LongChatWarning({
   messages,
   contextSize,
+  contextStatus,
   onNewChat,
 }: {
   messages: Message[];
   contextSize: number;
+  contextStatus?: ConversationContextStatus | null;
   onNewChat?: () => void;
 }) {
   if (contextSize === 0 || messages.length < 4) return null;
 
-  // Counted as the engine reads it: a past card or page is a one-line note there, so a
-  // chat of two 17,000-character pages said "Long chat" after two messages (robot, 2026-11-03).
-  const asTheEngineReadsIt = (content: string) =>
-    content.replace(/<greencube_(webpage|artifact)\b[\s\S]*?<\/greencube_\1>/g, "[card]");
-  const chars = messages.reduce((sum, m) => sum + asTheEngineReadsIt(m.content).length, 0);
-  const estimated = Math.ceil(chars / CHARS_PER_TOKEN);
-  // The chat keeps going forever — older turns are summarized automatically, so
-  // this isn't an error, just a gentle nudge. Hold it until the window is nearly
-  // full (was 55%, which nagged after ~10 short messages for no real reason).
-  if (estimated < contextSize * 0.9) return null;
+  // Prefer the backend's live post-compaction status so a freshly compacted chat
+  // doesn't falsely show a "long chat" nudge from old folded-away turns.
+  if (contextStatus && contextStatus.context_window > 0) {
+    if (contextStatus.fill_percent < 92) return null;
+  } else {
+    // Counted as the engine reads it: a past card or page is a one-line note there, so a
+    // chat of two 17,000-character pages said "Long chat" after two messages (robot, 2026-11-03).
+    const asTheEngineReadsIt = (content: string) =>
+      content.replace(/<greencube_(webpage|artifact)\b[\s\S]*?<\/greencube_\1>/g, "[card]");
+    const chars = messages.reduce((sum, m) => sum + asTheEngineReadsIt(m.content).length, 0);
+    const estimated = Math.ceil(chars / CHARS_PER_TOKEN);
+    if (estimated < contextSize * 0.9) return null;
+  }
 
   // Quiet, borderless, centred — a whisper, not an alert.
   return (
@@ -8393,6 +8399,11 @@ export default function MainArea({
     detail: string;
   } | null>(null);
   const [contextSize, setContextSize] = useState(0);
+  const [contextStatus, setContextStatus] = useState<ConversationContextStatus | null>(null);
+  const [compactingChat, setCompactingChat] = useState(false);
+  const [compactError, setCompactError] = useState<string | null>(null);
+  const [compactNotice, setCompactNotice] = useState<string | null>(null);
+  const compactNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [isDragActive, setIsDragActive] = useState(false);
   const [largeFileWarnDismissed, setLargeFileWarnDismissed] = useState(
     () => localStorage.getItem(LARGE_FILE_WARN_KEY) === "1"
@@ -8547,6 +8558,90 @@ export default function MainArea({
         })
       : skippedImagesNotice;
   const attachDisabled = streaming || isPreparingSend || bgIsGenerating;
+
+  const refreshContextStatus = useCallback(() => {
+    invoke<ConversationContextStatus>("get_conversation_context_status", {
+      conversationId: conversationId ?? null,
+    })
+      .then((status) => {
+        setContextStatus(status);
+        if (status.context_window > 0) {
+          setContextSize(status.context_window);
+        }
+      })
+      .catch(() => {});
+  }, [conversationId]);
+
+  useEffect(() => {
+    setCompactError(null);
+    refreshContextStatus();
+  }, [refreshContextStatus, messages.length, selectedModelId, streaming]);
+
+  useEffect(() => {
+    const onFocus = () => refreshContextStatus();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshContextStatus]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen<{
+      conversation_id: string;
+      automatic: boolean;
+      compacted_messages: number;
+      status: ConversationContextStatus;
+    }>("chat-compacted", (event) => {
+      if (conversationId && event.payload.conversation_id !== conversationId) return;
+      setContextStatus(event.payload.status);
+      if (event.payload.status.context_window > 0) {
+        setContextSize(event.payload.status.context_window);
+      }
+      const notice = event.payload.automatic
+        ? t("Compacted {count} earlier messages so I keep remembering this chat.", {
+            count: event.payload.compacted_messages,
+          })
+        : t("Chat compacted — {count} earlier messages folded into memory.", {
+            count: event.payload.compacted_messages,
+          });
+      setCompactNotice(notice);
+      clearTimeout(compactNoticeTimerRef.current);
+      compactNoticeTimerRef.current = setTimeout(() => setCompactNotice(null), 6000);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+      clearTimeout(compactNoticeTimerRef.current);
+    };
+  }, [conversationId]);
+
+  const handleCompactConversation = useCallback(async () => {
+    if (!conversationId || compactingChat || streaming || remoteGenerating || agentRunning) return;
+    setCompactingChat(true);
+    setCompactError(null);
+    try {
+      const updated = await invoke<ConversationContextStatus>("compact_conversation", {
+        conversationId,
+      });
+      setContextStatus(updated);
+      if (updated.context_window > 0) {
+        setContextSize(updated.context_window);
+      }
+    } catch (err) {
+      setCompactError(String(err).replace(/^Error:\s*/, ""));
+    } finally {
+      setCompactingChat(false);
+    }
+  }, [conversationId, compactingChat, streaming, remoteGenerating, agentRunning]);
+
+  const draftTokens =
+    inputValue.length > 0 || attachedFiles.length > 0
+      ? Math.ceil(
+          (inputValue.length +
+            attachedFiles.reduce((sum, f) => sum + (f.isImage ? 0 : f.content.length), 0)) /
+            CHARS_PER_TOKEN
+        )
+      : 0;
 
   // Fetch the initial model name and keep it updated as models swap.
   useEffect(() => {
@@ -11792,8 +11887,14 @@ export default function MainArea({
             <LongChatWarning
               messages={messages}
               contextSize={contextSize}
+              contextStatus={contextStatus}
               onNewChat={onNewChat}
             />
+            {compactNotice && (
+              <div className="mx-auto text-center text-[11px] text-ink-soft bg-[var(--surface-sunken)] border border-[var(--hairline)] rounded-full px-3.5 py-1">
+                {compactNotice}
+              </div>
+            )}
             {attachmentStatus && (
               <div className="text-[11px] rounded-full px-4 py-1.5 bg-[var(--surface-sunken)] border border-[var(--hairline)] text-ink-soft text-center">
                 {attachmentStatus}
@@ -11900,6 +12001,17 @@ export default function MainArea({
                   onSelect={handleSelectModel}
                   disabled={agentRunning}
                   onManage={() => onOpenSetup?.("models")}
+                />
+              }
+              trailingActions={
+                <ContextMeter
+                  status={contextStatus}
+                  fallbackContextSize={contextSize}
+                  draftTokens={draftTokens}
+                  compacting={compactingChat}
+                  disabled={streaming || remoteGenerating || agentRunning || bgIsGenerating}
+                  compactError={compactError}
+                  onCompact={conversationId ? () => void handleCompactConversation() : undefined}
                 />
               }
             />
@@ -12183,6 +12295,17 @@ export default function MainArea({
                 onSelect={handleSelectModel}
                 disabled={agentRunning}
                 onManage={() => onOpenSetup?.("models")}
+              />
+            }
+            trailingActions={
+              <ContextMeter
+                status={contextStatus}
+                fallbackContextSize={contextSize}
+                draftTokens={draftTokens}
+                compacting={compactingChat}
+                disabled={streaming || agentRunning || bgIsGenerating}
+                compactError={compactError}
+                onCompact={conversationId ? () => void handleCompactConversation() : undefined}
               />
             }
           />
