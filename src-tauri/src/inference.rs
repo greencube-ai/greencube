@@ -1619,7 +1619,7 @@ pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContext
 /// offload"), and Gemma 4 E2B and E4B answered "<pad><pad>..." on every message, on the old and the new llama.cpp (Intel
 /// graphics, 10 Dec). Disable op_offload whenever the resident model is on CPU OR a benchmark CPU-only copy is active.
 pub(crate) fn on_processor_only(params: LlamaContextParams) -> LlamaContextParams {
-    if is_processor_only_context() {
+    if is_processor_only_context() && !crate::runtime::cpu_op_offload_enabled() {
         params.with_op_offload(false)
     } else {
         params

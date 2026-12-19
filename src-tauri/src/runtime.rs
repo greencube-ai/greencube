@@ -1785,28 +1785,37 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
     *RAM_COST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cost);
 }
 
+/// Whether CPU-only mode allows llama.cpp to offload large prompt batches onto
+/// an integrated/discrete GPU via the Vulkan host buffer (`op_offload = true`).
+/// Off by default (Gemma 4 previously emitted `<pad>` under Intel iGPU op
+/// offload on 10 Dec); set `GREENCUBE_CPU_OP_OFFLOAD=1` for A/B tests.
+pub(crate) fn cpu_op_offload_enabled() -> bool {
+    std::env::var("GREENCUBE_CPU_OP_OFFLOAD")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+}
+
+/// Whether a CPU-only load should keep weights in plain system RAM (`no_host = true`)
+/// so llama.cpp activates `CPU_REPACK` (8x8 AVX2/AVX-VNNI SIMD repacking).
+///
+/// Previously `load_on_cpu` passed `with_no_host(false)` (placing weights in
+/// `Vulkan_Host`, which skips `CPU_REPACK`) while `inference::on_processor_only`
+/// set `with_op_offload(false)` (preventing Vulkan from helping with prompt
+/// batches). Keep `plain_memory = true` whenever op-offload is disabled or the
+/// model would fill shared graphics memory.
+fn cpu_plain_memory(op_offload_enabled: bool, fills_shared: bool) -> bool {
+    fills_shared || !op_offload_enabled
+}
+
 /// Every layer on the processor, and say so out loud. `resident`: this is the
 /// engine that will answer, so the split is recorded; a measurement copy
 /// records nothing.
-///
-/// `default()` is not a promise of zero GPU layers — it is whatever llama.cpp
-/// defaults to for how this binary was built, and this binary is built with
-/// Vulkan. On a customer's laptop the Vulkan load failed and then this "CPU
-/// fallback" failed with the identical error, which is what all three attempts
-/// doing the same thing looks like. A fallback has to actually differ from the
-/// thing it is falling back from.
-///
-/// `plain_memory`: llama.cpp otherwise keeps a processor engine in memory shared
-/// with the graphics chip (9 GB for Mellum 2 on 16 GB) and lets the chip read long
-/// prompts from it. That sharing is worth keeping for an engine that fits: E4B read
-/// 88 tok/s with it and 17 without (robot, 2026-10-31). Only an engine that would
-/// fill the chip's memory gives it up, and then the chip stays out of it entirely.
-fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, plain_memory: bool) -> Result<LoadedLlama> {
+fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills_shared: bool) -> Result<LoadedLlama> {
     let private_before_load = if resident { process_private_bytes() } else { None };
+    let plain_memory = cpu_plain_memory(cpu_op_offload_enabled(), fills_shared);
     let cpu_params = LlamaModelParams::default().with_n_gpu_layers(0).with_no_host(plain_memory);
     match LlamaModel::load_from_file(&backend, path, &cpu_params) {
         Ok(model) => {
-            log::info!("Loaded model on CPU");
+            log::info!("Loaded model on CPU (no_host={plain_memory})");
             if resident {
                 reset_fit_state(false);
                 remember_gpu_layers((0, model.n_layer()));
@@ -2729,7 +2738,7 @@ mod tests {
 
 #[cfg(test)]
 mod launch_memory_tests {
-    use super::{fills_shared_graphics, too_big_to_load_unasked};
+    use super::{cpu_plain_memory, fills_shared_graphics, too_big_to_load_unasked};
     const GB: u64 = 1024 * 1024 * 1024;
 
     #[test]
@@ -2739,6 +2748,14 @@ mod launch_memory_tests {
         assert!(!fills_shared_graphics(5 * GB, SHARED));
         assert!(!fills_shared_graphics(8_071_293_600, 18 * GB));
         assert!(!fills_shared_graphics(8_071_293_600, 0));
+    }
+
+    #[test]
+    fn cpu_load_enables_cpu_repack_whenever_op_offload_is_off() {
+        assert!(cpu_plain_memory(false, false));
+        assert!(cpu_plain_memory(false, true));
+        assert!(!cpu_plain_memory(true, false));
+        assert!(cpu_plain_memory(true, true));
     }
 
     #[test]
