@@ -53214,6 +53214,12 @@ pub struct HardwareProfile {
     /// no models itself, so setup always follows the recommender.
     pub fast_engine_id: String,
     pub full_engine_id: String,
+    /// Best Everyday (Chat/Vision/Study) and Coding models fitted to this PC,
+    /// plus machine class and optional fast CPU MoE for the choosing ladder.
+    pub everyday_model_id: String,
+    pub coding_model_id: String,
+    pub machine_class: String,
+    pub cpu_fast_moe_id: Option<String>,
 }
 
 /// Returns which models are available and where they live on disk.
@@ -53266,6 +53272,18 @@ pub fn get_hardware_profile() -> HardwareProfile {
         should_choose_engine: models::machine_should_choose_engine(hw.total_ram_gb, hw.gpu_vram_gb),
         fast_engine_id: models::FAST_ENGINE_ID.to_string(),
         full_engine_id: models::FULL_ENGINE_ID.to_string(),
+        everyday_model_id: hw.selected_model.id.to_string(),
+        coding_model_id: hardware::select_coding_model_for_hardware(hw.total_ram_gb, hw.gpu_vram_gb)
+            .id
+            .to_string(),
+        machine_class: hardware::machine_class(hw.total_ram_gb, hw.gpu_vram_gb, hw.cpu_threads)
+            .to_string(),
+        cpu_fast_moe_id: hardware::select_cpu_fast_moe_for_hardware(
+            hw.total_ram_gb,
+            hw.gpu_vram_gb,
+            hw.cpu_threads,
+        )
+        .map(|m| m.id.to_string()),
     }
 }
 

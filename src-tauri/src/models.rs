@@ -986,7 +986,7 @@ pub fn model_available_on_cdn(model_id: &str) -> bool {
     // allowance running out.
     !matches!(
         model_id,
-        "qwen3.5-4b" | "qwen25-vl-3b-action" | "qwen25-vl-7b-action"
+        "qwen25-vl-3b-action" | "qwen25-vl-7b-action"
     )
 }
 
@@ -1127,6 +1127,43 @@ pub fn recommended_model_for_hw(total_ram_gb: u64, gpu_vram_gb: u64) -> &'static
 
 pub fn recommended_model(total_ram_gb: u64) -> &'static ModelEntry {
     recommended_model_for_hw(total_ram_gb, 0)
+}
+
+/// Best coding-focused model for a machine's RAM and effective GPU VRAM.
+/// Powers onboarding's "Everyday vs. Mostly Code" two-choice picker so coding
+/// users get Qwen3.5 4B on laptops / 6 GB GPUs, Qwen3.5 9B on 8–12 GB GPUs,
+/// and Qwen 4 35B MoE on 16+ GB GPUs (always downloadable via CDN or HF fallback).
+pub fn recommended_coding_model_for_hw(total_ram_gb: u64, effective_vram_gb: u64) -> &'static ModelEntry {
+    let preferred_id = if effective_vram_gb >= 16 && total_ram_gb >= 16 {
+        "qwen4-35b-a3b"
+    } else if effective_vram_gb >= 7 && total_ram_gb >= 12 {
+        // effective_vram_gb(8) == 7 (1 GB WDDM headroom on 8 GB cards), so >= 7
+        // catches 8 GB, 10 GB, and 12 GB GPUs cleanly.
+        "qwen3.5-9b"
+    } else {
+        "qwen3.5-4b"
+    };
+    MODELS
+        .iter()
+        .find(|m| m.id == preferred_id && model_available_on_cdn(m.id))
+        .unwrap_or_else(|| recommended_model_for_hw(total_ram_gb, effective_vram_gb))
+}
+
+/// Fast CPU-friendly MoE alternative surfaced on the choosing ladder for modern
+/// multi-core CPU-only laptops (12+ GB RAM, >= 8 CPU threads, < 6 GB dedicated
+/// VRAM). LFM2.5 8B-A1B activates ~1B parameters per token and runs roughly 2x
+/// faster than dense 4B models on modern AVX2/AVX-VNNI CPUs.
+pub fn cpu_fast_moe_for_hw(
+    total_ram_gb: u64,
+    effective_vram_gb: u64,
+    cpu_threads: u64,
+) -> Option<&'static ModelEntry> {
+    if effective_vram_gb >= 6 || total_ram_gb < 12 || cpu_threads < 8 {
+        return None;
+    }
+    MODELS
+        .iter()
+        .find(|m| m.id == "lfm2.5-8b-a1b" && model_available_on_cdn(m.id))
 }
 
 pub fn fallback_models(total_ram_gb: u64) -> Vec<&'static ModelEntry> {
@@ -2139,7 +2176,7 @@ mod tests {
     #[test]
     fn production_catalog_hides_missing_cdn_artifacts() {
         let statuses = build_model_statuses(Some("gemma4-e4b"));
-        for unavailable in ["qwen3.5-4b", "qwen25-vl-3b-action", "qwen25-vl-7b-action"] {
+        for unavailable in ["qwen25-vl-3b-action", "qwen25-vl-7b-action"] {
             if installed_path(MODELS.iter().find(|model| model.id == unavailable).unwrap())
                 .is_none()
             {
@@ -2147,7 +2184,28 @@ mod tests {
             }
         }
         assert!(statuses.iter().any(|status| status.id == "gemma4-e4b"));
+        assert!(statuses.iter().any(|status| status.id == "qwen3.5-4b"));
         assert!(statuses.iter().any(|status| status.id == "llama3.2-3b"));
+    }
+
+    #[test]
+    fn coding_and_cpu_moe_recommendations_match_hardware_tiers() {
+        // Laptops & 6 GB GPUs -> Qwen3.5 4B for coding
+        assert_eq!(recommended_coding_model_for_hw(8, 0).id, "qwen3.5-4b");
+        assert_eq!(recommended_coding_model_for_hw(16, 0).id, "qwen3.5-4b");
+        assert_eq!(recommended_coding_model_for_hw(16, 5).id, "qwen3.5-4b");
+        // 8 GB (effective 7) & 12 GB GPUs -> Qwen3.5 9B for coding
+        assert_eq!(recommended_coding_model_for_hw(16, 7).id, "qwen3.5-9b");
+        assert_eq!(recommended_coding_model_for_hw(32, 12).id, "qwen3.5-9b");
+        // 16 GB & 24 GB GPUs -> Qwen 4 35B MoE for coding
+        assert_eq!(recommended_coding_model_for_hw(32, 16).id, "qwen4-35b-a3b");
+        assert_eq!(recommended_coding_model_for_hw(64, 24).id, "qwen4-35b-a3b");
+
+        // Fast CPU MoE only surfaced on modern multi-core CPU-only PCs (12+ GB RAM, >= 8 threads)
+        assert_eq!(cpu_fast_moe_for_hw(16, 0, 14).map(|m| m.id), Some("lfm2.5-8b-a1b"));
+        assert_eq!(cpu_fast_moe_for_hw(8, 0, 14).map(|m| m.id), None);
+        assert_eq!(cpu_fast_moe_for_hw(16, 0, 4).map(|m| m.id), None);
+        assert_eq!(cpu_fast_moe_for_hw(16, 8, 16).map(|m| m.id), None);
     }
 
     #[test]

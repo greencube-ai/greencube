@@ -89,14 +89,44 @@ pub fn select_model_for_hardware(
     is_laptop_likely: bool,
     _on_battery_power: bool,
 ) -> &'static ModelEntry {
-    // The old thin-laptop downshift (battery + few threads -> one model
-    // lighter) is gone: with the universal E4B default, its only effect was
-    // demoting the chosen engine to LFM — contradicting the product decision
-    // that E4B is the engine for everyone (slower hardware just runs it
-    // slower, and the UX shows honest progress). Parameters kept for
-    // call-site stability.
     let _ = (cpu_threads, is_laptop_likely);
     models::recommended_model_for_hw(total_ram_gb, effective_gpu_vram_gb(gpu_vram_gb))
+}
+
+pub fn select_coding_model_for_hardware(
+    total_ram_gb: u64,
+    gpu_vram_gb: u64,
+) -> &'static ModelEntry {
+    models::recommended_coding_model_for_hw(total_ram_gb, effective_gpu_vram_gb(gpu_vram_gb))
+}
+
+pub fn select_cpu_fast_moe_for_hardware(
+    total_ram_gb: u64,
+    gpu_vram_gb: u64,
+    cpu_threads: u64,
+) -> Option<&'static ModelEntry> {
+    models::cpu_fast_moe_for_hw(total_ram_gb, effective_gpu_vram_gb(gpu_vram_gb), cpu_threads)
+}
+
+/// Plain machine-class bucket derived from RAM, effective VRAM, and CPU threads
+/// so the choosing ladder and onboarding can tailor defaults cleanly.
+pub fn machine_class(total_ram_gb: u64, gpu_vram_gb: u64, cpu_threads: u64) -> &'static str {
+    let eff_vram = effective_gpu_vram_gb(gpu_vram_gb);
+    if eff_vram >= 20 {
+        "gpu_20gb_plus"
+    } else if eff_vram >= 16 {
+        "gpu_16gb"
+    } else if eff_vram >= 12 {
+        "gpu_12gb"
+    } else if eff_vram >= 7 {
+        "gpu_8gb"
+    } else if eff_vram >= 5 {
+        "gpu_6gb"
+    } else if total_ram_gb >= 12 && cpu_threads >= 8 {
+        "modern_cpu"
+    } else {
+        "light_laptop"
+    }
 }
 
 fn effective_gpu_vram_gb(gpu_vram_gb: u64) -> u64 {
@@ -1089,6 +1119,23 @@ mod tests {
             assert_eq!(effective_gpu_vram_gb(24), 24);
             assert_eq!(select_model_for_hardware(32, 16, 16, false, false).id, "qwen4-35b-a3b");
             assert_eq!(select_model_for_hardware(48, 20, 16, false, false).id, "gemma4-26b-moe");
+        }
+    }
+
+    #[test]
+    fn machine_class_and_coding_picks_cover_all_hardware_profiles() {
+        assert_eq!(machine_class(8, 0, 4), "light_laptop");
+        assert_eq!(machine_class(16, 0, 14), "modern_cpu");
+        assert_eq!(select_coding_model_for_hardware(16, 0).id, "qwen3.5-4b");
+        assert_eq!(select_cpu_fast_moe_for_hardware(16, 0, 14).map(|m| m.id), Some("lfm2.5-8b-a1b"));
+        if cfg!(feature = "vulkan") || cfg!(target_os = "macos") {
+            assert_eq!(machine_class(16, 6, 12), "gpu_6gb");
+            assert_eq!(machine_class(16, 8, 12), "gpu_8gb");
+            assert_eq!(machine_class(32, 12, 16), "gpu_12gb");
+            assert_eq!(machine_class(32, 16, 16), "gpu_16gb");
+            assert_eq!(machine_class(64, 24, 16), "gpu_20gb_plus");
+            assert_eq!(select_coding_model_for_hardware(16, 8).id, "qwen3.5-9b");
+            assert_eq!(select_coding_model_for_hardware(32, 24).id, "qwen4-35b-a3b");
         }
     }
 

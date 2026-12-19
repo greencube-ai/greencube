@@ -16,6 +16,11 @@ export interface HardwareProfile {
   /** Catalog ids of setup's Quick and All-rounder engines, from the recommender. */
   fast_engine_id: string;
   full_engine_id: string;
+  /** Hardware-fitted Everyday (Chat/Vision/Study) and Coding model picks, plus machine class. */
+  everyday_model_id: string;
+  coding_model_id: string;
+  machine_class: string;
+  cpu_fast_moe_id?: string | null;
 }
 
 export interface ModelStatus {
