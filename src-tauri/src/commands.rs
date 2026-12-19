@@ -15626,7 +15626,16 @@ pub fn run_compaction_for_bench(
     existing_summary: Option<&str>,
     plan: &crate::compaction::CompactionPlan,
 ) -> String {
-    execute_compaction_plan(backend, model, model_path, context_window, existing_summary, plan)
+    execute_compaction_plan(
+        backend,
+        model,
+        model_path,
+        context_window,
+        existing_summary,
+        plan,
+        None,
+        &|| false,
+    )
 }
 
 fn bench_flavor(message: &str) -> PromptFlavor {
@@ -20214,8 +20223,48 @@ fn run_memory_capture_inference(
     }
 }
 
+/// Maximum wall-clock time pre-turn automatic compaction is allowed to take
+/// before falling back to the instant extractive summary so slow laptops never
+/// stall a reply for minutes.
+const AUTO_COMPACTION_TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(12);
+
+/// Pure budget check: estimates whether reading + summarizing one compaction
+/// chunk fits inside `remaining_secs` given measured (or conservative) speeds.
+fn compaction_chunk_fits_budget(
+    instruction_tokens: usize,
+    max_output_tokens: u32,
+    read_tok_s: f64,
+    write_tok_s: f64,
+    remaining_secs: f64,
+) -> bool {
+    if remaining_secs <= 0.5 {
+        return false;
+    }
+    let read_s = (instruction_tokens as f64) / read_tok_s.max(5.0);
+    // Summaries typically stop around ~60% of max_output_tokens.
+    let write_s = (max_output_tokens as f64 * 0.6) / write_tok_s.max(2.0);
+    (read_s + write_s) <= remaining_secs
+}
+
+#[cfg(test)]
+mod compaction_budget_tests {
+    use super::compaction_chunk_fits_budget;
+
+    #[test]
+    fn slow_laptop_huge_chunk_skips_llm_while_fast_pc_fits_budget() {
+        // Slow laptop (25 read / 6 write) with 6000-tok chunk: 240s + 30s >> 12s -> skip LLM
+        assert!(!compaction_chunk_fits_budget(6_000, 300, 25.0, 6.0, 12.0));
+        // Fast GPU (500 read / 50 write) with 2500-tok chunk: 5s + 3.6s = 8.6s <= 12s -> runs LLM
+        assert!(compaction_chunk_fits_budget(2_500, 300, 500.0, 50.0, 12.0));
+        // Expired budget always skips LLM
+        assert!(!compaction_chunk_fits_budget(200, 100, 500.0, 50.0, 0.2));
+    }
+}
+
 /// Executes a planned compaction chunk-by-chunk using the already-loaded local model,
-/// falling back to a deterministic extractive summary if inference fails or returns empty.
+/// honoring `is_cancelled` (Stop button) and an optional `max_budget` (so automatic
+/// pre-turn compaction falls back to the instant extractive summary instead of blocking
+/// slow laptops).
 fn execute_compaction_plan(
     backend: &LlamaBackend,
     model: &LlamaModel,
@@ -20223,42 +20272,84 @@ fn execute_compaction_plan(
     context_window: u32,
     existing_summary: Option<&str>,
     plan: &crate::compaction::CompactionPlan,
+    max_budget: Option<std::time::Duration>,
+    is_cancelled: &dyn Fn() -> bool,
 ) -> String {
+    let deadline = max_budget.map(|d| std::time::Instant::now() + d);
+    let measured = crate::benchmark::latest_result().filter(|r| r.error.is_none());
+    let read_tok_s = measured
+        .as_ref()
+        .and_then(|r| r.prefill_tok_per_sec)
+        .filter(|&v| v > 1.0)
+        .unwrap_or(25.0);
+    let write_tok_s = measured
+        .as_ref()
+        .and_then(|r| r.decode_tok_per_sec)
+        .filter(|&v| v > 0.5)
+        .unwrap_or(6.0);
+
     let mut running = existing_summary
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
     for (idx, chunk) in plan.chunks.iter().enumerate() {
+        if is_cancelled() {
+            log::info!("Compaction cancelled before chunk {}/{}", idx + 1, plan.chunks.len());
+            return String::new();
+        }
         let instruction = crate::compaction::build_compaction_instruction(
             running.as_deref(),
             chunk,
             plan.max_summary_chars,
         );
-        let generated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            generate_instruction_no_think(
-                backend,
-                model,
-                model_path,
-                &instruction,
-                plan.max_output_tokens,
-                context_window,
-            )
-        }));
-        let cleaned = match generated {
-            Ok(Ok(raw)) => crate::compaction::clean_summary_output(&raw, plan.max_summary_chars),
-            Ok(Err(e)) => {
-                log::warn!("Compaction chunk {}/{} failed: {e}", idx + 1, plan.chunks.len());
-                None
+        let est_tokens = crate::compaction::estimate_tokens(&instruction);
+        let skip_llm_for_budget = deadline.is_some_and(|dl| {
+            let rem = dl.saturating_duration_since(std::time::Instant::now()).as_secs_f64();
+            !compaction_chunk_fits_budget(est_tokens, plan.max_output_tokens, read_tok_s, write_tok_s, rem)
+        });
+
+        let cleaned = if skip_llm_for_budget {
+            log::info!(
+                "Compaction chunk {}/{} (~{} tok) exceeds remaining auto budget at {:.1}/{:.1} tok/s; using instant extractive summary",
+                idx + 1,
+                plan.chunks.len(),
+                est_tokens,
+                read_tok_s,
+                write_tok_s
+            );
+            None
+        } else {
+            let generated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                generate_instruction_no_think_cancellable(
+                    backend,
+                    model,
+                    model_path,
+                    &instruction,
+                    plan.max_output_tokens,
+                    context_window,
+                    || is_cancelled() || deadline.is_some_and(|dl| std::time::Instant::now() >= dl),
+                )
+            }));
+            if is_cancelled() {
+                log::info!("Compaction cancelled during chunk {}/{}", idx + 1, plan.chunks.len());
+                return String::new();
             }
-            Err(payload) => {
-                log::warn!(
-                    "Compaction chunk {}/{} panicked: {}",
-                    idx + 1,
-                    plan.chunks.len(),
-                    panic_message(payload)
-                );
-                None
+            match generated {
+                Ok(Ok(raw)) => crate::compaction::clean_summary_output(&raw, plan.max_summary_chars),
+                Ok(Err(e)) => {
+                    log::warn!("Compaction chunk {}/{} stopped/failed: {e}", idx + 1, plan.chunks.len());
+                    None
+                }
+                Err(payload) => {
+                    log::warn!(
+                        "Compaction chunk {}/{} panicked: {}",
+                        idx + 1,
+                        plan.chunks.len(),
+                        panic_message(payload)
+                    );
+                    None
+                }
             }
         };
         running = Some(cleaned.unwrap_or_else(|| {
@@ -49069,8 +49160,28 @@ fn generate_instruction_no_think(
     max_tokens: u32,
     context_size: u32,
 ) -> anyhow::Result<String> {
+    generate_instruction_no_think_cancellable(
+        backend,
+        model,
+        model_path,
+        instruction,
+        max_tokens,
+        context_size,
+        || false,
+    )
+}
+
+fn generate_instruction_no_think_cancellable<F: Fn() -> bool>(
+    backend: &LlamaBackend,
+    model: &LlamaModel,
+    model_path: &str,
+    instruction: &str,
+    max_tokens: u32,
+    context_size: u32,
+    should_stop: F,
+) -> anyhow::Result<String> {
     let prompt = render_instruction_no_think(model, model_path, instruction)?;
-    crate::inference::generate_with(backend, model, &prompt, max_tokens, context_size)
+    crate::inference::generate_with_cancel(backend, model, &prompt, max_tokens, context_size, should_stop)
 }
 
 /// The prompt `generate_instruction_no_think` reads, so its fixed start can be
@@ -65924,7 +66035,12 @@ pub fn send_message_streaming(
                         window_now,
                         existing_summary_text,
                         &plan,
+                        Some(AUTO_COMPACTION_TIME_BUDGET),
+                        &|| !generation_is_current(),
                     );
+                    if !generation_is_current() {
+                        return;
+                    }
                     if !compacted_text.trim().is_empty() {
                         let saved_summary = db::ConversationContextSummary {
                             summary: compacted_text.clone(),
@@ -69636,6 +69752,8 @@ pub async fn compact_conversation(
             window_now,
             existing_text,
             &plan,
+            None,
+            &|| false,
         );
         drop(guard);
 
