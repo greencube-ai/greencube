@@ -1746,6 +1746,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                 }
             };
             let private_before_load = process_private_bytes();
+            crate::cuda_check::engine_going_on_card();
             match LlamaModel::load_from_file(&backend, path, &gpu_params) {
                 Ok(model) => {
                     // Record the real layer split and resolved FIT_WINDOW BEFORE

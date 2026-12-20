@@ -139,6 +139,7 @@ pub mod routing_weights;
 pub mod embed_router;
 pub mod shortlist;
 pub mod draft_depth;
+pub mod cuda_check;
 pub mod engine_backends;
 pub mod folder_tidy;
 pub mod mail_digest;
@@ -1021,6 +1022,7 @@ pub fn run() {
             // A shell opened in the Developer terminal never outlives the app.
             if let tauri::RunEvent::Exit = event {
                 terminal::close_all();
+                cuda_check::engine_worked();
             }
         });
 }

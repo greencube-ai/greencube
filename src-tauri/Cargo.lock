@@ -115,6 +115,7 @@ dependencies = [
  "imap-proto",
  "lettre",
  "libc",
+ "libloading",
  "llama-cpp-2",
  "log",
  "mail-parser",

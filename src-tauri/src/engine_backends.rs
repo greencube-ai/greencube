@@ -112,12 +112,18 @@ fn load() -> Option<GpuEngine> {
 
     if crate::hardware::nvidia_adapter_present() {
         if let Some(pack) = CUDA_PACK.as_ref().filter(|pack| pack.installed()) {
-            load_with_dependencies_from(&pack.dir());
-            if has_device("CUDA") {
-                log::info!("Graphics engine: CUDA ({})", pack.folder);
-                return Some(GpuEngine::Cuda);
+            if let Err(why) = crate::cuda_check::runs_here() {
+                log::warn!("Not using the CUDA engine: {why}; using Vulkan");
+            } else if crate::cuda_check::keeps_failing() {
+                log::warn!("Not using the CUDA engine: the last starts on it ended before an answer; using Vulkan");
+            } else {
+                load_with_dependencies_from(&pack.dir());
+                if has_device("CUDA") {
+                    log::info!("Graphics engine: CUDA ({})", pack.folder);
+                    return Some(GpuEngine::Cuda);
+                }
+                log::warn!("The CUDA engine found no card it can use; using Vulkan");
             }
-            log::warn!("The CUDA engine found no card it can use (driver?); using Vulkan");
         }
     }
 
@@ -184,22 +190,44 @@ pub fn fetch_cuda_engine_in_background() {
     if pack.installed() {
         return;
     }
-    std::thread::spawn(move || match fetch(pack) {
-        Ok(()) => log::info!("CUDA engine ready in {}; used from the next start", pack.dir().display()),
-        Err(e) => log::warn!("CUDA engine download failed ({e:#}); staying on Vulkan"),
+    std::thread::spawn(move || {
+        if let Err(why) = crate::cuda_check::runs_here() {
+            log::info!("No CUDA engine for this computer: {why}; staying on Vulkan");
+            return;
+        }
+        match fetch(pack) {
+            Ok(()) => log::info!("CUDA engine ready in {}; used from the next start", pack.dir().display()),
+            Err(e) => log::warn!("CUDA engine download failed ({e:#}); staying on Vulkan"),
+        }
     });
 }
 
-fn fetch(pack: &CudaPack) -> anyhow::Result<()> {
-    use anyhow::{bail, Context};
-    use sha2::{Digest, Sha256};
-    use std::io::{Read, Write};
+/// The zip, the unpacked files (about twice its size) and some air.
+const DISK_FOR_PACK: u64 = 4;
 
+fn fetch(pack: &CudaPack) -> anyhow::Result<()> {
+    use anyhow::Context;
+
+    if crate::first_run::engine_disk_free().is_some_and(|free| free < pack.bytes * DISK_FOR_PACK) {
+        anyhow::bail!("not enough free disk space");
+    }
     let engines = pack.dir().parent().context("engines folder")?.to_path_buf();
     std::fs::create_dir_all(&engines)?;
     let zip_path = engines.join(format!("{}.zip.part", pack.folder));
     let staging = engines.join(format!("{}.part", pack.folder));
     let _ = std::fs::remove_dir_all(&staging);
+    let result = download_and_unpack(pack, &zip_path, &staging);
+    let _ = std::fs::remove_file(&zip_path);
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result
+}
+
+fn download_and_unpack(pack: &CudaPack, zip_path: &std::path::Path, staging: &std::path::Path) -> anyhow::Result<()> {
+    use anyhow::bail;
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
 
     log::info!("Downloading the CUDA engine ({:.0} MB)", pack.bytes as f64 / 1e6);
     let mut response = reqwest::blocking::Client::builder()
@@ -208,7 +236,7 @@ fn fetch(pack: &CudaPack) -> anyhow::Result<()> {
         .get(pack.url())
         .send()?
         .error_for_status()?;
-    let mut file = std::fs::File::create(&zip_path)?;
+    let mut file = std::fs::File::create(zip_path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut total = 0u64;
@@ -224,12 +252,11 @@ fn fetch(pack: &CudaPack) -> anyhow::Result<()> {
     drop(file);
     let digest = format!("{:x}", hasher.finalize());
     if total != pack.bytes || !digest.eq_ignore_ascii_case(pack.sha256) {
-        let _ = std::fs::remove_file(&zip_path);
         bail!("got {total} bytes with SHA-256 {digest}, expected {} bytes and {}", pack.bytes, pack.sha256);
     }
 
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip_path)?)?;
-    std::fs::create_dir_all(&staging)?;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
+    std::fs::create_dir_all(staging)?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         // Flat pack: file names only, never a path that could climb out.
@@ -242,13 +269,10 @@ fn fetch(pack: &CudaPack) -> anyhow::Result<()> {
         let mut out = std::fs::File::create(staging.join(name))?;
         std::io::copy(&mut entry, &mut out)?;
     }
-    drop(archive);
-    let _ = std::fs::remove_file(&zip_path);
     if !staging.join(CUDA_LIB_NAME).is_file() {
-        let _ = std::fs::remove_dir_all(&staging);
         bail!("the pack has no {CUDA_LIB_NAME}");
     }
     let _ = std::fs::remove_dir_all(pack.dir());
-    std::fs::rename(&staging, pack.dir())?;
+    std::fs::rename(staging, pack.dir())?;
     Ok(())
 }

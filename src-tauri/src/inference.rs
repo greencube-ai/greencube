@@ -552,6 +552,7 @@ pub fn prime_instructions(backend: &LlamaBackend, model: &LlamaModel, prompts: &
     let state = ctx
         .state_seq_get(0, LlamaStateSeqFlags::empty())
         .map_err(|error| anyhow::anyhow!("Failed to keep the instructions: {error}"))?;
+    crate::cuda_check::engine_worked();
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     let available = sys.available_memory() as usize;
@@ -4297,6 +4298,8 @@ where
             read_tokens.push(next_token);
         }
     };
+
+    crate::cuda_check::engine_worked();
 
     // Persist the active conversation's warmed KV state to SSD so reopening the app
     // resumes this chat without re-reading thousands of tokens.

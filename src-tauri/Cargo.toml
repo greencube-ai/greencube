@@ -107,6 +107,8 @@ mail-parser = "0.9"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls"] }
 native-tls = "0.2"
 sha2 = "0.10"
+# Asks NVIDIA's own driver which cards it drives, before the CUDA engine is fetched.
+libloading = "0.7"
 oxc_allocator = "=0.139.0"
 oxc_parser = "=0.139.0"
 oxc_semantic = "=0.139.0"
