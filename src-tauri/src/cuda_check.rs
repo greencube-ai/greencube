@@ -111,6 +111,31 @@ fn noted_starts() -> u32 {
         .map_or(0, |noted| failed_starts(&noted, env!("CARGO_PKG_VERSION")))
 }
 
+fn note_starts(count: u32) {
+    let Some(file) = starts_file() else { return };
+    let noted = if count == 0 {
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    } else {
+        std::fs::write(&file, format!("{} {count}", env!("CARGO_PKG_VERSION")))
+    };
+    if let Err(e) = noted {
+        log::warn!("Could not note the CUDA start in {}: {e}", file.display());
+    }
+}
+
+/// Run `load`, which brings in the pack's libraries. A damaged file can crash
+/// right there, so this start counts as failed until `load` comes back.
+pub fn while_loading<T>(load: impl FnOnce() -> T) -> T {
+    let failed_before = noted_starts();
+    note_starts(failed_before + 1);
+    let loaded = load();
+    note_starts(failed_before);
+    loaded
+}
+
 /// The last starts on CUDA died before an answer: stay on Vulkan.
 pub fn keeps_failing() -> bool {
     noted_starts() >= GIVE_UP_AFTER
@@ -121,19 +146,13 @@ pub fn engine_going_on_card() {
     if gpu_engine() != Some(GpuEngine::Cuda) || UNPROVEN.swap(true, Ordering::Relaxed) {
         return;
     }
-    let Some(file) = starts_file() else { return };
-    let note = format!("{} {}", env!("CARGO_PKG_VERSION"), noted_starts() + 1);
-    if let Err(e) = std::fs::write(&file, note) {
-        log::warn!("Could not note the CUDA start in {}: {e}", file.display());
-    }
+    note_starts(noted_starts() + 1);
 }
 
 /// Call when the engine has answered, and when the app closes normally.
 pub fn engine_worked() {
     if UNPROVEN.swap(false, Ordering::Relaxed) {
-        if let Some(file) = starts_file() {
-            let _ = std::fs::remove_file(file);
-        }
+        note_starts(0);
     }
 }
 

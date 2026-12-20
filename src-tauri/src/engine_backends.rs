@@ -124,7 +124,7 @@ fn load() -> Option<GpuEngine> {
             } else if crate::cuda_check::keeps_failing() {
                 log::warn!("Not using the CUDA engine: the last starts on it ended before an answer; using Vulkan");
             } else {
-                load_with_dependencies_from(&pack.dir());
+                crate::cuda_check::while_loading(|| load_with_dependencies_from(&pack.dir()));
                 if has_device("CUDA") {
                     log::info!("Graphics engine: CUDA ({})", pack.folder);
                     return Some(GpuEngine::Cuda);
