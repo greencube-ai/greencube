@@ -122,7 +122,7 @@ fn load() -> Option<GpuEngine> {
             if let Err(why) = crate::cuda_check::runs_here() {
                 log::warn!("Not using the CUDA engine: {why}; using Vulkan");
             } else if crate::cuda_check::keeps_failing() {
-                log::warn!("Not using the CUDA engine: the last starts on it ended before an answer; using Vulkan");
+                log::warn!("Not using the CUDA engine: the last starts on it crashed or failed before an answer; using Vulkan");
             } else {
                 crate::cuda_check::while_loading(|| load_with_dependencies_from(&pack.dir()));
                 if has_device("CUDA") {
@@ -194,7 +194,7 @@ pub fn fetch_cuda_engine_in_background() {
         return;
     }
     let Some(pack) = CUDA_PACK.as_ref() else { return };
-    if pack.installed() {
+    if pack.installed() || crate::cuda_check::keeps_failing() {
         return;
     }
     std::thread::spawn(move || {

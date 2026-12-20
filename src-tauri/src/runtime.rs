@@ -1814,6 +1814,12 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                     log::warn!("Vulkan model load failed ({e}); retrying on CPU");
                     reset_fit_state(false);
                     remember_gpu_layers((0, 0));
+                    let loaded = load_on_cpu(backend, path, true, false);
+                    // Otherwise the file is to blame, not the card.
+                    if loaded.is_ok() {
+                        crate::cuda_check::engine_failed();
+                    }
+                    return loaded;
                 }
             }
         } else if !crate::hardware::gpu_adapter_present() {

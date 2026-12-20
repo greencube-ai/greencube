@@ -2,8 +2,7 @@
 //! driver new enough for the pack, and did the last starts on it end well.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use crate::engine_backends::{gpu_engine, GpuEngine, CUDA_PACK};
 
@@ -16,9 +15,9 @@ const OLDEST_CARD: (i32, i32) = (6, 1);
 /// (GTX 10, GTX 16 and RTX 20).
 const OLDEST_DRIVER: i32 = 12_040;
 
-/// Starts in a row that put an engine on the card and never reached an answer.
-/// A crash inside NVIDIA's code takes the whole app with it, so without a limit
-/// every next start would pick CUDA and crash again.
+/// Starts in a row that put an engine on the card and crashed or failed there
+/// before an answer. A crash inside NVIDIA's code takes the whole app with it, so
+/// without a limit every next start would pick CUDA and crash again.
 const GIVE_UP_AFTER: u32 = 2;
 
 /// Can the pack run here at all? Asked once, from NVIDIA's own driver, before
@@ -87,8 +86,50 @@ fn ask_driver() -> Result<(i32, (i32, i32)), String> {
     }
 }
 
-/// Set from the moment an engine goes onto the card with CUDA until it answers.
-static UNPROVEN: AtomicBool = AtomicBool::new(false);
+/// How CUDA is doing since the app started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// Nothing on the card yet, or it has answered.
+    Settled,
+    /// An engine went onto the card and has not answered. Already counted as a
+    /// failed start, because a crash leaves no time to count it.
+    Trying,
+    /// It gave an error instead of an answer.
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Event {
+    GoingOnCard,
+    Worked,
+    Failed,
+    AppClosing,
+}
+
+impl Start {
+    /// The next state, and the number of failed starts to note when it changes.
+    fn after(self, event: Event, noted: impl Fn() -> u32) -> (Self, Option<u32>) {
+        match (self, event) {
+            (Self::Settled, Event::GoingOnCard) => (Self::Trying, Some(noted() + 1)),
+            (Self::Trying, Event::Failed) => (Self::Failed, None),
+            (Self::Trying | Self::Failed, Event::Worked) => (Self::Settled, Some(0)),
+            // Closed before the first answer: says nothing, so this start does not count.
+            (Self::Trying, Event::AppClosing) => (Self::Settled, Some(noted().saturating_sub(1))),
+            (same, _) => (same, None),
+        }
+    }
+}
+
+static START: Mutex<Start> = Mutex::new(Start::Settled);
+
+fn happened(event: Event) {
+    let Ok(mut start) = START.lock() else { return };
+    let (next, count) = start.after(event, noted_starts);
+    *start = next;
+    if let Some(count) = count {
+        note_starts(count);
+    }
+}
 
 /// Beside the pack's folder: the app version and how many starts in a row failed.
 fn starts_file() -> Option<PathBuf> {
@@ -136,24 +177,34 @@ pub fn while_loading<T>(load: impl FnOnce() -> T) -> T {
     loaded
 }
 
-/// The last starts on CUDA died before an answer: stay on Vulkan.
+/// The last starts on CUDA crashed or failed before an answer: stay on Vulkan.
 pub fn keeps_failing() -> bool {
     noted_starts() >= GIVE_UP_AFTER
 }
 
 /// Call right before an engine goes onto the graphics card.
 pub fn engine_going_on_card() {
-    if gpu_engine() != Some(GpuEngine::Cuda) || UNPROVEN.swap(true, Ordering::Relaxed) {
-        return;
+    if gpu_engine() == Some(GpuEngine::Cuda) {
+        happened(Event::GoingOnCard);
     }
-    note_starts(noted_starts() + 1);
 }
 
-/// Call when the engine has answered, and when the app closes normally.
+/// Call when an engine has answered. An answer from the processor proves nothing
+/// about the card.
 pub fn engine_worked() {
-    if UNPROVEN.swap(false, Ordering::Relaxed) {
-        note_starts(0);
+    if !crate::inference::is_processor_only_context() {
+        happened(Event::Worked);
     }
+}
+
+/// Call when the card gave an error where the processor would have worked.
+pub fn engine_failed() {
+    happened(Event::Failed);
+}
+
+/// Call when the app closes normally.
+pub fn app_closing() {
+    happened(Event::AppClosing);
 }
 
 #[cfg(test)]
@@ -166,6 +217,30 @@ mod tests {
         assert!(new_enough(13_000, (12, 0)).is_ok());
         assert!(new_enough(13_000, (5, 2)).unwrap_err().contains("card"));
         assert!(new_enough(12_020, (7, 5)).unwrap_err().contains("driver is too old for it (CUDA 12.2)"));
+    }
+
+    /// The failed starts noted after one start of the app with these events.
+    fn noted_after(before: u32, events: &[Event]) -> u32 {
+        let (mut start, mut noted) = (Start::Settled, before);
+        for &event in events {
+            let (next, count) = start.after(event, || noted);
+            start = next;
+            noted = count.unwrap_or(noted);
+        }
+        noted
+    }
+
+    #[test]
+    fn a_start_counts_as_failed_until_the_card_answers() {
+        use Event::*;
+        assert_eq!(noted_after(0, &[GoingOnCard]), 1, "a crash");
+        assert_eq!(noted_after(1, &[GoingOnCard, Failed, AppClosing]), 2, "an error, then closed normally");
+        assert_eq!(noted_after(1, &[GoingOnCard, Failed, GoingOnCard, Failed]), 2, "one start counts once");
+        assert_eq!(noted_after(1, &[GoingOnCard, AppClosing]), 1, "closed before an answer");
+        assert_eq!(noted_after(1, &[GoingOnCard, Worked, AppClosing]), 0);
+        assert_eq!(noted_after(1, &[GoingOnCard, Failed, GoingOnCard, Worked]), 0, "worked at the second try");
+        assert_eq!(noted_after(0, &[GoingOnCard, Worked, Failed, AppClosing]), 0, "an error after it had proved itself");
+        assert_eq!(noted_after(0, &[Failed, AppClosing]), 0, "never on the card");
     }
 
     #[test]

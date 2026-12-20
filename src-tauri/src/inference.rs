@@ -547,12 +547,13 @@ pub fn prime_instructions(backend: &LlamaBackend, model: &LlamaModel, prompts: &
             ctx.decode(&mut batch).map_err(|error| anyhow::anyhow!("Failed to read the instructions: {error}"))?;
             pos = end;
         }
+        // Only here: a state restored from disk never ran on the card.
+        crate::cuda_check::engine_worked();
         save_disk_instr(&ctx, model, quantized_kv, instr_slice);
     }
     let state = ctx
         .state_seq_get(0, LlamaStateSeqFlags::empty())
         .map_err(|error| anyhow::anyhow!("Failed to keep the instructions: {error}"))?;
-    crate::cuda_check::engine_worked();
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     let available = sys.available_memory() as usize;
@@ -1179,6 +1180,15 @@ pub(crate) fn can_rewind(model: &LlamaModel) -> bool {
     !(model.is_recurrent() || model.is_hybrid())
 }
 
+/// The engine refused a pass: what it had read so far is no longer usable.
+fn pass_failed(pass: &str, error: impl std::fmt::Display) -> anyhow::Error {
+    forget_prefix_cache();
+    if !is_processor_only_context() {
+        crate::cuda_check::engine_failed();
+    }
+    anyhow::anyhow!("Failed to run {pass}: {error}")
+}
+
 /// Drop anything remembered for this model — called when a model is unloaded or
 /// swapped, so a stale state can never meet a different set of weights.
 pub fn forget_prefix_cache() {
@@ -1750,7 +1760,7 @@ pub(crate) fn on_processor_only(params: LlamaContextParams) -> LlamaContextParam
     }
 }
 
-fn is_processor_only_context() -> bool {
+pub(crate) fn is_processor_only_context() -> bool {
     is_force_processor_only()
         || crate::runtime::gpu_layers_in_use().is_some_and(|(on_card, _)| on_card == 0)
 }
@@ -3901,8 +3911,7 @@ where
             // only thing that survives between messages, so a poisoned one
             // meant every following message failed the same way until the app
             // was restarted, which is exactly what that user saw.
-            forget_prefix_cache();
-            return Err(anyhow::anyhow!("Failed to run prefill batch: {error}"));
+            return Err(pass_failed("prefill batch", error));
         }
         if let Some(mtp) = handle.mtp_mut() {
             let _ = mtp.process(&batch);
@@ -4012,8 +4021,7 @@ where
                 if mtp_draft_pending {
                     let _ = mtp.accept(0);
                 }
-                forget_prefix_cache();
-                return Err(anyhow::anyhow!("Failed to run MTP verify pass: {error}"));
+                return Err(pass_failed("MTP verify pass", error));
             }
             if !using_pld {
                 let _ = mtp.process(&verify_batch);
@@ -4170,8 +4178,7 @@ where
                     .context("Failed to add draft token to Prompt Lookup batch")?;
             }
             if let Err(error) = handle.target_ctx_mut().decode(&mut verify_batch) {
-                forget_prefix_cache();
-                return Err(anyhow::anyhow!("Failed to run forward pass: {error}"));
+                return Err(pass_failed("forward pass", error));
             }
 
             read_tokens.push(next_token);
@@ -4282,8 +4289,7 @@ where
             n_cur += 1;
 
             if let Err(error) = handle.target_ctx_mut().decode(&mut batch) {
-                forget_prefix_cache();
-                return Err(anyhow::anyhow!("Failed to run forward pass: {error}"));
+                return Err(pass_failed("forward pass", error));
             }
             read_tokens.push(next_token);
         }
