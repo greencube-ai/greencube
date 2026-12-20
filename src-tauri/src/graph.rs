@@ -2313,7 +2313,7 @@ The vertex is (1, 2).").is_none());
         assert!(read_bound("x").is_none());
         assert_eq!(named_range("plot f(x) = cos(x) between -5 and 5"), Some((-5.0, 5.0)));
         assert_eq!(named_range("dibuja la curva y = 3x - 2 desde -6 hasta 6"), Some((-6.0, 6.0)));
-        assert_eq!(named_range("sketch g(x) = x^3 from x = -3 to x = 3"), Some((-3.0, 3.0)));
+        assert_eq!(named_range("sketch g(x) = x^3 from x = -4 to x = 6"), Some((-4.0, 6.0)));
         assert_eq!(named_range("graph x^2 on [-2.5, 2.5]"), Some((-2.5, 2.5)));
         let (lo, hi) = named_range("plot sin(x) from 0 to 2π").unwrap();
         assert!((lo - 0.0).abs() < 1e-12 && (hi - 2.0 * std::f64::consts::PI).abs() < 1e-12);

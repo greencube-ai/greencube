@@ -1805,7 +1805,14 @@ pub(crate) fn graphics_is_integrated() -> bool {
         let devices = llama_cpp_2::list_llama_ggml_backend_devices();
         let dedicated = devices.iter().any(|d| d.device_type == LlamaBackendDeviceType::Gpu);
         let integrated = devices.iter().any(|d| d.device_type == LlamaBackendDeviceType::IntegratedGpu);
-        log::info!("Graphics: {}", if integrated && !dedicated { "integrated (16-bit caches without flash attention)" } else { "dedicated or none" });
+        log::info!(
+            "Graphics: {}",
+            if integrated && !dedicated {
+                "integrated (16-bit caches; GPU flash attention off, CPU flash attention on)"
+            } else {
+                "dedicated or none"
+            }
+        );
         integrated && !dedicated
     })
 }
