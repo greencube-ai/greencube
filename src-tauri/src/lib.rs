@@ -137,6 +137,7 @@ pub mod routing;
 pub mod sports;
 pub mod routing_weights;
 pub mod embed_router;
+pub mod shortlist;
 pub mod engine_backends;
 pub mod folder_tidy;
 pub mod mail_digest;

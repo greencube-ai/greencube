@@ -2571,6 +2571,9 @@ pub fn generate_form_watched(
     Ok(out)
 }
 
+/// How many recent tokens the repeat rule looks back on.
+const REPEAT_WINDOW: i32 = 64;
+
 /// Per-engine chat sampling profile (general across all architectures via GGUF
 /// metadata). Overridable via `GREENCUBE_SAMPLER` (`greedy` | `gemma_official`),
 /// `GREENCUBE_TEMP`, and `GREENCUBE_SEED` for fair A/B benchmarking.
@@ -2693,7 +2696,7 @@ impl SamplingProfile {
         if self.repeat_penalty > 1.001 || self.presence_penalty > 0.001 {
             chain.push(LlamaSampler::penalties(
                 model.n_vocab(),
-                64,
+                REPEAT_WINDOW,
                 self.repeat_penalty,
                 0.0,
                 self.presence_penalty,
@@ -2716,6 +2719,15 @@ impl SamplingProfile {
         }
         LlamaSampler::chain_simple(chain)
     }
+
+    /// How many of the highest raw scores `build_chain` needs to pick exactly what
+    /// it would pick from all of them. The repeat rule and the bans only lower
+    /// scores, so the winners are among the top `top_k` plus the tokens those can
+    /// lower. None when the chain has no `top_k` to bound it.
+    fn enough_scores(&self, bans: usize) -> Option<usize> {
+        let wanted = if self.greedy { 1 } else { usize::try_from(self.top_k).ok().filter(|k| *k > 0)? };
+        (self.repeat_penalty >= 1.0 && self.presence_penalty >= 0.0).then_some(wanted + REPEAT_WINDOW as usize + bans)
+    }
 }
 
 /// Build the token sampler. Forced grammars (strict JSON cards/forms) remain
@@ -2730,6 +2742,7 @@ fn build_sampler(model: &LlamaModel, artifact_grammar: Option<&str>, prompt: &st
             Ok(grammar) => {
                 return TokenPicker {
                     plain: LlamaSampler::greedy(),
+                    enough_scores: Some(1),
                     with_grammar: Some(LlamaSampler::chain_simple([grammar, LlamaSampler::greedy()])),
                 }
             }
@@ -2745,6 +2758,7 @@ fn build_sampler(model: &LlamaModel, artifact_grammar: Option<&str>, prompt: &st
     if let Some(ban) = no_rethink_bias(model, prompt) {
         plain_prefix.push(ban);
     }
+    let enough_scores = profile.enough_scores(plain_prefix.len());
     let plain = profile.build_chain(model, plain_prefix);
 
     if let Some(grammar) = artifact_grammar.filter(|_| ARTIFACT_GRAMMAR_ENABLED.load(std::sync::atomic::Ordering::Relaxed)) {
@@ -2757,14 +2771,14 @@ fn build_sampler(model: &LlamaModel, artifact_grammar: Option<&str>, prompt: &st
                 }
                 gram_prefix.push(g);
                 let with_grammar = profile.build_chain(model, gram_prefix);
-                return TokenPicker { plain, with_grammar: Some(with_grammar) };
+                return TokenPicker { plain, enough_scores, with_grammar: Some(with_grammar) };
             }
             Err(e) => log::warn!(
                 "Artifact grammar failed to initialise ({e}); falling back to plain sampler"
             ),
         }
     }
-    TokenPicker { plain, with_grammar: None }
+    TokenPicker { plain, enough_scores, with_grammar: None }
 }
 
 /// A client's sampler: the engine's profile with what the client set on top, and
@@ -2788,9 +2802,10 @@ fn client_sampler(model: &LlamaModel, turn: &ClientTurn) -> TokenPicker {
     if let Some(presence) = asked.presence_penalty.filter(|p| p.is_finite()) {
         profile.presence_penalty = presence.max(0.0);
     }
+    let enough_scores = profile.enough_scores(0);
     let plain = profile.build_chain(model, Vec::new());
     let Some(grammar) = turn.grammar.as_ref().filter(|g| !g.grammar.trim().is_empty()) else {
-        return TokenPicker { plain, with_grammar: None };
+        return TokenPicker { plain, enough_scores, with_grammar: None };
     };
     let built = if grammar.lazy {
         LlamaSampler::grammar_lazy_patterns(model, &grammar.grammar, "root", &grammar.trigger_patterns, &grammar.trigger_tokens)
@@ -2798,10 +2813,10 @@ fn client_sampler(model: &LlamaModel, turn: &ClientTurn) -> TokenPicker {
         LlamaSampler::grammar(model, &grammar.grammar, "root")
     };
     match built {
-        Ok(g) => TokenPicker { plain, with_grammar: Some(profile.build_chain(model, vec![g])) },
+        Ok(g) => TokenPicker { plain, enough_scores, with_grammar: Some(profile.build_chain(model, vec![g])) },
         Err(e) => {
             log::warn!("Client tool-call grammar failed to initialise ({e}); plain sampler");
-            TokenPicker { plain, with_grammar: None }
+            TokenPicker { plain, enough_scores, with_grammar: None }
         }
     }
 }
@@ -2815,6 +2830,8 @@ fn client_sampler(model: &LlamaModel, turn: &ClientTurn) -> TokenPicker {
 /// chosen are exactly the same; llama.cpp's own sampler does the same.
 struct TokenPicker {
     plain: LlamaSampler,
+    /// See `SamplingProfile::enough_scores`. None: `plain` gets every score.
+    enough_scores: Option<usize>,
     with_grammar: Option<LlamaSampler>,
 }
 
@@ -2824,7 +2841,7 @@ impl TokenPicker {
     }
 
     fn pick_ith(&mut self, ctx: &LlamaContext, idx: i32) -> LlamaToken {
-        let first = self.plain.sample(ctx, idx);
+        let first = self.pick_plain(ctx, idx);
         let Some(full) = self.with_grammar.as_mut() else { return first };
         let mut one = LlamaTokenDataArray::new(vec![LlamaTokenData::new(first, 0.0, 0.0)], false);
         full.apply(&mut one);
@@ -2835,6 +2852,22 @@ impl TokenPicker {
             // `sample` accepts the token it returns.
             full.sample(ctx, idx)
         }
+    }
+
+    /// `plain` on the few scores that can win: the same token, without walking
+    /// the engine's whole vocabulary.
+    fn pick_plain(&mut self, ctx: &LlamaContext, idx: i32) -> LlamaToken {
+        let Some(enough) = self.enough_scores else {
+            return self.plain.sample(ctx, idx);
+        };
+        let scores = crate::shortlist::shortlist(ctx.get_logits_ith(idx), enough);
+        let mut scores = LlamaTokenDataArray::new(scores, false);
+        scores.apply_sampler(&mut self.plain);
+        let Some(token) = scores.selected_token() else {
+            return self.plain.sample(ctx, idx);
+        };
+        self.plain.accept(token);
+        token
     }
 }
 
