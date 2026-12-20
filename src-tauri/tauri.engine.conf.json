@@ -6,6 +6,11 @@
       "engine/core/ggml-base.dll": "ggml-base.dll",
       "engine/core/llama-common.dll": "llama-common.dll",
       "engine/core/mtmd.dll": "mtmd.dll",
+      "engine/core/msvcp140.dll": "msvcp140.dll",
+      "engine/core/msvcp140_codecvt_ids.dll": "msvcp140_codecvt_ids.dll",
+      "engine/core/vcruntime140.dll": "vcruntime140.dll",
+      "engine/core/vcruntime140_1.dll": "vcruntime140_1.dll",
+      "engine/core/vcomp140.dll": "vcomp140.dll",
       "engine/backends/": "engine/"
     }
   }

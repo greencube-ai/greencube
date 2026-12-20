@@ -19,10 +19,12 @@ if (!existsSync(exe)) {
   process.exit(2);
 }
 
-// Non-Windows third-party DLLs that CI runners often install globally (even in
-// System32) but normal Windows PCs do NOT have. Must NEVER be satisfied from
+// Non-Windows runtime DLLs that CI runners and dev machines often have in
+// System32 (OpenSSL, Visual C++ redistributable, LLVM/MSVC OpenMP, MinGW)
+// but a fresh Windows PC does NOT guarantee. Must NEVER be satisfied from
 // System32 — they must be bundled beside the app or not linked at all.
-const FORBIDDEN_SYSTEM32_RE = /^(libcrypto|libssl|libcurl|openssl|libgcc|libstdc\+\+|libwinpthread)/i;
+const FORBIDDEN_SYSTEM32_RE =
+  /^(libcrypto|libssl|libcurl|openssl|libgcc|libstdc\+\+|libwinpthread|msvcp140|vcruntime140|vcomp140|concrt140|libomp)/i;
 
 // The DLL names in a PE file's import directory.
 function imports(file) {
@@ -85,6 +87,16 @@ const binaries = collectBinaries(dir);
 const failures = [];
 let totalImports = 0;
 
+const dirFilesCache = new Map();
+function hasFileCaseInsensitive(folder, name) {
+  let set = dirFilesCache.get(folder);
+  if (!set) {
+    set = new Set(readdirSync(folder).map((entry) => entry.toLowerCase()));
+    dirFilesCache.set(folder, set);
+  }
+  return set.has(name.toLowerCase());
+}
+
 for (const bin of binaries) {
   const rel = relative(dir, bin);
   const binDir = dirname(bin);
@@ -93,7 +105,7 @@ for (const bin of binaries) {
   const needed = imports(bin).filter((name) => !/^(api|ext)-ms-/i.test(name));
   totalImports += needed.length;
   const missing = needed.filter((name) => {
-    if (existsSync(join(binDir, name)) || existsSync(join(dir, name))) return false;
+    if (hasFileCaseInsensitive(binDir, name) || hasFileCaseInsensitive(dir, name)) return false;
     if (FORBIDDEN_SYSTEM32_RE.test(name)) return true;
     if (isGpuBackend && /^(vulkan-1|nvcuda|cudart64_\d+|cublas64_\d+|cublasLt64_\d+)\.dll$/i.test(name)) {
       return false;

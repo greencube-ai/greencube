@@ -3,7 +3,9 @@
 // installer picks it up (src-tauri/tauri.engine.conf.json), after
 // `cargo build --release --features dynamic-backends` and before `tauri build`:
 //
-//   src-tauri/engine/core/      llama.dll, llama-common.dll, mtmd.dll, ggml.dll, ggml-base.dll -> beside app.exe
+//   src-tauri/engine/core/      llama.dll, llama-common.dll, mtmd.dll, ggml.dll, ggml-base.dll,
+//                               msvcp140.dll, msvcp140_codecvt_ids.dll, vcruntime140.dll,
+//                               vcruntime140_1.dll, vcomp140.dll              -> beside app.exe
 //   src-tauri/engine/backends/  every ggml-cpu-*.dll                          -> engine/
 //   src-tauri/engine/backends/vulkan/ggml-vulkan.dll                          -> engine/vulkan/
 //
@@ -110,7 +112,83 @@ function copyInto(dir, files) {
   for (const file of files) copyFileSync(file, join(dir, basename(file)));
 }
 
+// Official Microsoft Visual C++ Redistributable DLLs needed by app.exe, the
+// llama/ggml engine DLLs, and the NVIDIA CUDA pack on a fresh Windows PC.
+const VC_REDIST_NAMES = [
+  "msvcp140.dll",
+  "msvcp140_codecvt_ids.dll",
+  "vcruntime140.dll",
+  "vcruntime140_1.dll",
+  "vcomp140.dll",
+];
+
+function findVcRedistRoots() {
+  const roots = [];
+  if (process.env.VCToolsRedistDir && existsSync(process.env.VCToolsRedistDir)) {
+    roots.push(process.env.VCToolsRedistDir);
+  }
+  const vswhere = join(
+    process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+    "Microsoft Visual Studio",
+    "Installer",
+    "vswhere.exe",
+  );
+  if (existsSync(vswhere)) {
+    try {
+      const installPath = execFileSync(
+        vswhere,
+        ["-latest", "-products", "*", "-property", "installationPath"],
+        { encoding: "utf8" },
+      ).trim();
+      const msvcRedist = join(installPath, "VC", "Redist", "MSVC");
+      if (installPath && existsSync(msvcRedist)) {
+        const versions = readdirSync(msvcRedist, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && /^\d+\.\d+/.test(e.name))
+          .map((e) => e.name)
+          .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        for (const ver of versions) {
+          roots.push(join(msvcRedist, ver));
+        }
+      }
+    } catch {
+      // Fall through to fail loudly if no other root supplies all DLLs.
+    }
+  }
+  return roots;
+}
+
+function findVcRedistDlls() {
+  const roots = findVcRedistRoots();
+  for (const base of roots) {
+    const x64 = join(base, "x64");
+    if (!existsSync(x64)) continue;
+    const subdirs = readdirSync(x64, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !/onecore|spectre|debug/i.test(e.name))
+      .map((e) => join(x64, e.name));
+    const found = new Map();
+    for (const dir of subdirs) {
+      for (const name of VC_REDIST_NAMES) {
+        if (found.has(name)) continue;
+        const candidate = join(dir, name);
+        if (existsSync(candidate)) found.set(name, candidate);
+      }
+    }
+    if (VC_REDIST_NAMES.every((name) => found.has(name))) {
+      return { base: x64, files: VC_REDIST_NAMES.map((name) => found.get(name)) };
+    }
+  }
+  fail(
+    `could not find all Visual C++ redistributable DLLs (${VC_REDIST_NAMES.join(", ")}) under ${roots.join(", ") || "Visual Studio VC\\Redist\\MSVC"}`,
+  );
+}
+
 const cudaIndex = process.argv.indexOf("--cuda-pack");
+if (process.argv.includes("--check-vc-redist")) {
+  const vc = findVcRedistDlls();
+  console.log(`stage-engine: found ${vc.files.length} VC++ redistributable DLLs in ${vc.base}`);
+  for (const f of vc.files) console.log(`  ${f}`);
+  process.exit(0);
+}
 if (cudaIndex !== -1) {
   const out = process.argv[cudaIndex + 1] || fail("--cuda-pack needs an output .zip path");
   const cudaDir = findBackendFile((f) => f.toLowerCase() === "ggml-cuda.dll", "ggml-cuda.dll");
@@ -145,14 +223,15 @@ const coreDir = hasCore(release)
   : findBackendFile((f) => f.toLowerCase() === "llama.dll", coreNames.join(", "), hasCore);
 const core = coreNames.map((f) => join(coreDir, f));
 
+const vcRedist = findVcRedistDlls();
 const backends = backendsDir();
 const cpu = readdirSync(backends).filter((f) => /^ggml-cpu.*\.dll$/i.test(f)).map((f) => join(backends, f));
 const vulkan = join(backends, "ggml-vulkan.dll");
-console.log(`stage-engine: core from ${coreDir}, backends from ${backends}`);
+console.log(`stage-engine: core from ${coreDir}, backends from ${backends}, VC++ runtime from ${vcRedist.base}`);
 
 const engine = join(root, "src-tauri", "engine");
 rmSync(engine, { recursive: true, force: true });
-copyInto(join(engine, "core"), core);
+copyInto(join(engine, "core"), [...core, ...vcRedist.files]);
 copyInto(join(engine, "backends"), cpu);
 copyInto(join(engine, "backends", "vulkan"), [vulkan]);
-console.log(`stage-engine: ${core.length} core pieces, ${cpu.length} processor variants and Vulkan staged in src-tauri/engine`);
+console.log(`stage-engine: ${core.length} core pieces, ${vcRedist.files.length} VC++ runtime DLLs, ${cpu.length} processor variants and Vulkan staged in src-tauri/engine`);
