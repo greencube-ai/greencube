@@ -24,10 +24,14 @@ use std::sync::OnceLock;
 
 /// The CUDA engine for this build's llama.cpp (b13129 / llama-cpp-sys-2 0.1.162),
 /// built by .github/workflows/build-cuda-engine.yml and served from
-/// models.greencube.app/engines/. Set to None until the 0.1.162 pack is built
-/// and uploaded (a pack from 0.1.156 has a mismatched ABI and would be refused);
-/// NVIDIA computers stay on Vulkan until then.
-pub static CUDA_PACK: Option<CudaPack> = None;
+/// models.greencube.app/engines/. A pack from another llama-cpp-sys-2 does not
+/// fit: after an upgrade, build and upload a new one, or set this to None and
+/// NVIDIA computers use Vulkan.
+pub static CUDA_PACK: Option<CudaPack> = Some(CudaPack {
+    folder: "cuda12-llama-cpp-sys-2-0.1.162",
+    sha256: "18df4af0b13d3382c97e7e4468e55a238ac32d242c387c4fa5b2271e12b43e2c",
+    bytes: 623_719_444,
+});
 
 pub struct CudaPack {
     /// Folder under C:\models\engines, and the zip's name on the server.
@@ -275,4 +279,21 @@ fn download_and_unpack(pack: &CudaPack, zip_path: &std::path::Path, staging: &st
     let _ = std::fs::remove_dir_all(pack.dir());
     std::fs::rename(staging, pack.dir())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cuda_pack_is_built_for_this_llama_cpp() {
+        let Some(pack) = CUDA_PACK.as_ref() else { return };
+        let lock = include_str!("../Cargo.lock").replace("\r\n", "\n");
+        let version = lock
+            .split_once("name = \"llama-cpp-sys-2\"\nversion = \"")
+            .and_then(|(_, rest)| rest.split('"').next())
+            .expect("llama-cpp-sys-2 in Cargo.lock");
+        assert!(pack.folder.ends_with(&format!("llama-cpp-sys-2-{version}")), "{} was built for another llama-cpp-sys-2 than {version}", pack.folder);
+        assert_eq!(pack.sha256.len(), 64);
+    }
 }
