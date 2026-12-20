@@ -26,7 +26,10 @@ use std::sync::OnceLock;
 /// built by .github/workflows/build-cuda-engine.yml and served from
 /// models.greencube.app/engines/. A pack from another llama-cpp-sys-2 does not
 /// fit: after an upgrade, build and upload a new one, or set this to None and
-/// NVIDIA computers use Vulkan.
+/// NVIDIA computers use Vulkan. The uploaded pack holds Windows libraries.
+#[cfg(not(windows))]
+pub static CUDA_PACK: Option<CudaPack> = None;
+#[cfg(windows)]
 pub static CUDA_PACK: Option<CudaPack> = Some(CudaPack {
     folder: "cuda12-llama-cpp-sys-2-0.1.162",
     sha256: "18df4af0b13d3382c97e7e4468e55a238ac32d242c387c4fa5b2271e12b43e2c",
