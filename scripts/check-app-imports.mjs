@@ -6,13 +6,14 @@
 // Usage: node scripts/check-app-imports.mjs <folder holding app.exe>
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
-const dir = process.argv[2];
-if (!dir) {
+const rawDir = process.argv[2];
+if (!rawDir) {
   console.error("Usage: node scripts/check-app-imports.mjs <folder holding app.exe>");
   process.exit(2);
 }
+const dir = resolve(rawDir);
 const exe = join(dir, "app.exe");
 if (!existsSync(exe)) {
   console.error(`No app.exe in ${dir}`);
@@ -102,10 +103,13 @@ for (const bin of binaries) {
   const binDir = dirname(bin);
   // Optional GPU driver DLLs loaded only when that hardware/backend is selected.
   const isGpuBackend = /(?:^|[\\/])ggml-(vulkan|cuda)\.dll$/i.test(rel);
+  // A standalone .exe in a subfolder does not search app.exe's root folder by
+  // default on Windows; only require sibling DLLs for it.
+  const isSubfolderExe = /\.exe$/i.test(bin) && binDir !== dir;
   const needed = imports(bin).filter((name) => !/^(api|ext)-ms-/i.test(name));
   totalImports += needed.length;
   const missing = needed.filter((name) => {
-    if (hasFileCaseInsensitive(binDir, name) || hasFileCaseInsensitive(dir, name)) return false;
+    if (hasFileCaseInsensitive(binDir, name) || (!isSubfolderExe && hasFileCaseInsensitive(dir, name))) return false;
     if (FORBIDDEN_SYSTEM32_RE.test(name)) return true;
     if (isGpuBackend && /^(vulkan-1|nvcuda|cudart64_\d+|cublas64_\d+|cublasLt64_\d+)\.dll$/i.test(name)) {
       return false;

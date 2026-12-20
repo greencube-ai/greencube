@@ -1012,6 +1012,25 @@ enum CardUse {
     Processor,
 }
 
+/// Builds a child process `PATH` with `app_dir` first so `sd-cli.exe` finds
+/// the Visual C++ runtime DLLs bundled beside `app.exe` on a fresh Windows PC.
+#[cfg(any(windows, test))]
+fn child_path_with_app_dir(
+    app_dir: &Path,
+    existing: Option<&std::ffi::OsStr>,
+) -> Option<std::ffi::OsString> {
+    let mut dirs = Vec::new();
+    dirs.push(app_dir.to_path_buf());
+    if let Some(existing) = existing {
+        for entry in std::env::split_paths(existing) {
+            if !entry.as_os_str().is_empty() && entry != app_dir {
+                dirs.push(entry);
+            }
+        }
+    }
+    std::env::join_paths(dirs).ok()
+}
+
 /// One run of sd-cli in `working`, leaving `WORKING_PICTURE` there. The engine
 /// prints a progress bar that rewrites itself with '\r', so output is split on
 /// both '\r' and '\n'. `card` says how much of the graphics card it may use
@@ -1088,6 +1107,15 @@ fn run_engine_once(
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
+        // Put app.exe's folder first on this child's PATH so sd-cli.exe and its
+        // DLLs find the bundled Visual C++ runtime DLLs on a fresh Windows PC.
+        if let Some(child_path) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+            .and_then(|app_dir| child_path_with_app_dir(&app_dir, std::env::var_os("PATH").as_deref()))
+        {
+            command.env("PATH", child_path);
+        }
     }
 
     on_progress(ImageProgress { stage: "starting", step: 0, steps: STEPS });
@@ -1657,5 +1685,26 @@ echo "[INFO   ] main.cpp:497  - save result image 0 to '$out' (success)"
         assert!(!target2.exists());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sd_cli_child_path_puts_app_folder_first_for_bundled_runtime() {
+        let app_dir = Path::new("/greencube/app");
+        let existing = std::env::join_paths([
+            Path::new("/system/bin"),
+            app_dir,
+            Path::new("/extra/tools"),
+        ])
+        .unwrap();
+        let combined = super::child_path_with_app_dir(app_dir, Some(existing.as_os_str())).unwrap();
+        let entries: Vec<_> = std::env::split_paths(&combined).collect();
+        assert_eq!(entries[0], app_dir);
+        assert_eq!(entries[1], Path::new("/system/bin"));
+        assert_eq!(entries[2], Path::new("/extra/tools"));
+        assert_eq!(entries.len(), 3, "app_dir should not be duplicated");
+
+        let only_app = super::child_path_with_app_dir(app_dir, None).unwrap();
+        let only_entries: Vec<_> = std::env::split_paths(&only_app).collect();
+        assert_eq!(only_entries, vec![app_dir.to_path_buf()]);
     }
 }
