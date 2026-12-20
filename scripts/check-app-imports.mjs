@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Every DLL app.exe imports must sit beside it or come with Windows. Run on the
-// installer's unpacked contents: a DLL the app links to but the installer leaves
-// out stops the app before its first window, on every PC.
+// Every DLL app.exe and every bundled DLL imports must sit beside it (or in
+// the app root) or come with clean Windows. Run on the installer's unpacked
+// contents: a missing DLL in app.exe OR any DLL it loads (like llama-common.dll
+// linking unbundled OpenSSL on CI) stops the app before its first window.
 // Usage: node scripts/check-app-imports.mjs <folder holding app.exe>
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 
 const dir = process.argv[2];
 if (!dir) {
@@ -18,19 +19,31 @@ if (!existsSync(exe)) {
   process.exit(2);
 }
 
+// Non-Windows third-party DLLs that CI runners often install globally (even in
+// System32) but normal Windows PCs do NOT have. Must NEVER be satisfied from
+// System32 — they must be bundled beside the app or not linked at all.
+const FORBIDDEN_SYSTEM32_RE = /^(libcrypto|libssl|libcurl|openssl|libgcc|libstdc\+\+|libwinpthread)/i;
+
 // The DLL names in a PE file's import directory.
 function imports(file) {
   const pe = readFileSync(file);
+  if (pe.length < 0x40 || pe.readUInt16LE(0) !== 0x5a4d) return [];
   const header = pe.readUInt32LE(0x3c);
+  if (header + 24 > pe.length || pe.readUInt32LE(header) !== 0x00004550) return [];
   const sections = pe.readUInt16LE(header + 6);
   const optionalSize = pe.readUInt16LE(header + 20);
   const optional = header + 24;
   const dataDirectories = optional + (pe.readUInt16LE(optional) === 0x20b ? 112 : 96);
   const importRva = pe.readUInt32LE(dataDirectories + 8);
+  if (importRva === 0) return [];
   const table = [];
   for (let i = 0; i < sections; i++) {
     const at = optional + optionalSize + i * 40;
-    table.push({ size: Math.max(pe.readUInt32LE(at + 8), pe.readUInt32LE(at + 16)), rva: pe.readUInt32LE(at + 12), raw: pe.readUInt32LE(at + 20) });
+    table.push({
+      size: Math.max(pe.readUInt32LE(at + 8), pe.readUInt32LE(at + 16)),
+      rva: pe.readUInt32LE(at + 12),
+      raw: pe.readUInt32LE(at + 20),
+    });
   }
   const offset = (rva) => {
     const section = table.find((s) => rva >= s.rva && rva < s.rva + s.size);
@@ -47,11 +60,55 @@ function imports(file) {
   return names;
 }
 
+// Collect app.exe and all bundled DLLs (excluding NSIS uninstall.exe and optional
+// dynamic backends loaded on demand like vulkan/cuda packs where GPU drivers supply
+// vulkan-1.dll / nvcuda.dll).
+function collectBinaries(root) {
+  const out = [];
+  function walk(folder) {
+    for (const entry of readdirSync(folder)) {
+      const full = join(folder, entry);
+      const st = statSync(full);
+      if (st.isDirectory()) {
+        walk(full);
+      } else if (/\.(dll|exe)$/i.test(entry) && !/^uninstall\.exe$/i.test(entry)) {
+        out.push(full);
+      }
+    }
+  }
+  walk(root);
+  return out.sort();
+}
+
 const system32 = join(process.env.SystemRoot || "C:\\Windows", "System32");
-const needed = imports(exe).filter((name) => !/^(api|ext)-ms-/i.test(name));
-const missing = needed.filter((name) => !existsSync(join(dir, name)) && !existsSync(join(system32, name)));
-if (missing.length) {
-  console.error(`app.exe needs ${missing.join(", ")}, which the installer does not carry and Windows does not have.`);
+const binaries = collectBinaries(dir);
+const failures = [];
+let totalImports = 0;
+
+for (const bin of binaries) {
+  const rel = relative(dir, bin);
+  const binDir = dirname(bin);
+  // Optional GPU driver DLLs loaded only when that hardware/backend is selected.
+  const isGpuBackend = /(?:^|[\\/])ggml-(vulkan|cuda)\.dll$/i.test(rel);
+  const needed = imports(bin).filter((name) => !/^(api|ext)-ms-/i.test(name));
+  totalImports += needed.length;
+  const missing = needed.filter((name) => {
+    if (existsSync(join(binDir, name)) || existsSync(join(dir, name))) return false;
+    if (FORBIDDEN_SYSTEM32_RE.test(name)) return true;
+    if (isGpuBackend && /^(vulkan-1|nvcuda|cudart64_\d+|cublas64_\d+|cublasLt64_\d+)\.dll$/i.test(name)) {
+      return false;
+    }
+    return !existsSync(join(system32, name));
+  });
+  if (missing.length) {
+    failures.push(`${rel} needs ${missing.join(", ")}`);
+  }
+}
+
+if (failures.length) {
+  for (const line of failures) {
+    console.error(`MISSING DLL: ${line} (not bundled and not a clean Windows system DLL).`);
+  }
   process.exit(1);
 }
-console.log(`app.exe imports ${needed.length} DLLs; each is beside it or in Windows.`);
+console.log(`Checked ${binaries.length} binaries (${totalImports} DLL imports); each is bundled or in clean Windows.`);

@@ -546,6 +546,10 @@ fn main() {
         },
     );
     config.define("LLAMA_CURL", "OFF");
+    // llama.cpp replaced LLAMA_CURL with LLAMA_OPENSSL (default ON). Turn it off
+    // everywhere so CI runners with OpenSSL pre-installed never dynamically link
+    // llama-common.dll against unbundled libcrypto-3-x64.dll / libssl-3-x64.dll.
+    config.define("LLAMA_OPENSSL", "OFF");
 
     if matches!(target_os, TargetOs::Windows(WindowsVariant::Msvc)) {
         config.cxxflag("/EHsc");
