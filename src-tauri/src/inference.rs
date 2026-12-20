@@ -4,6 +4,7 @@ use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context, Result};
 
+use crate::draft_depth::DraftDepth;
 use crate::routing::Route;
 use llama_cpp_2::{
     context::{
@@ -213,7 +214,14 @@ pub(crate) fn clear_mtp_draft_model() {
     if let Ok(mut slot) = mtp_draft_slot().lock() {
         *slot = None;
     }
+    if let Ok(mut learned) = DRAFT_DEPTH.lock() {
+        *learned = None;
+    }
 }
+
+/// What the loaded engine and its helper have taught `DraftDepth` so far, kept
+/// from one answer to the next.
+static DRAFT_DEPTH: Mutex<Option<DraftDepth>> = Mutex::new(None);
 
 /// Where to place the companion MTP speculative drafter relative to the target model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3736,7 +3744,8 @@ where
                             // Integrated GPUs & CPU are memory-bandwidth bound, so n_max=2 avoids wasted
                             // draft verification work and wins on both Cube 2B (21.74 vs 20.60 tok/s)
                             // and Cube 4B (12.30 vs 10.68 tok/s, 172s vs 190s). Discrete GPUs with fast
-                            // dedicated VRAM keep n_max=4.
+                            // dedicated VRAM may go to 4. This is the limit: `DraftDepth` finds the best
+                            // depth below it while writing.
                             let default_n_max = if graphics_is_integrated() || is_processor_only_context() || !draft_on_gpu {
                                 2
                             } else {
@@ -3936,6 +3945,12 @@ where
         let mut accepted_total = 0usize;
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
+        let deepest = mtp.n_max();
+        let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
+        let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
+        let mut depth = learned.filter(|depth| depth.deepest() == deepest).unwrap_or_else(|| DraftDepth::new(deepest));
+        // The first step of an answer can include one-off work of the graphics driver.
+        let mut first_step = true;
 
         let reason = loop {
             if model.is_eog_token(next_token) {
@@ -3962,6 +3977,7 @@ where
             let rem_after = (n_prompt + max_tokens as i32 - n_cur - 1)
                 .min(ctx_window as i32 - n_cur - 2)
                 .max(0) as usize;
+            let step_started = std::time::Instant::now();
 
             // Hybrid Prompt Lookup + MTP: when the model is quoting, summarizing, or
             // editing text already in the prompt/chat (exact 5-gram+ match, avoiding
@@ -3976,7 +3992,8 @@ where
             let raw_draft = if using_pld {
                 pld_draft
             } else if rem_after > 0 {
-                mtp.draft(n_cur, next_token, &read_tokens).unwrap_or_default()
+                let guesses = if fixed_depth { deepest } else { depth.next() };
+                mtp.draft(n_cur, next_token, &read_tokens, guesses.min(rem_after)).unwrap_or_default()
             } else {
                 Vec::new()
             };
@@ -4086,7 +4103,15 @@ where
                 Some(tok) => tok,
                 None => sampler.pick_ith(mtp.target_context(), draft.len() as i32),
             };
+            if !using_pld {
+                let seconds = (!first_step).then(|| step_started.elapsed().as_secs_f32());
+                depth.learn(draft.len(), n_accepted as usize, seconds);
+            }
+            first_step = false;
         };
+        if let Ok(mut learned) = DRAFT_DEPTH.lock() {
+            *learned = Some(depth);
+        }
 
         if drafted_total > 0 {
             log::info!(

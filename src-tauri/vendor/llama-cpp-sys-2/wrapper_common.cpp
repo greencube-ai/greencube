@@ -1,5 +1,6 @@
 #include "wrapper_common.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -301,7 +302,8 @@ extern "C" llama_rs_status llama_rs_mtp_speculative_draft(
         auto & params = common_speculative_get_draft_params(spec->spec, LLAMA_RS_MTP_SEQ_ID);
         params = {
             true,
-            spec->params.draft.n_max,
+            // the caller's room is this step's limit: a shallower step costs less
+            (int32_t) std::min<size_t>(spec->params.draft.n_max, out_tokens_capacity),
             n_past,
             id_last,
             &spec->prompt,

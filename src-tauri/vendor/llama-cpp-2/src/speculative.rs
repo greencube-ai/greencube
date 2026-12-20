@@ -150,7 +150,8 @@ impl<'model> MtpSpeculative<'model> {
         status_to_result(status)
     }
 
-    /// Generate draft tokens after `id_last`.
+    /// Generate up to `at_most` draft tokens after `id_last` (and never more than
+    /// the `n_max` this was made with).
     ///
     /// # Errors
     ///
@@ -161,13 +162,17 @@ impl<'model> MtpSpeculative<'model> {
         n_past: i32,
         id_last: LlamaToken,
         prompt_tokens: &[LlamaToken],
+        at_most: usize,
     ) -> Result<Vec<LlamaToken>, MtpSpeculativeError> {
         if n_past < 0 {
             return Err(MtpSpeculativeError::InvalidParams);
         }
+        if at_most == 0 {
+            return Ok(Vec::new());
+        }
 
         let prompt = tokens_to_raw(prompt_tokens);
-        let mut raw_out = vec![0; self.n_max];
+        let mut raw_out = vec![0; self.n_max.min(at_most)];
         let mut out_len = 0_usize;
         let status = unsafe {
             llama_cpp_sys_2::llama_rs_mtp_speculative_draft(
@@ -199,6 +204,14 @@ impl<'model> MtpSpeculative<'model> {
             llama_cpp_sys_2::llama_rs_mtp_speculative_accept(self.raw.as_mut_ptr(), n_accepted)
         };
         status_to_result(status)
+    }
+}
+
+impl MtpSpeculative<'_> {
+    /// The most draft tokens one call to [`Self::draft`] can return.
+    #[must_use]
+    pub fn n_max(&self) -> usize {
+        self.n_max
     }
 }
 
