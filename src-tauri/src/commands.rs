@@ -20223,11 +20223,6 @@ fn run_memory_capture_inference(
     }
 }
 
-/// Automatic pre-turn compaction is kept off until a dedicated compaction PR
-/// demonstrates clearly better multi-topic recall than plain window trimming.
-/// The context meter and manual compact action stay active.
-const AUTO_COMPACTION_ENABLED: bool = false;
-
 /// Maximum wall-clock time pre-turn automatic compaction is allowed to take
 /// before falling back to the instant extractive summary so slow laptops never
 /// stall a reply for minutes.
@@ -66012,9 +66007,12 @@ pub fn send_message_streaming(
 
             // Auto-compact older messages synchronously right before answering once
             // active history + summary + this turn reaches >=80% of THIS PC's live
-            // flexible window. Disabled for 0.1.56 (`AUTO_COMPACTION_ENABLED`) until
-            // summary recall beats plain trimming on multi-topic chats.
-            if AUTO_COMPACTION_ENABLED && !isolate_context && generation_is_current() {
+            // flexible window. Disabled for 0.1.56 (`compaction::AUTO_COMPACTION_ENABLED`)
+            // until summary recall beats plain trimming on multi-topic chats.
+            if crate::compaction::AUTO_COMPACTION_ENABLED
+                && !isolate_context
+                && generation_is_current()
+            {
                 let incoming_tokens = crate::compaction::estimate_tokens(&primary_user_prompt);
                 let existing_summary_text = conversation_summary
                     .as_ref()

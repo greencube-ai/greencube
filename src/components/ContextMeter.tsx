@@ -6,7 +6,7 @@ export interface ConversationContextStatus {
   used_tokens: number;
   context_window: number;
   fill_percent: number;
-  auto_compact_threshold_percent: number;
+  auto_compact_threshold_percent: number | null;
   total_messages: number;
   active_messages: number;
   compacted_messages: number;
@@ -88,7 +88,8 @@ export function ContextMeter({
   const baseUsed = status?.used_tokens ?? 0;
   const usedTokens = baseUsed + Math.max(0, draftTokens);
   const fillPercent = Math.min(100, Math.round((usedTokens / contextWindow) * 100));
-  const threshold = status?.auto_compact_threshold_percent ?? 80;
+  const autoThreshold = status?.auto_compact_threshold_percent ?? null;
+  const highThreshold = autoThreshold ?? 80;
   const canCompact = Boolean(status?.can_compact && onCompact && !disabled && !compacting);
 
   // Ring geometry (16x16 SVG, r=6, circumference ≈ 37.7)
@@ -97,7 +98,7 @@ export function ContextMeter({
   const clampedFill = Math.max(0, Math.min(100, fillPercent));
   const dashOffset = circumference * (1 - clampedFill / 100);
 
-  const isHigh = fillPercent >= threshold;
+  const isHigh = fillPercent >= highThreshold;
   const isWarm = !isHigh && fillPercent >= 65;
 
   const ringStroke = isHigh
@@ -112,12 +113,18 @@ export function ContextMeter({
       ? "border-[color-mix(in_srgb,#D97706_38%,var(--hairline))] text-[#B45309] dark:text-[#F59E0B] bg-[color-mix(in_srgb,#D97706_8%,transparent)]"
       : "border-[var(--hairline)] text-ink-soft bg-transparent hover:border-transparent hover:bg-[var(--chip-warm)] hover:text-ink";
 
-  const tooltip = t("Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%", {
-    pct: fillPercent,
-    used: formatTokenCount(usedTokens),
-    limit: formatWindowSize(contextWindow),
-    threshold,
-  });
+  const tooltip =
+    autoThreshold !== null
+      ? t("Context window: {pct}% ({used} / {limit} tokens) · Auto-compacts at {threshold}%", {
+          pct: fillPercent,
+          used: formatTokenCount(usedTokens),
+          limit: formatWindowSize(contextWindow),
+          threshold: autoThreshold,
+        })
+      : `${t("Context window")}: ${fillPercent}% (${t("{used} / {limit} tokens", {
+          used: formatTokenCount(usedTokens),
+          limit: formatWindowSize(contextWindow),
+        })})`;
 
   return (
     <span ref={rootRef} className="relative flex shrink-0 items-center">
@@ -199,12 +206,14 @@ export function ContextMeter({
             <span className="font-medium text-ink">{fillPercent}%</span>
           </div>
 
-          <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
-            {t(
-              "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.",
-              { threshold }
-            )}
-          </p>
+          {autoThreshold !== null && (
+            <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
+              {t(
+                "Adjusts automatically to free RAM on this PC. At {threshold}%, older messages compact automatically so I keep remembering this chat.",
+                { threshold: autoThreshold }
+              )}
+            </p>
+          )}
 
           {status?.has_summary && (
             <div className="mt-2.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface-sunken)] px-2.5 py-2">

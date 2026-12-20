@@ -17,6 +17,11 @@ use serde::Serialize;
 
 use crate::db::{ConversationContextSummary, StoredMessage};
 
+/// Automatic pre-turn compaction is kept off until a dedicated compaction PR
+/// demonstrates clearly better multi-topic recall than plain window trimming.
+/// The context meter and manual compact action stay active.
+pub const AUTO_COMPACTION_ENABLED: bool = false;
+
 /// Auto-compaction threshold as a percentage of the live context window.
 pub const AUTO_COMPACT_THRESHOLD_PERCENT: u8 = 80;
 
@@ -56,7 +61,7 @@ pub struct ContextStatus {
     pub used_tokens: usize,
     pub context_window: u32,
     pub fill_percent: u8,
-    pub auto_compact_threshold_percent: u8,
+    pub auto_compact_threshold_percent: Option<u8>,
     pub total_messages: usize,
     pub active_messages: usize,
     pub compacted_messages: usize,
@@ -315,7 +320,8 @@ pub fn build_context_status(
         used_tokens,
         context_window,
         fill_percent,
-        auto_compact_threshold_percent: AUTO_COMPACT_THRESHOLD_PERCENT,
+        auto_compact_threshold_percent: AUTO_COMPACTION_ENABLED
+            .then_some(AUTO_COMPACT_THRESHOLD_PERCENT),
         total_messages,
         active_messages: active_count,
         compacted_messages,
@@ -644,7 +650,10 @@ mod tests {
         assert_eq!(status.used_tokens, 0);
         assert_eq!(status.fill_percent, 0);
         assert_eq!(status.context_window, 65_536);
-        assert_eq!(status.auto_compact_threshold_percent, 80);
+        assert_eq!(
+            status.auto_compact_threshold_percent,
+            AUTO_COMPACTION_ENABLED.then_some(AUTO_COMPACT_THRESHOLD_PERCENT)
+        );
         assert!(!status.has_summary);
         assert!(!status.can_compact);
         assert_eq!(status.total_messages, 0);
