@@ -289,10 +289,10 @@ pub fn detect_gpu_count() -> u64 {
 }
 
 /// Minimum dedicated VRAM (1.5 GiB) for a discrete GPU, and minimum UMA pool
-/// (4 GiB) for a standalone large-UMA integrated GPU (e.g. AMD Strix Halo) when
-/// no discrete GPU is present.
+/// (16 GiB) for a standalone large-UMA integrated GPU (e.g. AMD Strix Halo
+/// 64-96 GB) when no discrete GPU is present.
 const DISCRETE_GPU_MIN_BYTES: u64 = 1_536 * 1024 * 1024;
-const UNIFIED_IGPU_MIN_BYTES: u64 = 4 * BYTES_PER_GIB;
+const UNIFIED_IGPU_MIN_BYTES: u64 = 16 * BYTES_PER_GIB;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct GpuAdapterInfo {
@@ -306,8 +306,9 @@ struct GpuAdapterInfo {
 ///   largest card (so RTX 4090 24 GB + old 6 GB display card stays 24 GB / 1 card,
 ///   while 2x RTX 3090 = 48 GB / 2 cards and 4x RTX 5090 = 128 GB / 4 cards).
 /// - If NO discrete GPU is present: allow a single large-UMA integrated GPU
-///   (>= 4 GiB carved out, e.g. Strix Halo 64-96 GB) while keeping standard
-///   laptop iGPUs (128 MiB - 2 GB) at `(0, 0)` so laptops stay on the CPU/iGPU tier.
+///   (>= 16 GiB carved out, e.g. Strix Halo 64-96 GB) while keeping standard
+///   laptop iGPUs (128 MiB - 4 GB BIOS carve-out) at `(0, 0)` so laptops stay
+///   on the CPU/iGPU tier.
 fn summarize_gpu_adapters(adapters: &[GpuAdapterInfo]) -> (u64, u64) {
     let max_discrete = adapters
         .iter()
@@ -347,8 +348,9 @@ fn summarize_gpu_adapters(adapters: &[GpuAdapterInfo]) -> (u64, u64) {
     }
 }
 
-/// Query llama.cpp's ggml device list when GPU backends are loaded: Vulkan/CUDA
-/// report the exact hardware device type (`Gpu` vs `IntegratedGpu`) and memory.
+/// Query llama.cpp's ggml device list on Linux when GPU backends are loaded:
+/// Vulkan/CUDA report the exact hardware device type (`Gpu` vs `IntegratedGpu`).
+#[cfg(target_os = "linux")]
 fn detect_gpu_adapters_from_ggml() -> Option<Vec<GpuAdapterInfo>> {
     use llama_cpp_2::LlamaBackendDeviceType::{Gpu, IntegratedGpu};
     let devices = llama_cpp_2::list_llama_ggml_backend_devices();
@@ -374,42 +376,33 @@ fn detect_gpu_adapters_from_ggml() -> Option<Vec<GpuAdapterInfo>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// Classify a DXGI/PCI adapter as integrated vs discrete when ggml GPU backends
-/// are not yet loaded. Handles AMD Ryzen APUs (2-4 GB UMA carve-out) and Intel
-/// UHD/Iris/integrated Arc accurately.
-#[cfg(any(windows, test))]
-fn is_integrated_adapter_hint(vendor_id: u32, name: &str, dedicated_bytes: u64) -> bool {
-    const VENDOR_INTEL: u32 = 0x8086;
-    const VENDOR_AMD: u32 = 0x1002;
-    let lower = name.to_ascii_lowercase();
-    if vendor_id == VENDOR_INTEL {
-        // Intel discrete Arc cards ship with >= 6 GB dedicated VRAM; integrated
-        // Core Ultra "Arc Graphics" and UHD/Iris report tiny dedicated pools.
-        return !lower.contains("arc") || dedicated_bytes < 4 * BYTES_PER_GIB;
+/// Ask Windows Direct3D 12 directly whether a DXGI adapter uses unified memory
+/// (integrated GPU / APU) vs discrete VRAM. Avoids fragile chip-name lists and
+/// never depends on whether llama.cpp backends have been loaded yet.
+#[cfg(windows)]
+fn query_dxgi_adapter_is_uma(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter) -> Option<bool> {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12CreateDevice, ID3D12Device, D3D12_FEATURE_ARCHITECTURE,
+        D3D12_FEATURE_DATA_ARCHITECTURE,
+    };
+
+    let mut device: Option<ID3D12Device> = None;
+    // SAFETY: Standard Win32 D3D12 device query on a valid enumerated DXGI adapter;
+    // the temporary device handle is dropped immediately after reading UMA.
+    unsafe { D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut device).ok()? };
+    let device = device?;
+    let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE::default();
+    unsafe {
+        device
+            .CheckFeatureSupport(
+                D3D12_FEATURE_ARCHITECTURE,
+                std::ptr::from_mut(&mut arch).cast(),
+                std::mem::size_of::<D3D12_FEATURE_DATA_ARCHITECTURE>() as u32,
+            )
+            .ok()?;
     }
-    if vendor_id == VENDOR_AMD {
-        let discrete_marker = lower.contains(" rx ")
-            || lower.contains(" pro ")
-            || lower.contains("instinct")
-            || lower.contains("firepro")
-            || lower.contains("radeon vii");
-        if discrete_marker {
-            return false;
-        }
-        // Ryzen APUs ("AMD Radeon(TM) Graphics", 680M/760M/780M/880M/890M,
-        // 8050S/8060S, Vega mobile) are integrated even with 2-4+ GB UMA carve-out.
-        return lower.contains("radeon(tm) graphics")
-            || lower.contains("radeon graphics")
-            || lower.contains("vega")
-            || lower.contains("680m")
-            || lower.contains("760m")
-            || lower.contains("780m")
-            || lower.contains("880m")
-            || lower.contains("890m")
-            || lower.contains("8050s")
-            || lower.contains("8060s");
-    }
-    dedicated_bytes < DISCRETE_GPU_MIN_BYTES
+    Some(arch.UMA.as_bool())
 }
 
 /// The most this machine's graphics may take from system memory (what Windows
@@ -578,26 +571,29 @@ fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
                     .position(|&c| c == 0)
                     .unwrap_or(desc.Description.len());
                 let name = String::from_utf16_lossy(&desc.Description[..name_end]);
-                let is_integrated = is_integrated_adapter_hint(desc.VendorId, &name, dedicated);
+                if name.contains("Basic Render") {
+                    i += 1;
+                    continue;
+                }
+                let uma = query_dxgi_adapter_is_uma(&adapter);
+                let is_integrated = uma.unwrap_or(dedicated < DISCRETE_GPU_MIN_BYTES);
                 log::info!(
-                    "DXGI adapter #{i}: '{name}' vendor=0x{:04x} integrated={is_integrated} \
+                    "DXGI adapter #{i}: '{name}' vendor=0x{:04x} uma={uma:?} integrated={is_integrated} \
                      dedicated_vram={} MiB shared_system={} MiB",
                     desc.VendorId,
                     dedicated / (1024 * 1024),
                     shared / (1024 * 1024)
                 );
-                if !name.contains("Basic Render") {
-                    SHARED_GRAPHICS_BYTES.fetch_max(shared, std::sync::atomic::Ordering::Relaxed);
-                    dxgi_adapters.push(GpuAdapterInfo {
-                        vram_bytes: dedicated,
-                        is_integrated,
-                    });
-                    adapter_labels.push(format!(
-                        "{name} ({} MiB, {})",
-                        dedicated / (1024 * 1024),
-                        if is_integrated { "iGPU" } else { "dGPU" }
-                    ));
-                }
+                SHARED_GRAPHICS_BYTES.fetch_max(shared, std::sync::atomic::Ordering::Relaxed);
+                dxgi_adapters.push(GpuAdapterInfo {
+                    vram_bytes: dedicated,
+                    is_integrated,
+                });
+                adapter_labels.push(format!(
+                    "{name} ({} MiB, {})",
+                    dedicated / (1024 * 1024),
+                    if is_integrated { "iGPU" } else { "dGPU" }
+                ));
             }
             Err(e) => log::warn!("DXGI adapter #{i} GetDesc failed: {e:?}"),
         }
@@ -610,8 +606,9 @@ fn detect_gpu_vram_and_count_inner() -> (u64, u64) {
         return (gb, if gb > 0 { 1 } else { 0 });
     }
 
-    let adapters = detect_gpu_adapters_from_ggml().unwrap_or(dxgi_adapters);
-    let (gb, gpu_count) = summarize_gpu_adapters(&adapters);
+    // Always size Windows VRAM from DXGI + D3D12 UMA, never from Vulkan's
+    // shared-RAM heap (which reports ~8.85 GiB on a 16 GB iGPU laptop).
+    let (gb, gpu_count) = summarize_gpu_adapters(&dxgi_adapters);
     if gb > 0 {
         log::info!(
             "GPU acceleration target: {} card(s) with {} GB usable VRAM (adapters: {})",
@@ -1398,14 +1395,9 @@ mod tests {
         assert_eq!(summarize_gpu_adapters(&[dgpu(96 * BYTES_PER_GIB); 2]), (192, 2));
         // Standalone AMD Strix Halo large UMA (64 GB carved out, no dGPU): (64, 1)
         assert_eq!(summarize_gpu_adapters(&[igpu(64 * BYTES_PER_GIB)]), (64, 1));
-
-        // Vendor/name integrated classifier sanity checks
-        assert!(is_integrated_adapter_hint(0x1002, "AMD Radeon(TM) 780M Graphics", 2 * BYTES_PER_GIB));
-        assert!(is_integrated_adapter_hint(0x1002, "AMD Radeon(TM) Graphics", 4 * BYTES_PER_GIB));
-        assert!(!is_integrated_adapter_hint(0x1002, "AMD Radeon RX 7900 XTX", 24 * BYTES_PER_GIB));
-        assert!(is_integrated_adapter_hint(0x8086, "Intel(R) Arc(TM) Graphics", 128 * mib));
-        assert!(!is_integrated_adapter_hint(0x8086, "Intel(R) Arc(TM) A770 Graphics", 16 * BYTES_PER_GIB));
-        assert!(!is_integrated_adapter_hint(0x10DE, "NVIDIA GeForce RTX 4060 Laptop GPU", 8 * BYTES_PER_GIB));
+        // Laptop iGPU with 4 GB BIOS carve-out or 8.85 GiB shared heap stays (0, 0)
+        assert_eq!(summarize_gpu_adapters(&[igpu(4 * BYTES_PER_GIB)]), (0, 0));
+        assert_eq!(summarize_gpu_adapters(&[igpu(9 * BYTES_PER_GIB)]), (0, 0));
     }
 
     #[test]

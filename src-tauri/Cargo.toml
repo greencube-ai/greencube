@@ -124,6 +124,8 @@ windows-capture = { version = "1", optional = true }
 winreg = "0.52"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi",
     "Win32_Security",
     "Win32_Security_Authorization",
