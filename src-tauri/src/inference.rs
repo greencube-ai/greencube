@@ -1575,7 +1575,7 @@ pub fn attach_room(fallback: usize) -> usize {
 /// The window a context made now for this engine would get: read-only memory
 /// check matching `new_context_with_fallback` without mutating hysteresis state.
 pub fn window_now(model: &LlamaModel, n_ctx: u32) -> u32 {
-    if should_use_quantized_kv(model, n_ctx) {
+    if should_use_quantized_kv(model) {
         build_ctx_params_inner(n_ctx, true, false).1
     } else {
         build_ctx_params_inner(n_ctx.min(f16_window_cap()), false, false).1
@@ -1864,23 +1864,21 @@ pub(crate) fn planned_window(model: &LlamaModel, n_ctx: u32) -> u32 {
 ///   +48% on Cube 4B: 10.68 vs 7.20 tok/s) AND doubles safe context window (8192 vs 4096)!
 /// - Discrete non-NVIDIA Vulkan cards (AMD RX 5700 XT / RX 6600 / RX 580 with fast dedicated VRAM):
 ///   **F16 + Flash Attention OFF** wins (+16-21% in Pawel's 5,750-run study) when VRAM has room.
-/// - CUDA prefers F16 + FA ON when the card fits the window (+4-6% on RTX 3050).
-/// - Tight RAM (< 4 GB) or small-VRAM NVIDIA Vulkan cards fall back to Q8_0 + FA ON
-///   where supported so context stays usable.
+/// - NVIDIA, on CUDA as on Vulkan: **Q8_0 + FA ON**. F16 wrote no faster on a T4 (E2B, 20 Dec)
+///   and its window stops at 32,768 tokens, so a 45,000-token document got no answer.
+/// - Tight RAM (< 4 GB) falls back to Q8_0 + FA ON where supported so context stays usable.
 /// Pure decision core for `should_use_quantized_kv`, separated so unit tests can
 /// verify how `GREENCUBE_KV`, `FitKvMode` locks from the Auto-Fit Ladder, CPU
-/// fallback, CUDA, iGPU, and discrete AMD Vulkan interact.
+/// fallback, iGPU, and discrete AMD Vulkan interact.
 #[allow(clippy::too_many_arguments)]
 fn decide_quantized_kv(
     env_kv: Option<&str>,
     model_supported: bool,
     processor_only: bool,
     fit_kv: crate::runtime::FitKvMode,
-    is_cuda: bool,
     is_integrated: bool,
     is_discrete_amd_vulkan: bool,
     card_window: Option<u32>,
-    n_ctx: u32,
     avail_gb: u64,
 ) -> bool {
     if let Some(val) = env_kv {
@@ -1905,10 +1903,6 @@ fn decide_quantized_kv(
         crate::runtime::FitKvMode::F16 => return false,
         crate::runtime::FitKvMode::Auto => {}
     }
-    if is_cuda {
-        let card_has_room = card_window.is_some_and(|w| w >= n_ctx.min(16_384));
-        return !card_has_room;
-    }
     // Integrated laptop GPUs (shared system memory): Q8_0 + FA ON cuts memory bandwidth in half
     // and measured +48% to +57% faster with MTP while doubling the safe context window (11 Dec).
     if is_integrated {
@@ -1926,7 +1920,7 @@ fn decide_quantized_kv(
     true
 }
 
-pub(crate) fn should_use_quantized_kv(model: &LlamaModel, n_ctx: u32) -> bool {
+pub(crate) fn should_use_quantized_kv(model: &LlamaModel) -> bool {
     let env_kv = std::env::var("GREENCUBE_KV").ok();
     let model_supported = model_supports_quantized_kv(model);
     let processor_only = is_processor_only_context();
@@ -1948,8 +1942,6 @@ pub(crate) fn should_use_quantized_kv(model: &LlamaModel, n_ctx: u32) -> bool {
     // Only refresh system memory when the decision branch actually needs it.
     let needs_ram = processor_only
         || (fit_kv == crate::runtime::FitKvMode::Auto
-            && !is_cuda
-            && !is_integrated
             && is_discrete_amd_vulkan
             && !card_window.is_some_and(|w| w >= 8_192));
     let avail_gb = if needs_ram {
@@ -1965,11 +1957,9 @@ pub(crate) fn should_use_quantized_kv(model: &LlamaModel, n_ctx: u32) -> bool {
         model_supported,
         processor_only,
         fit_kv,
-        is_cuda,
         is_integrated,
         is_discrete_amd_vulkan,
         card_window,
-        n_ctx,
         avail_gb,
     )
 }
@@ -2056,7 +2046,7 @@ pub(crate) fn new_context_with_fallback_ex<'a>(
     n_ctx: u32,
 ) -> Result<(LlamaContext<'a>, u32, bool)> {
     let mut failed_q8_initial: Option<u32> = None;
-    if should_use_quantized_kv(model, n_ctx) {
+    if should_use_quantized_kv(model) {
         let initial_q = build_ctx_params_inner(n_ctx, true, false).1;
         failed_q8_initial = Some(initial_q);
         for requested in context_window_ladder(initial_q) {
@@ -3657,7 +3647,7 @@ where
     let _busy = crate::benchmark::EngineBusy::start();
 
     let model_key = model.identity_key();
-    let want_qkv = should_use_quantized_kv(model, n_ctx);
+    let want_qkv = should_use_quantized_kv(model);
     let want_cpu = is_processor_only_context();
     let want_window = if want_qkv {
         build_ctx_params_inner(n_ctx, true, false).1
@@ -4663,10 +4653,8 @@ mod tests {
             false,
             FitKvMode::Q8_0,
             false,
-            false,
             true,
             Some(16_384),
-            16_384,
             40,
         ));
         // Rung 1 / Rung 3a locked F16 keeps F16 on AMD Vulkan even at 4096 window / low RAM.
@@ -4676,10 +4664,8 @@ mod tests {
             false,
             FitKvMode::F16,
             false,
-            false,
             true,
             Some(4_096),
-            4_096,
             2,
         ));
         // FitKvMode::Auto preserves hardware-aware defaults: iGPU -> Q8_0, roomy AMD -> F16.
@@ -4688,11 +4674,9 @@ mod tests {
             true,
             false,
             FitKvMode::Auto,
-            false,
             true,
             false,
             None,
-            8_192,
             10,
         ));
         assert!(!decide_quantized_kv(
@@ -4701,10 +4685,8 @@ mod tests {
             false,
             FitKvMode::Auto,
             false,
-            false,
             true,
             Some(32_768),
-            32_768,
             40,
         ));
         // Unsupported model architecture NEVER gets Q8_0, even if locked or env-requested.
@@ -4713,11 +4695,9 @@ mod tests {
             false,
             false,
             FitKvMode::Q8_0,
-            false,
             true,
             false,
             Some(8_192),
-            8_192,
             4,
         ));
         // Explicit GREENCUBE_KV=f16 overrides ladder Q8_0 for A/B benchmarks.
@@ -4727,10 +4707,8 @@ mod tests {
             false,
             FitKvMode::Q8_0,
             false,
-            false,
             true,
             Some(16_384),
-            16_384,
             40,
         ));
         // Temporary CPU benchmark context ignores the resident GPU model's Q8_0 lock.
@@ -4740,12 +4718,12 @@ mod tests {
             true,
             FitKvMode::Q8_0,
             false,
-            false,
             true,
             Some(16_384),
-            8_192,
             40,
         ));
+        // An NVIDIA card keeps the long window, whichever engine it runs on.
+        assert!(decide_quantized_kv(None, true, false, FitKvMode::Auto, false, false, Some(131_072), 40));
         // MTP placement gate honours the ladder's gpu_mtp_allowed decision,
         // skips cross-device CPU MTP when target is on GPU, and skips CPU MTP
         // by default unless explicitly opted in via GREENCUBE_MTP=1.

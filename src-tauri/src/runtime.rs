@@ -2000,7 +2000,7 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
     sys.refresh_memory();
     let available = crate::hardware::available_memory_bytes(&sys);
     // The cache the answers will use, decided the same way they decide it.
-    let q8 = crate::inference::should_use_quantized_kv(model, model.n_ctx_train());
+    let q8 = crate::inference::should_use_quantized_kv(model);
     let probe = |window: u32| -> Option<u64> {
         let before = process_private_bytes()?;
         let context = model.new_context(backend, crate::inference::context_params_at(window, q8)).ok()?;
