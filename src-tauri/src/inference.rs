@@ -426,10 +426,29 @@ struct Checkpoints {
     instructions: Vec<PrefixCache>,
 }
 
-/// Everyday chat, coding, study material, web answers, the searches written
-/// for a web question and a message rewritten in its conversation each have
-/// their own.
-const INSTRUCTION_SNAPSHOTS: usize = 6;
+/// Everyday chat, the card rules read after it, coding, study material, web
+/// answers, the searches written for a web question and a message rewritten in
+/// its conversation each have their own.
+const INSTRUCTION_SNAPSHOTS: usize = 7;
+
+/// Keep a new instructions snapshot. When the list is full the first one goes:
+/// every use moves a snapshot to the end (`mark_instructions_used`), so that is
+/// the one unused longest. Generic so the order is tested without a model.
+fn keep_instructions<T>(kept: &mut Vec<T>, new: T) {
+    if kept.len() >= INSTRUCTION_SNAPSHOTS {
+        kept.remove(0);
+    }
+    kept.push(new);
+}
+
+/// Move the snapshot at `index` to the end, as the one used last. Dropped in the
+/// order they were made, the everyday snapshot (made first, at load) went first
+/// however often it was used: a session with cards, coding, study, a web answer
+/// and a maths question pushed it out until the next load (review, 21 Dec).
+fn mark_instructions_used<T>(kept: &mut Vec<T>, index: usize) {
+    let used = kept.remove(index);
+    kept.push(used);
+}
 
 fn checkpoint() -> &'static Mutex<Checkpoints> {
     CHECKPOINT.get_or_init(|| Mutex::new(Checkpoints::default()))
@@ -504,7 +523,7 @@ fn restore_checkpoint(ctx: &mut LlamaContext, model_key: usize, ctx_window: u32,
     if no_checkpoints() {
         return 0;
     }
-    let Ok(cache) = checkpoint().lock() else {
+    let Ok(mut cache) = checkpoint().lock() else {
         return 0;
     };
     let Some(saved) = longest_checkpoint(&cache, model_key, ctx_window, tokens) else {
@@ -515,7 +534,12 @@ fn restore_checkpoint(ctx: &mut LlamaContext, model_key: usize, ctx_window: u32,
         ctx.clear_kv_cache();
         return 0;
     }
-    saved.tokens.len()
+    let covers = saved.tokens.len();
+    let used = cache.instructions.iter().position(|kept| std::ptr::eq(kept, saved));
+    if let Some(index) = used {
+        mark_instructions_used(&mut cache.instructions, index);
+    }
+    covers
 }
 
 /// Read the part every chat prompt starts with, once, and keep the state there
@@ -540,12 +564,13 @@ pub fn prime_instructions(backend: &LlamaBackend, model: &LlamaModel, prompts: &
     let model_key = model.identity_key();
     // Before making a context: asked on every message of a kind that has its
     // own instructions, this must cost nothing once they are kept.
-    if let Ok(cache) = checkpoint().lock() {
+    if let Ok(mut cache) = checkpoint().lock() {
         let already = cache
             .instructions
             .iter()
-            .any(|saved| saved.model_key == model_key && saved.tokens[..] == first[..shared]);
-        if already {
+            .position(|saved| saved.model_key == model_key && saved.tokens[..] == first[..shared]);
+        if let Some(index) = already {
+            mark_instructions_used(&mut cache.instructions, index);
             return Ok(shared);
         }
     }
@@ -598,10 +623,7 @@ pub fn prime_instructions(backend: &LlamaBackend, model: &LlamaModel, prompts: &
     log::info!("Instructions snapshot: {} MB", state.byte_len() / 1_048_576);
     if let Ok(mut cache) = checkpoint().lock() {
         cache.instructions.retain(|saved| saved.model_key == model_key);
-        if cache.instructions.len() >= INSTRUCTION_SNAPSHOTS {
-            cache.instructions.remove(0);
-        }
-        cache.instructions.push(PrefixCache { model_key, n_ctx: ctx_window, tokens: first[..shared].to_vec(), state });
+        keep_instructions(&mut cache.instructions, PrefixCache { model_key, n_ctx: ctx_window, tokens: first[..shared].to_vec(), state });
     }
     Ok(shared)
 }
@@ -4560,6 +4582,25 @@ mod tests {
         assert!(!checkpoint_beats_live(5_000, 1_618));
         // With nothing live, the usual order already starts from a checkpoint.
         assert!(!checkpoint_beats_live(0, 1_618));
+    }
+
+    /// Kept in use, the everyday snapshot outlives every other kind; dropped in
+    /// the order made, it was the first to go.
+    #[test]
+    fn instruction_snapshots_drop_the_one_unused_longest() {
+        let mut kept = Vec::new();
+        // At load: everyday chat (0), then the card rules (1).
+        keep_instructions(&mut kept, 0);
+        keep_instructions(&mut kept, 1);
+        // One more kind than there is room for, everyday chat used in between.
+        for kind in 2..=INSTRUCTION_SNAPSHOTS {
+            keep_instructions(&mut kept, kind);
+            let everyday = kept.iter().position(|&k| k == 0).expect("everyday snapshot kept");
+            mark_instructions_used(&mut kept, everyday);
+        }
+        assert_eq!(kept.len(), INSTRUCTION_SNAPSHOTS);
+        assert!(kept.contains(&0), "{kept:?}");
+        assert!(!kept.contains(&1), "the card rules, unused since load, go first: {kept:?}");
     }
 
     /// A tight machine can fail to hand over the KV cache — reported live as
