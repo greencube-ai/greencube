@@ -15484,12 +15484,19 @@ pub(crate) fn run_live_search_self_test_if_asked(resident: Arc<Mutex<Option<Load
 /// per-message block that only first messages have, and every follow-up read the
 /// whole prompt again — E2B's second message 39 s instead of 15 (2026-10-01).
 pub fn prime_chat_instructions(backend: &LlamaBackend, model: &LlamaModel, model_path: &str, context_size: u32) -> usize {
+    let tokens = prime_everyday_instructions(backend, model, model_path, context_size);
+    prime_card_rules(backend, model, model_path, context_size);
+    tokens
+}
+
+/// The everyday part alone: what any message reads either way. An engine loaded
+/// for a message reads only this before answering it; the card rules would hold
+/// up a message that carries none of them.
+fn prime_everyday_instructions(backend: &LlamaBackend, model: &LlamaModel, model_path: &str, context_size: u32) -> usize {
     // The spelling repair's word list comes from the engine's vocabulary: built
     // here, after a load, not inside the first message (4.2 s, 2026-10-18).
     crate::spelling::warm(model);
-    let tokens = prime_instructions_for(backend, model, model_path, context_size, PromptFlavor::General, false);
-    prime_card_rules(backend, model, model_path, context_size);
-    tokens
+    prime_instructions_for(backend, model, model_path, context_size, PromptFlavor::General, false)
 }
 
 /// Where cards come without being asked for (Bloom and Thrive, unless the person
@@ -64883,9 +64890,9 @@ pub fn send_message_streaming(
                             inner: m,
                             context_size,
                         });
-                        // The read-ahead the startup preload does, for an
-                        // engine switched to later. This message reads those
-                        // tokens either way, so here it costs it nothing, and
+                        // The everyday part of the startup preload's read-ahead,
+                        // for an engine switched to later. This message reads
+                        // those tokens either way, so here it costs it nothing, and
                         // every new chat after it starts from them. Without
                         // it only the engine loaded at startup ever had them.
                         //
@@ -64895,7 +64902,7 @@ pub fn send_message_streaming(
                         // switch no message ever found it (every message read
                         // all ~1,200 instruction tokens again, log 2026-10-17).
                         if let Some(ls) = guard.as_ref() {
-                            prime_chat_instructions(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
+                            prime_everyday_instructions(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
                         }
                     }
                     Err(e) => {
