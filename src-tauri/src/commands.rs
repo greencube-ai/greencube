@@ -15487,7 +15487,40 @@ pub fn prime_chat_instructions(backend: &LlamaBackend, model: &LlamaModel, model
     // The spelling repair's word list comes from the engine's vocabulary: built
     // here, after a load, not inside the first message (4.2 s, 2026-10-18).
     crate::spelling::warm(model);
-    prime_instructions_for(backend, model, model_path, context_size, PromptFlavor::General, false)
+    let tokens = prime_instructions_for(backend, model, model_path, context_size, PromptFlavor::General, false);
+    prime_card_rules(backend, model, model_path, context_size);
+    tokens
+}
+
+/// Where cards come without being asked for (Bloom and Thrive, unless the person
+/// chose otherwise), a longer first message also carries the card rules
+/// (`GENERAL_ARTIFACT_BLOCK` and the deck rules, about 700 tokens), right after
+/// the fixed instructions. The everyday snapshot ends before them, so each such
+/// message read them again: a code edit read 1,127 of its 2,014 tokens on an L4
+/// (21 Dec). They are read ahead too, as a snapshot of their own; the prompt is
+/// the same either way. Not on slower machines, where cards come only when asked
+/// and reading them would hold up the first message.
+fn prime_card_rules(backend: &LlamaBackend, model: &LlamaModel, model_path: &str, context_size: u32) {
+    if current_artifact_pace() == ArtifactPace::OnlyWhenAsked {
+        return;
+    }
+    let build = |message: &str, online: bool| {
+        let _online = online.then(|| RequestOnlineAccessGuard::set(true));
+        apply_chat_template_with_summary(None, &[], message, &[], &[], model_path, PromptFlavor::General, context_size, false, Some(model))
+            .prompt
+    };
+    // The same card ask with Online off and on parts right after the card rules,
+    // where the Online line starts; the third message keeps it from running into
+    // the message itself.
+    let prompts = vec![
+        build("Make 3 flashcards about rivers.", false),
+        build("Make 3 flashcards about rivers.", true),
+        build("Compare two kinds of bicycle gears.", false),
+    ];
+    match crate::inference::prime_instructions(backend, model, &prompts, context_size) {
+        Ok(tokens) => log::info!("Card rules read ahead: {tokens} tokens"),
+        Err(error) => log::info!("Card rules not read ahead: {error}"),
+    }
 }
 
 /// The same for a kind of message with instructions of its own (coding, study
