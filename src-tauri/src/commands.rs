@@ -15525,7 +15525,8 @@ fn prime_card_rules(backend: &LlamaBackend, model: &LlamaModel, model_path: &str
         build("Compare two kinds of bicycle gears.", false),
     ];
     let started = std::time::Instant::now();
-    match crate::inference::prime_instructions(backend, model, &prompts, context_size) {
+    // Nothing waits on them: a message sent meanwhile goes first (see `prime_instructions_giving_way`).
+    match crate::inference::prime_instructions_giving_way(backend, model, &prompts, context_size) {
         Ok(tokens) => log::info!("Card rules read ahead: {tokens} tokens in {} ms", started.elapsed().as_millis()),
         Err(error) => log::info!("Card rules not read ahead: {error}"),
     }

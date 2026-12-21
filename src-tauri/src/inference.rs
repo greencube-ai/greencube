@@ -548,6 +548,20 @@ fn restore_checkpoint(ctx: &mut LlamaContext, model_key: usize, ctx_window: u32,
 /// the snapshot ends before any note that depends on the message. Returns how
 /// many tokens it covers (0 when there is nothing worth keeping).
 pub fn prime_instructions(backend: &LlamaBackend, model: &LlamaModel, prompts: &[String], n_ctx: u32) -> Result<usize> {
+    prime_instructions_with(backend, model, prompts, n_ctx, false)
+}
+
+/// The same for a read-ahead nothing waits on, such as the card rules at launch:
+/// in small pieces, and given up (nothing kept) as soon as a chat message waits,
+/// which then reads what it needs itself. Read in one go while the launch held the
+/// engine, they kept a message sent at once waiting 2 s (E2B) to 8 s (Qwen3.5 4B)
+/// more, card or not (laptop, review 21 Dec).
+pub fn prime_instructions_giving_way(backend: &LlamaBackend, model: &LlamaModel, prompts: &[String], n_ctx: u32) -> Result<usize> {
+    prime_instructions_with(backend, model, prompts, n_ctx, true)
+}
+
+fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: &[String], n_ctx: u32, give_way: bool) -> Result<usize> {
+    use std::sync::atomic::Ordering;
     if no_checkpoints() {
         return Ok(0);
     }
@@ -582,11 +596,16 @@ pub fn prime_instructions(backend: &LlamaBackend, model: &LlamaModel, prompts: &
     // instead of 5-20 s cold prefill on startup). Self-healing on any format mismatch.
     let restored_from_disk = try_load_disk_instr(&mut ctx, model, quantized_kv, instr_slice);
     if !restored_from_disk {
-        let chunk = ctx_window.min(2048) as usize;
+        // Pieces as small as `read_ahead`'s when giving way, so a message waits for one at most.
+        let chunk = if give_way { 128 } else { ctx_window.min(2048) as usize };
         // From the longest snapshot already kept that this one starts with: the card
         // rules come right after the everyday instructions, read just before them.
         let mut pos = restore_checkpoint(&mut ctx, model_key, ctx_window, instr_slice);
         while pos < shared {
+            if give_way && CHAT_WAITING.load(Ordering::Relaxed) {
+                log::info!("Read-ahead stopped for a new message at {pos} of {shared} tokens");
+                return Ok(0);
+            }
             let end = (pos + chunk).min(shared);
             let mut batch = LlamaBatch::new(end - pos, 1);
             for (i, &token) in first[pos..end].iter().enumerate() {
