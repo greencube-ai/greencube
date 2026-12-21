@@ -455,15 +455,8 @@ fn replaces_base(base_len: Option<usize>, new_len: usize) -> bool {
     base_len.map_or(true, |len| new_len <= len)
 }
 
-/// Start from the longest checkpoint that is the start of this prompt. Returns
-/// how many tokens it covers, or zero.
-fn restore_checkpoint(ctx: &mut LlamaContext, model_key: usize, ctx_window: u32, tokens: &[LlamaToken]) -> usize {
-    if no_checkpoints() {
-        return 0;
-    }
-    let Ok(cache) = checkpoint().lock() else {
-        return 0;
-    };
+/// The longest checkpoint that is the start of this prompt.
+fn longest_checkpoint<'a>(cache: &'a Checkpoints, model_key: usize, ctx_window: u32, tokens: &[LlamaToken]) -> Option<&'a PrefixCache> {
     let fits = |saved: &&PrefixCache| {
         let covers = saved.tokens.len();
         // Any window it fits in, not only the one it was read in: free memory
@@ -474,13 +467,47 @@ fn restore_checkpoint(ctx: &mut LlamaContext, model_key: usize, ctx_window: u32,
             && covers < tokens.len()
             && tokens[..covers] == saved.tokens[..]
     };
-    let Some(saved) = [cache.recent.as_ref(), cache.base.as_ref()]
+    [cache.recent.as_ref(), cache.base.as_ref()]
         .into_iter()
         .flatten()
         .chain(cache.instructions.iter())
         .filter(fits)
         .max_by_key(|saved| saved.tokens.len())
-    else {
+}
+
+/// How many tokens of this prompt the longest checkpoint covers, or zero.
+fn checkpoint_covers(model_key: usize, ctx_window: u32, tokens: &[LlamaToken]) -> usize {
+    if no_checkpoints() {
+        return 0;
+    }
+    checkpoint()
+        .lock()
+        .ok()
+        .and_then(|cache| longest_checkpoint(&cache, model_key, ctx_window, tokens).map(|saved| saved.tokens.len()))
+        .unwrap_or(0)
+}
+
+/// Whether to drop what the live context already holds for a checkpoint: only
+/// when the checkpoint covers clearly more (by the same margin that makes any
+/// reuse worth it). The live context keeps only what the last message read, so
+/// after an everyday message it ends before the card rules a longer message
+/// carries, while the rules read ahead after loading sit in a checkpoint: a
+/// study-guide message after a greeting read 1,127 tokens instead of ~420
+/// (Gemma E2B, laptop, 21 Dec).
+fn checkpoint_beats_live(live: usize, saved: usize) -> bool {
+    live > 0 && saved >= live + MIN_PREFIX_REUSE
+}
+
+/// Start from the longest checkpoint that is the start of this prompt. Returns
+/// how many tokens it covers, or zero.
+fn restore_checkpoint(ctx: &mut LlamaContext, model_key: usize, ctx_window: u32, tokens: &[LlamaToken]) -> usize {
+    if no_checkpoints() {
+        return 0;
+    }
+    let Ok(cache) = checkpoint().lock() else {
+        return 0;
+    };
+    let Some(saved) = longest_checkpoint(&cache, model_key, ctx_window, tokens) else {
         return 0;
     };
     if let Err(error) = ctx.state_seq_set(&saved.state, 0) {
@@ -3841,6 +3868,13 @@ where
             handle.target_ctx_mut().clear_kv_cache();
         }
     }
+    if checkpoint_beats_live(reused, checkpoint_covers(model_key, ctx_window, &tokens)) {
+        // From a cleared cache, as when nothing live is reusable. Restored over
+        // the live cells, Gemma's helper then wrote 2-3x slower with the same
+        // drafts accepted (laptop, 21 Dec); without the helper it made no difference.
+        handle.target_ctx_mut().clear_kv_cache();
+        reused = restore_checkpoint(handle.target_ctx_mut(), model_key, ctx_window, &tokens);
+    }
     if reused == 0 {
         reused = reuse_prefix(handle.target_ctx_mut(), model, model_key, ctx_window, &tokens);
     }
@@ -4518,6 +4552,12 @@ mod tests {
         assert!(replaces_base(None, 900));
         assert!(replaces_base(Some(900), 850));
         assert!(!replaces_base(Some(850), 1_200));
+        // A checkpoint replaces the live context only when it covers clearly more.
+        assert!(checkpoint_beats_live(886, 1_618));
+        assert!(!checkpoint_beats_live(886, 1_000));
+        assert!(!checkpoint_beats_live(5_000, 1_618));
+        // With nothing live, the usual order already starts from a checkpoint.
+        assert!(!checkpoint_beats_live(0, 1_618));
     }
 
     /// A tight machine can fail to hand over the KV cache — reported live as
