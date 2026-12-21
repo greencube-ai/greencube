@@ -558,7 +558,9 @@ pub fn prime_instructions(backend: &LlamaBackend, model: &LlamaModel, prompts: &
     let restored_from_disk = try_load_disk_instr(&mut ctx, model, quantized_kv, instr_slice);
     if !restored_from_disk {
         let chunk = ctx_window.min(2048) as usize;
-        let mut pos = 0;
+        // From the longest snapshot already kept that this one starts with: the card
+        // rules come right after the everyday instructions, read just before them.
+        let mut pos = restore_checkpoint(&mut ctx, model_key, ctx_window, instr_slice);
         while pos < shared {
             let end = (pos + chunk).min(shared);
             let mut batch = LlamaBatch::new(end - pos, 1);

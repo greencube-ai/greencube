@@ -15517,8 +15517,9 @@ fn prime_card_rules(backend: &LlamaBackend, model: &LlamaModel, model_path: &str
         build("Make 3 flashcards about rivers.", true),
         build("Compare two kinds of bicycle gears.", false),
     ];
+    let started = std::time::Instant::now();
     match crate::inference::prime_instructions(backend, model, &prompts, context_size) {
-        Ok(tokens) => log::info!("Card rules read ahead: {tokens} tokens"),
+        Ok(tokens) => log::info!("Card rules read ahead: {tokens} tokens in {} ms", started.elapsed().as_millis()),
         Err(error) => log::info!("Card rules not read ahead: {error}"),
     }
 }
