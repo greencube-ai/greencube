@@ -53309,7 +53309,7 @@ pub(crate) fn preload_model_on_startup(
                 // once simply waits for it, as it waited for the load.
                 if let Some(ls) = guard.as_ref() {
                     let read_started = std::time::Instant::now();
-                    prime_chat_instructions(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
+                    prime_everyday_instructions(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
                     // The first launch of a new install: the graphics driver prepares the
                     // engine's work for the first time (instructions 23 s instead of 5), and
                     // the spelling repair's own work came next, 23 s more inside the person's
@@ -53320,6 +53320,10 @@ pub(crate) fn preload_model_on_startup(
                         let _ = crate::spelling::repair_with(&ls.inner.backend, &ls.inner.model, &ls.path, "teh wether is nise todey", crate::spelling::Settings::default());
                         log::info!("Spelling repair made ready for a first launch in {} ms", warm_started.elapsed().as_millis());
                     }
+                    // Last, and not timed above: only the everyday read tells a first
+                    // launch. Timed with it, the card rules made a slower PC take every
+                    // launch for a first one (Qwen3.5 4B: 7.5-12 s + 7.9 s, review 21 Dec).
+                    prime_card_rules(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
                 }
             }
             Err(e) => {
