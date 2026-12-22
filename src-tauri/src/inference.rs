@@ -98,6 +98,72 @@ struct ResidentContext {
     processor_only: bool,
     mtp_active: bool,
     live_tokens: Vec<LlamaToken>,
+    way_points: Vec<WayPoint>,
+}
+
+/// A point inside what the live context has read that it can go back to, for engines that
+/// cannot rewind. Only their running state is copied: the rest is still in the context.
+/// So it stays small however long the chat is (50 MB for Qwen3.5 4B, where a whole copy
+/// grows with every word and is refused when memory is short), and several fit.
+struct WayPoint {
+    /// Tokens read at this point.
+    at: usize,
+    state: SeqState,
+}
+
+/// Tokens read between two way points in a long prompt.
+const WAY_POINT_EVERY: usize = 4_096;
+
+/// A prompt with this much to read also gets a way point just before its end: the next
+/// question about the same document parts there.
+const LONG_READ: usize = 1_024;
+
+/// The furthest way point inside the `shared` start of the new prompt, when it saves
+/// clearly more reading than the `reused` tokens already there.
+fn way_point_to_use(points: &[usize], shared: usize, reused: usize) -> Option<usize> {
+    points.iter().copied().filter(|&at| at <= shared && at >= reused + MIN_PREFIX_REUSE).max()
+}
+
+/// Which way point to give up when they do not all fit: the one whose neighbours are
+/// closest together, so the rest stay spread over the text. Never the newest.
+fn way_point_to_drop(points: &[usize]) -> Option<usize> {
+    let gap = |i: usize| points[i + 1] - if i == 0 { 0 } else { points[i - 1] };
+    (0..points.len().saturating_sub(1)).min_by_key(|&i| gap(i))
+}
+
+/// Go back to way point `at`: its running state, and every later word forgotten.
+fn return_to_way_point(ctx: &mut LlamaContext, points: &[WayPoint], at: usize) -> bool {
+    let Some(point) = points.iter().find(|point| point.at == at) else {
+        return false;
+    };
+    ctx.state_seq_set(&point.state, 0).is_ok()
+        && matches!(ctx.clear_kv_cache_seq(Some(0), Some(at as u32), None), Ok(true))
+        && ctx.kv_cache_seq_pos_max(0) == at as i32 - 1
+}
+
+/// Keep a way point after `at` tokens, within the memory all saved states share.
+fn keep_way_point(ctx: &LlamaContext, points: &mut Vec<WayPoint>, at: usize) {
+    if no_checkpoints() || points.last().is_some_and(|last| last.at >= at) {
+        return;
+    }
+    let Ok(state) = ctx.state_seq_get(0, LlamaStateSeqFlags::PARTIAL_ONLY) else {
+        return;
+    };
+    points.push(WayPoint { at, state });
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let available = crate::hardware::available_memory_bytes(&sys) as usize;
+    let others = total_snapshot_bytes();
+    while !snapshot_fits_budget(others, 0, points.iter().map(|point| point.state.byte_len()).sum(), available).0 {
+        let places: Vec<usize> = points.iter().map(|point| point.at).collect();
+        match way_point_to_drop(&places) {
+            Some(index) => drop(points.remove(index)),
+            None => {
+                points.clear();
+                return;
+            }
+        }
+    }
 }
 
 /// Pure reuse predicate for `ResidentContext`.
@@ -3847,8 +3913,12 @@ where
         None
     };
 
+    let mut way_points: Vec<WayPoint> = Vec::new();
     let (mut handle, ctx_window, actual_qkv, live_tokens_opt) = match reused_resident {
-        Some(res) => (res.handle, res.n_ctx, res.quantized_kv, Some(res.live_tokens)),
+        Some(res) => {
+            way_points = res.way_points;
+            (res.handle, res.n_ctx, res.quantized_kv, Some(res.live_tokens))
+        }
         None => {
             // SAFETY: when `use_resident` is true, LoadedModel::drop and
             // clear_mtp_draft_model() + forget_prefix_cache() always drop
@@ -3966,9 +4036,22 @@ where
     // Try live in-place KV reuse on the resident context first (0 ms memcpy!),
     // then fall back to PREFIX_CACHE / CHECKPOINT snapshots.
     let mut reused = 0usize;
+    let use_way_points = use_resident && !can_rewind(model);
     if let Some(live_tokens) = live_tokens_opt.as_ref() {
         let candidate = reusable_prefix_len(live_tokens, &tokens, can_rewind(model));
-        if candidate > 0 {
+        let shared = common_prefix_len(live_tokens, &tokens).min(n_tokens.saturating_sub(1));
+        way_points.retain(|point| point.at <= shared);
+        let places: Vec<usize> = way_points.iter().map(|point| point.at).collect();
+        let saved_elsewhere = checkpoint_covers(model_key, ctx_window, &tokens);
+        let way_point = way_point_to_use(&places, shared, candidate).filter(|&at| at >= saved_elsewhere);
+        if let Some(at) = way_point {
+            if return_to_way_point(handle.target_ctx_mut(), &way_points, at) {
+                reused = at;
+            } else {
+                log::warn!("Could not go back to a way point; reading it again");
+                handle.target_ctx_mut().clear_kv_cache();
+            }
+        } else if candidate > 0 {
             if handle.target_ctx_mut().clear_kv_cache_seq(Some(0), Some(candidate as u32), None).is_ok() {
                 let pos_min = handle.target_ctx().kv_cache_seq_pos_min(0);
                 if window_intact(pos_min, candidate, sliding_window(model)) {
@@ -4020,6 +4103,8 @@ where
             checkpoint_at = Some(at);
         }
     }
+    // A state restored from elsewhere holds only its own start of the prompt.
+    way_points.retain(|point| point.at <= reused);
     LAST_TOKENS_READ.store(n_tokens - reused, std::sync::atomic::Ordering::Relaxed);
     if reused > 0 {
         log::info!(
@@ -4027,6 +4112,7 @@ where
             n_tokens - reused
         );
     }
+    let near_end = (use_way_points && n_tokens - reused >= LONG_READ).then(|| n_tokens - MIN_PREFIX_REUSE);
     let mut pos = reused;
     while pos < n_tokens {
         if let Some(check) = keep_going {
@@ -4036,10 +4122,12 @@ where
         }
         let end = (pos + prefill_chunk).min(n_tokens);
         // Stop the batch exactly at the checkpoint, so the state there can be kept.
-        let end = match checkpoint_at {
-            Some(at) if pos < at && at < end => at,
-            _ => end,
-        };
+        let end = [checkpoint_at, near_end].into_iter().flatten().filter(|&at| pos < at && at < end).min().unwrap_or(end);
+        let last_point = way_points.last().map_or(0, |point| point.at);
+        let keep_point = use_way_points
+            && end < n_tokens
+            && end >= MIN_PREFIX_REUSE
+            && (checkpoint_at == Some(end) || near_end == Some(end) || end >= last_point + WAY_POINT_EVERY);
         let mut batch = LlamaBatch::new(end - pos, 1);
         for (i, &token) in tokens[pos..end].iter().enumerate() {
             let actual_pos = pos + i;
@@ -4067,6 +4155,9 @@ where
         }
         if checkpoint_at == Some(end) {
             remember_checkpoint(handle.target_ctx(), model_key, ctx_window, tokens[..end].to_vec());
+        }
+        if keep_point {
+            keep_way_point(handle.target_ctx(), &mut way_points, end);
         }
         pos = end;
     }
@@ -4464,6 +4555,7 @@ where
                 processor_only: want_cpu,
                 mtp_active,
                 live_tokens: read_tokens,
+                way_points,
             });
         }
     } else {
@@ -5125,7 +5217,29 @@ mod forced_artifact_grammar_tests {
     }
 
     #[test]
+    fn goes_back_to_the_furthest_way_point_the_new_prompt_still_shares() {
+        use super::way_point_to_use;
+        let points = [4_096, 8_192, 12_288];
+        assert_eq!(way_point_to_use(&points, 9_000, 0), Some(8_192));
+        assert_eq!(way_point_to_use(&points, 8_192, 0), Some(8_192));
+        assert_eq!(way_point_to_use(&points, 4_095, 0), None);
+        // Not for a handful of tokens more than is already there.
+        assert_eq!(way_point_to_use(&points, 9_000, 8_100), None);
+        assert_eq!(way_point_to_use(&[], 9_000, 0), None);
+    }
+
+    #[test]
+    fn gives_up_the_most_crowded_way_point_and_never_the_newest() {
+        use super::way_point_to_drop;
+        assert_eq!(way_point_to_drop(&[4_096, 8_192, 9_000, 16_384]), Some(1));
+        assert_eq!(way_point_to_drop(&[300, 8_192]), Some(0));
+        assert_eq!(way_point_to_drop(&[4_096]), None);
+        assert_eq!(way_point_to_drop(&[]), None);
+    }
+
+    #[test]
     fn a_running_state_guesses_only_with_room_to_take_a_whole_guess_back() {
+        use super::{can_undo_guesses, PROMPT_LOOKUP_DRAFT};
         assert!(can_undo_guesses(true, 0));
         assert!(can_undo_guesses(false, PROMPT_LOOKUP_DRAFT as u32));
         assert!(!can_undo_guesses(false, PROMPT_LOOKUP_DRAFT as u32 - 1));
