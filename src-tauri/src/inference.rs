@@ -877,7 +877,9 @@ fn disk_cache_model_sig(model: &LlamaModel, quantized_kv: bool) -> u64 {
     let n_params = model.n_params();
     let kv_tag = kv_cache_mode_tag(quantized_kv);
     let cpu = is_processor_only_context();
-    let sig = format!("v{DISK_CACHE_VERSION}|{arch}|{name}|{size}|{n_params}|{kv_tag}|cpu={cpu}");
+    // A state saved with room to step back only loads into a context with the same room.
+    let step_back = if can_rewind(model) { 0 } else { step_back_room() };
+    let sig = format!("v{DISK_CACHE_VERSION}|{arch}|{name}|{size}|{n_params}|{kv_tag}|cpu={cpu}|back={step_back}");
     fnv1a_64(sig.as_bytes())
 }
 
@@ -1166,6 +1168,32 @@ fn save_disk_chat(ctx: &LlamaContext, model: &LlamaModel, quantized_kv: bool, to
 }
 
 // --- Zero-RAM Prompt Lookup Decoding (n-gram speculative drafting for ALL models) ---
+
+/// Most words Prompt Lookup guesses in one step.
+const PROMPT_LOOKUP_DRAFT: usize = 6;
+
+/// Words a context must be able to take back after a wrong guess. Only models that keep
+/// a running state (Qwen3.5, LFM2, Nemotron-H...) need it asked for, and llama.cpp
+/// ignores it for every other model.
+pub(crate) fn step_back_room() -> u32 {
+    if prompt_lookup_enabled() { PROMPT_LOOKUP_DRAFT as u32 } else { 0 }
+}
+
+/// Whether a wrong guess can be undone: the model keeps one entry per word, or its
+/// running state can be taken back by a whole guess.
+fn can_undo_guesses(rewinds: bool, step_back: u32) -> bool {
+    rewinds || step_back as usize >= PROMPT_LOOKUP_DRAFT
+}
+
+/// Take back every word from `from` on. llama.cpp may refuse for a model with a running
+/// state; writing on would then mix the wrong guesses into the answer.
+fn undo_guesses(ctx: &mut LlamaContext, from: i32) -> Result<()> {
+    match ctx.clear_kv_cache_seq(Some(0), Some(from as u32), None) {
+        Ok(true) => Ok(()),
+        Ok(false) => anyhow::bail!("The engine could not take back its wrong guesses"),
+        Err(error) => Err(error).context("The engine could not take back its wrong guesses"),
+    }
+}
 
 fn prompt_lookup_enabled() -> bool {
     !std::env::var("GREENCUBE_PROMPT_LOOKUP")
@@ -1776,6 +1804,7 @@ pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContext
         .with_n_threads(n_threads)
         .with_n_threads_batch(n_threads_batch)
         .with_n_batch(safe_ctx.min(2048))
+        .with_n_rs_seq(step_back_room())
         .with_swa_full(!use_compact_swa());
     // Measuring only: a smaller micro-batch for the card's compute buffer.
     if let Some(ubatch) = std::env::var("GREENCUBE_UBATCH").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
@@ -4053,7 +4082,7 @@ where
     let mut read_tokens = tokens.clone();
     const STOP_MARKERS: &[&str] = &["<|eot_id|>", "<|im_end|>"];
 
-    let pld_on = prompt_lookup_enabled() && can_rewind(model);
+    let pld_on = prompt_lookup_enabled() && can_undo_guesses(can_rewind(model), handle.target_ctx().n_rs_seq());
 
     let stop_reason = if handle.mtp_mut().is_some() {
         let mtp = handle.mtp_mut().expect("checked above");
@@ -4104,7 +4133,7 @@ where
             // accidental 4-gram matches on general Q&A), verify up to 6 tokens in one
             // pass without running the MTP drafter; otherwise fall back seamlessly to MTP.
             let pld_draft = if pld_on && rem_after > 0 {
-                prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(6))
+                prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(PROMPT_LOOKUP_DRAFT))
             } else {
                 Vec::new()
             };
@@ -4118,7 +4147,7 @@ where
                 Vec::new()
             };
             let mtp_draft_pending = !using_pld && !raw_draft.is_empty();
-            let max_step_draft = if using_pld { 6 } else { 4 };
+            let max_step_draft = if using_pld { PROMPT_LOOKUP_DRAFT } else { 4 };
             let draft_len = raw_draft.len().min(rem_after).min(max_step_draft);
             let draft = &raw_draft[..draft_len];
             if using_pld {
@@ -4202,9 +4231,7 @@ where
             }
 
             if (n_accepted as usize) < draft.len() {
-                let _ = mtp
-                    .target_context_mut()
-                    .clear_kv_cache_seq(Some(0), Some(n_cur as u32), None);
+                undo_guesses(mtp.target_context_mut(), n_cur)?;
             }
             if mtp_draft_pending {
                 let _ = mtp.accept(n_accepted);
@@ -4246,8 +4273,8 @@ where
         }
         reason
     } else if pld_on {
-        // Universal Zero-RAM Prompt Lookup Decoding for every non-MTP rewindable model
-        // (Qwen 4, Inkling 2, Llama 3, Phi-4, custom .gguf, etc.): 0 ms overhead on
+        // Universal Zero-RAM Prompt Lookup Decoding for every non-MTP model that can take
+        // a wrong guess back (`can_undo_guesses`): 0 ms overhead on
         // creative replies, 2x-3x faster on PDFs, rewrites, quotes, and code edits.
         let mut next_token = sampler.pick_ith(handle.target_ctx(), -1);
         let mut verify_batch = LlamaBatch::new(10, 1);
@@ -4282,7 +4309,7 @@ where
             let draft = if rem_after > 0 {
                 // 4-gram minimum prevents wasted 3-gram guesses on ordinary prose while
                 // keeping ~80% draft acceptance on code editing & document rewrites.
-                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(6))
+                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(PROMPT_LOOKUP_DRAFT))
             } else {
                 Vec::new()
             };
@@ -4345,9 +4372,7 @@ where
             }
 
             if n_accepted < draft.len() {
-                let _ = handle
-                    .target_ctx_mut()
-                    .clear_kv_cache_seq(Some(0), Some(n_cur as u32), None);
+                undo_guesses(handle.target_ctx_mut(), n_cur)?;
             }
             pld_accepted_total += n_accepted;
 
@@ -5097,6 +5122,14 @@ mod forced_artifact_grammar_tests {
         assert!(lesson.contains(r##"",\"markdown\":\"#" mdchar{199,}"##), "{lesson}");
         assert_eq!(lesson.replace(r##"\"#" mdchar"##, r##"\"" [^a-z"\\\x00-\x20<] mdchar"##), grammar);
         assert!(grammar.contains("mdchar ::= char | \"\\\"\" mdnext"), "{grammar}");
+    }
+
+    #[test]
+    fn a_running_state_guesses_only_with_room_to_take_a_whole_guess_back() {
+        assert!(can_undo_guesses(true, 0));
+        assert!(can_undo_guesses(false, PROMPT_LOOKUP_DRAFT as u32));
+        assert!(!can_undo_guesses(false, PROMPT_LOOKUP_DRAFT as u32 - 1));
+        assert!(!can_undo_guesses(false, 0));
     }
 
     #[test]

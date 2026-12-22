@@ -1427,6 +1427,7 @@ fn fitted_gpu_params(path: &str) -> Option<(std::pin::Pin<Box<LlamaModelParams>>
         // sliding-window KV footprint on SWA models.
         let base = LlamaContextParams::default()
             .with_n_ctx(None)
+            .with_n_rs_seq(crate::inference::step_back_room())
             .with_swa_full(!crate::inference::use_compact_swa());
         match kv {
             FitProbeKv::Preferred => {
