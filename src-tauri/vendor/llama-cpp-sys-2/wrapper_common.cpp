@@ -1,6 +1,7 @@
 #include "wrapper_common.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -17,7 +18,118 @@
 #include "llama.cpp/common/sampling.h"
 #include "llama.cpp/common/speculative.h"
 #include "llama.cpp/include/llama.h"
+#include "llama.cpp/tools/mtmd/mtmd.h"
+#include "llama.cpp/tools/mtmd/mtmd-helper.h"
 #include "wrapper_utils.h"
+
+// Sizes and field offsets as this llama.cpp has them, to compare with the Rust bindings (layout.rs).
+#define LAYOUT_SIZE(s) { #s, sizeof(struct s) }
+#define LAYOUT_FIELD(s, f) { #s "." #f, offsetof(struct s, f) }
+#define LAYOUT_VALUE(v) { #v, (size_t) v }
+
+extern "C" const struct llama_rs_layout_entry * llama_rs_layout(size_t * count) {
+    static const llama_rs_layout_entry entries[] = {
+        LAYOUT_SIZE(llama_model_params),
+        LAYOUT_FIELD(llama_model_params, devices),
+        LAYOUT_FIELD(llama_model_params, tensor_buft_overrides),
+        LAYOUT_FIELD(llama_model_params, n_gpu_layers),
+        LAYOUT_FIELD(llama_model_params, split_mode),
+        LAYOUT_FIELD(llama_model_params, load_mode),
+        LAYOUT_FIELD(llama_model_params, lazy_mode),
+        LAYOUT_FIELD(llama_model_params, main_gpu),
+        LAYOUT_FIELD(llama_model_params, tensor_split),
+        LAYOUT_FIELD(llama_model_params, progress_callback),
+        LAYOUT_FIELD(llama_model_params, progress_callback_user_data),
+        LAYOUT_FIELD(llama_model_params, kv_overrides),
+        LAYOUT_FIELD(llama_model_params, vocab_only),
+        LAYOUT_FIELD(llama_model_params, check_tensors),
+        LAYOUT_FIELD(llama_model_params, use_extra_bufts),
+        LAYOUT_FIELD(llama_model_params, no_host),
+        LAYOUT_FIELD(llama_model_params, no_alloc),
+        LAYOUT_FIELD(llama_model_params, load_mtp),
+        LAYOUT_SIZE(llama_context_params),
+        LAYOUT_FIELD(llama_context_params, n_ctx),
+        LAYOUT_FIELD(llama_context_params, n_batch),
+        LAYOUT_FIELD(llama_context_params, n_ubatch),
+        LAYOUT_FIELD(llama_context_params, n_seq_max),
+        LAYOUT_FIELD(llama_context_params, n_rs_seq),
+        LAYOUT_FIELD(llama_context_params, n_outputs_max),
+        LAYOUT_FIELD(llama_context_params, n_outputs_max_per_seq),
+        LAYOUT_FIELD(llama_context_params, n_threads),
+        LAYOUT_FIELD(llama_context_params, n_threads_batch),
+        LAYOUT_FIELD(llama_context_params, ctx_type),
+        LAYOUT_FIELD(llama_context_params, rope_scaling_type),
+        LAYOUT_FIELD(llama_context_params, pooling_type),
+        LAYOUT_FIELD(llama_context_params, attention_type),
+        LAYOUT_FIELD(llama_context_params, flash_attn_type),
+        LAYOUT_FIELD(llama_context_params, rope_freq_base),
+        LAYOUT_FIELD(llama_context_params, rope_freq_scale),
+        LAYOUT_FIELD(llama_context_params, yarn_ext_factor),
+        LAYOUT_FIELD(llama_context_params, yarn_attn_factor),
+        LAYOUT_FIELD(llama_context_params, yarn_beta_fast),
+        LAYOUT_FIELD(llama_context_params, yarn_beta_slow),
+        LAYOUT_FIELD(llama_context_params, yarn_orig_ctx),
+        LAYOUT_FIELD(llama_context_params, cb_eval),
+        LAYOUT_FIELD(llama_context_params, cb_eval_user_data),
+        LAYOUT_FIELD(llama_context_params, type_k),
+        LAYOUT_FIELD(llama_context_params, type_v),
+        LAYOUT_FIELD(llama_context_params, moe_cache_size),
+        LAYOUT_FIELD(llama_context_params, moe_cache_cpu_share),
+        LAYOUT_FIELD(llama_context_params, kv_offload_dir),
+        LAYOUT_FIELD(llama_context_params, abort_callback),
+        LAYOUT_FIELD(llama_context_params, abort_callback_data),
+        LAYOUT_FIELD(llama_context_params, embeddings),
+        LAYOUT_FIELD(llama_context_params, offload_kqv),
+        LAYOUT_FIELD(llama_context_params, no_perf),
+        LAYOUT_FIELD(llama_context_params, op_offload),
+        LAYOUT_FIELD(llama_context_params, swa_full),
+        LAYOUT_FIELD(llama_context_params, kv_unified),
+        LAYOUT_FIELD(llama_context_params, samplers),
+        LAYOUT_FIELD(llama_context_params, n_samplers),
+        LAYOUT_FIELD(llama_context_params, ctx_other),
+        LAYOUT_SIZE(llama_batch),
+        LAYOUT_FIELD(llama_batch, n_tokens),
+        LAYOUT_FIELD(llama_batch, token),
+        LAYOUT_FIELD(llama_batch, embd),
+        LAYOUT_FIELD(llama_batch, pos),
+        LAYOUT_FIELD(llama_batch, n_seq_id),
+        LAYOUT_FIELD(llama_batch, seq_id),
+        LAYOUT_FIELD(llama_batch, logits),
+        LAYOUT_SIZE(mtmd_context_params),
+        LAYOUT_FIELD(mtmd_context_params, use_gpu),
+        LAYOUT_FIELD(mtmd_context_params, device),
+        LAYOUT_FIELD(mtmd_context_params, print_timings),
+        LAYOUT_FIELD(mtmd_context_params, n_threads),
+        LAYOUT_FIELD(mtmd_context_params, image_marker),
+        LAYOUT_FIELD(mtmd_context_params, media_marker),
+        LAYOUT_FIELD(mtmd_context_params, flash_attn_type),
+        LAYOUT_FIELD(mtmd_context_params, warmup),
+        LAYOUT_FIELD(mtmd_context_params, image_min_tokens),
+        LAYOUT_FIELD(mtmd_context_params, image_max_tokens),
+        LAYOUT_FIELD(mtmd_context_params, cb_eval),
+        LAYOUT_FIELD(mtmd_context_params, cb_eval_user_data),
+        LAYOUT_FIELD(mtmd_context_params, batch_max_tokens),
+        LAYOUT_FIELD(mtmd_context_params, progress_callback),
+        LAYOUT_FIELD(mtmd_context_params, progress_callback_user_data),
+        LAYOUT_SIZE(mtmd_helper_video_init_params),
+        LAYOUT_FIELD(mtmd_helper_video_init_params, fps_target),
+        LAYOUT_FIELD(mtmd_helper_video_init_params, ffmpeg_bin_dir),
+        LAYOUT_FIELD(mtmd_helper_video_init_params, timestamp_interval_ms),
+        LAYOUT_FIELD(mtmd_helper_video_init_params, no_soundtrack),
+        LAYOUT_FIELD(mtmd_helper_video_init_params, decoder),
+        LAYOUT_FIELD(mtmd_helper_video_init_params, no_pixel_aspect),
+        LAYOUT_SIZE(llama_model_quantize_params),
+        LAYOUT_SIZE(llama_token_data_array),
+        LAYOUT_SIZE(llama_sampler_chain_params),
+        LAYOUT_SIZE(mtmd_helper_init_opt),
+        LAYOUT_SIZE(mtmd_helper_video_stream_info),
+        LAYOUT_SIZE(mtmd_gen_audio_info),
+        LAYOUT_VALUE(GGML_TYPE_COUNT),
+        LAYOUT_VALUE(GGML_OP_COUNT),
+    };
+    *count = sizeof(entries) / sizeof(entries[0]);
+    return entries;
+}
 
 extern "C" llama_rs_status llama_rs_json_schema_to_grammar(
     const char * schema_json,

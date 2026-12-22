@@ -46,6 +46,8 @@ pub mod token_type;
 pub mod vocab;
 
 pub use crate::context::session::{LlamaStateSeqFlags, SeqState};
+#[cfg(feature = "common")]
+pub use llama_cpp_sys_2::layout_mismatches;
 
 #[cfg(feature = "common")]
 pub(crate) fn status_is_ok(status: llama_cpp_sys_2::llama_rs_status) -> bool {

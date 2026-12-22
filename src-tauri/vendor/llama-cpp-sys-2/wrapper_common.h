@@ -16,6 +16,13 @@ struct llama_vocab;
 extern "C" {
 #endif
 
+struct llama_rs_layout_entry {
+    const char * name;
+    size_t value;
+};
+
+const struct llama_rs_layout_entry * llama_rs_layout(size_t * count);
+
 llama_rs_status llama_rs_json_schema_to_grammar(
     const char * schema_json,
     bool force_gbnf,
