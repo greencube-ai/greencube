@@ -31,7 +31,6 @@ use llama_cpp_2::{
     context::params::LlamaContextParams,
     llama_batch::LlamaBatch,
     mtmd::{mtmd_default_marker, MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText},
-    sampling::LlamaSampler,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
@@ -632,7 +631,7 @@ fn inference_step(
         .map_err(|e| anyhow!("eval_chunks failed: {e}"))?;
 
     // Greedy sampling → deterministic JSON.
-    let mut sampler = LlamaSampler::greedy();
+    let mut sampler = crate::inference::greedy_sampler(model);
     let mut decoder = encoding_rs::UTF_8.new_decoder();
     let mut output = String::new();
     let mut n_cur = n_past;

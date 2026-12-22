@@ -1444,7 +1444,7 @@ fn stream_sample_and_dispatch(
     background: bool,
     tracked_pid: &mut Option<u32>,
 ) -> Result<StreamOutcome> {
-    let mut sampler = LlamaSampler::greedy();
+    let mut sampler = crate::inference::greedy_sampler(model);
     let mut decoder = encoding_rs::UTF_8.new_decoder();
     let mut output = String::new();
     let mut feed_batch = LlamaBatch::new(1, 1);

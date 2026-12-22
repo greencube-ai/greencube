@@ -2819,11 +2819,15 @@ fn build_sampler(model: &LlamaModel, artifact_grammar: Option<&str>, prompt: &st
     if let Some(forced) = FORCED_GRAMMAR.with(|forced| forced.borrow().clone()) {
         match LlamaSampler::grammar(model, &forced, "root") {
             Ok(grammar) => {
+                // A card's text fields take any characters, a banned marker's too.
+                let (plain, banned) = bans(model, Some(prompt));
+                let (mut with_grammar, _) = bans(model, Some(prompt));
+                with_grammar.push(grammar);
                 return TokenPicker {
-                    plain: LlamaSampler::greedy(),
-                    enough_scores: Some(1),
-                    with_grammar: Some(LlamaSampler::chain_simple([grammar, LlamaSampler::greedy()])),
-                }
+                    plain: greedy_after(plain),
+                    enough_scores: Some(1 + banned),
+                    with_grammar: Some(greedy_after(with_grammar)),
+                };
             }
             Err(e) => log::warn!("Forced artifact grammar failed to initialise ({e}); plain greedy"),
         }
@@ -2956,6 +2960,12 @@ fn greedy_after(bans: Vec<LlamaSampler>) -> LlamaSampler {
     let mut chain = bans;
     chain.push(LlamaSampler::greedy());
     LlamaSampler::chain_simple(chain)
+}
+
+/// The likeliest token each time, never one the engine's file bans: for the
+/// loops outside this file (pictures, the agent).
+pub(crate) fn greedy_sampler(model: &LlamaModel) -> LlamaSampler {
+    greedy_after(bans(model, None).0)
 }
 
 /// The bans every chain starts with, and how many tokens they cover (for

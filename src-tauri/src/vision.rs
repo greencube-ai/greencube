@@ -8,7 +8,6 @@ use llama_cpp_2::{
     llama_batch::LlamaBatch,
     model::LlamaModel,
     mtmd::{mtmd_default_marker, MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText},
-    sampling::LlamaSampler,
 };
 
 use crate::runtime;
@@ -572,7 +571,7 @@ fn ask_yes_no(
     let n_past = chunks
         .eval_chunks(mtmd_ctx, &mut ctx, 0, 0, 512, true)
         .map_err(|e| anyhow::anyhow!("Image eval failed: {e}"))?;
-    let mut sampler = LlamaSampler::greedy();
+    let mut sampler = crate::inference::greedy_sampler(model);
     let mut decoder = encoding_rs::UTF_8.new_decoder();
     let mut output = String::new();
     let mut n_cur = n_past;
@@ -699,7 +698,7 @@ fn caption_one(
         .eval_chunks(mtmd_ctx, &mut ctx, 0, 0, 512, true)
         .map_err(|e| anyhow::anyhow!("Image eval failed: {e}"))?;
 
-    let mut sampler = LlamaSampler::greedy();
+    let mut sampler = crate::inference::greedy_sampler(model);
     let mut decoder = encoding_rs::UTF_8.new_decoder();
     let mut output = String::new();
     let mut n_cur = n_past;
