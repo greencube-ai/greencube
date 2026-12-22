@@ -14994,14 +14994,22 @@ fn uses_chatml_think_block(model_path_lower: &str) -> bool {
 /// names cannot keep up with engines people bring themselves — MiniCPM5 (2026)
 /// thinks this way and matched neither name (found 2026-09-28).
 pub(crate) fn wants_empty_think_block(model: Option<&LlamaModel>, model_path: &str, prompt: &str) -> bool {
-    if !prompt.ends_with("<|im_start|>assistant\n") {
-        return uses_chatml_think_block(&model_path.to_ascii_lowercase());
+    let template = model
+        .and_then(|model| model.chat_template(None).ok())
+        .and_then(|template| template.to_string().ok());
+    closes_think_block(template.as_deref(), model_path, prompt)
+}
+
+/// The template decides when there is one. A name alone says too much: Qwen3-Coder does not
+/// think, and after an empty think block it answered every message with nothing (2026-12-22).
+fn closes_think_block(template: Option<&str>, model_path: &str, prompt: &str) -> bool {
+    let known_by_name = uses_chatml_think_block(&model_path.to_ascii_lowercase());
+    match template {
+        Some(template) => {
+            template.contains("<think>") && (known_by_name || prompt.ends_with("<|im_start|>assistant\n"))
+        }
+        None => known_by_name,
     }
-    uses_chatml_think_block(&model_path.to_ascii_lowercase())
-        || model
-            .and_then(|model| model.chat_template(None).ok())
-            .and_then(|template| template.to_string().ok())
-            .is_some_and(|template| template.contains("<think>"))
 }
 
 /// One line per model, not one per reply: the embedded-template fallback is a
@@ -81436,6 +81444,13 @@ SpaceX scrubs first launch attempt of its Starship Version 3 rocket.
         let chatml_end = "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n";
         assert!(super::wants_empty_think_block(None, "c:/models/qwen3.5-4b.gguf", chatml_end));
         assert!(!super::wants_empty_think_block(None, "c:/models/minicpm5-2b.gguf", chatml_end));
+        // The engine's own template outranks its name, both ways.
+        let thinks = Some("{{- '<think>\\n' }}");
+        let does_not = Some("{{- '<|im_start|>assistant\\n' }}");
+        assert!(!super::closes_think_block(does_not, "c:/models/qwen3-coder-30b.gguf", chatml_end));
+        assert!(super::closes_think_block(thinks, "c:/models/qwen3.5-4b.gguf", chatml_end));
+        assert!(super::closes_think_block(thinks, "c:/models/minicpm5-2b.gguf", chatml_end));
+        assert!(!super::closes_think_block(thinks, "c:/models/unknown.gguf", "<|turn>model\n"));
         // Never pushed onto a prompt that is not at a ChatML assistant turn.
         assert!(!super::wants_empty_think_block(None, "c:/models/gemma-4-e2b.gguf", "<|turn>model\n"));
     }

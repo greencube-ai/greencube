@@ -432,6 +432,8 @@ extern "C" llama_rs_status llama_rs_chat_oai_init(
         // The grammar's triggers, as llama.cpp's own sampler setup turns them into patterns and tokens.
         common_params_sampling resolved;
         resolved.grammar_lazy = applied.grammar_lazy;
+        // A tool marker that is one token in this model (LFM2.5, MiniCPM5) is refused as a trigger unless preserved first.
+        common_sampling_add_preserved_tokens(resolved, vocab, applied.preserved_tokens);
         common_sampling_add_grammar_triggers(resolved, vocab, applied.grammar_triggers);
         common_json patterns = common_json::array();
         common_json tokens   = common_json::array();
