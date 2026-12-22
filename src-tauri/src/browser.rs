@@ -395,12 +395,7 @@ fn extract_links_doc(doc: &Html, base: &reqwest::Url) -> Vec<PageLink> {
             Ok(u) => u.to_string(),
             Err(_) => href_raw,
         };
-        let label_raw: String = el
-            .text()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let label_raw = all_text(&el);
         let label = if label_raw.is_empty() {
             href.clone()
         } else {
@@ -420,268 +415,90 @@ pub struct SearchItem {
     pub snippet: String,
 }
 
-/// Extract DuckDuckGo HTML/lite search results.
-/// Handles both `html.duckduckgo.com/html/` (div-based) and
-/// `lite.duckduckgo.com/lite/` (table/`result-link` based) formats.
-pub fn extract_search_results_ddg(
+/// Reads a page of search results: in each `result`, the first `link` and the first
+/// `snippet`. `title` gives the title, or None to pass the result over; an empty one also
+/// passes over later results with the same address.
+fn search_items(
     html: &str,
     base_url: &reqwest::Url,
     limit: usize,
+    [result, link, snippet]: [&str; 3],
+    title: impl Fn(&ElementRef, &ElementRef) -> Option<String>,
 ) -> Vec<SearchItem> {
-    let doc = Html::parse_document(html);
-    let limit = limit.min(10);
-    let mut results = Vec::new();
+    let [result, link, snippet] = [result, link, snippet].map(css);
+    let page = Html::parse_document(html);
+    let mut items = Vec::new();
     let mut seen = std::collections::HashSet::new();
-
-    // DDG HTML format: result containers with a title and snippet inside.
-    let container_sel = Selector::parse(".result, .results_links, .web-result").unwrap();
-    let title_sel = Selector::parse("a.result__a, a.result-link, h2 a").unwrap();
-    let snippet_sel =
-        Selector::parse(".result__snippet, .result-snippet, td.result-snippet, a.result__snippet")
-            .unwrap();
-
-    for container in doc.select(&container_sel) {
-        if results.len() >= limit {
+    for found in page.select(&result) {
+        if items.len() >= limit.min(10) {
             break;
         }
-        let Some(title_el) = container.select(&title_sel).next() else {
-            continue;
-        };
-        let title = title_el
-            .text()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if title.is_empty() {
+        let Some(link) = found.select(&link).next() else { continue };
+        let Some(title) = title(&found, &link) else { continue };
+        let Some(url) = resolve_and_normalize(link.value().attr("href").unwrap_or(""), base_url) else { continue };
+        if !seen.insert(url.clone()) || title.is_empty() {
             continue;
         }
-        let raw_href = title_el
-            .value()
-            .attr("href")
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let Some(url) = resolve_and_normalize(&raw_href, base_url) else {
-            continue;
-        };
-        if !seen.insert(url.clone()) {
-            continue;
-        }
-        let snippet = container
-            .select(&snippet_sel)
-            .next()
-            .map(|el| element_clean_text(&el))
-            .map(|t| truncate_chars(t, 280))
-            .unwrap_or_default();
-
-        results.push(SearchItem {
-            title: truncate_chars(title, 180),
-            url,
-            snippet,
-        });
+        let snippet = found.select(&snippet).next().map(|text| element_clean_text(&text)).unwrap_or_default();
+        items.push(SearchItem { title: truncate_chars(title, 180), url, snippet: truncate_chars(snippet, 280) });
     }
-
-    results
+    items
 }
 
-/// Extract Bing search results (`www.bing.com/search`).
-pub fn extract_search_results_bing(
-    html: &str,
-    base_url: &reqwest::Url,
-    limit: usize,
-) -> Vec<SearchItem> {
-    let doc = Html::parse_document(html);
-    let limit = limit.min(10);
-    let mut results = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-
-    let container_sel = Selector::parse("li.b_algo").unwrap();
-    let title_sel = Selector::parse("h2 a, h3 a").unwrap();
-    let snippet_sel = Selector::parse(".b_caption p, .b_caption, p").unwrap();
-
-    for container in doc.select(&container_sel) {
-        if results.len() >= limit {
-            break;
-        }
-        let Some(title_el) = container.select(&title_sel).next() else {
-            continue;
-        };
-        let title = title_el
-            .text()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if title.is_empty() {
-            continue;
-        }
-        let raw_href = title_el
-            .value()
-            .attr("href")
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let Some(url) = resolve_and_normalize(&raw_href, base_url) else {
-            continue;
-        };
-        if !seen.insert(url.clone()) {
-            continue;
-        }
-        let snippet = container
-            .select(&snippet_sel)
-            .next()
-            .map(|el| element_clean_text(&el))
-            .map(|t| truncate_chars(t, 280))
-            .unwrap_or_default();
-
-        results.push(SearchItem {
-            title: truncate_chars(title, 180),
-            url,
-            snippet,
-        });
-    }
-
-    results
+fn css(selector: &str) -> Selector {
+    Selector::parse(selector).unwrap()
 }
 
-/// Extract Brave Search results (`search.brave.com/search`).
-/// Uses stable attribute/class selectors: [data-type='web'] containers,
-/// a.l1 for the result link, .search-snippet-title for title, .generic-snippet for description.
-pub fn extract_search_results_brave(
-    html: &str,
-    base_url: &reqwest::Url,
-    limit: usize,
-) -> Vec<SearchItem> {
-    let doc = Html::parse_document(html);
-    let limit = limit.min(10);
-    let mut results = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+/// All the text of an element, its pieces trimmed and joined with spaces.
+fn all_text(element: &ElementRef) -> String {
+    element.text().map(str::trim).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
+}
 
-    // Each organic web result has data-type="web" — stable attribute, never changes with builds.
-    let container_sel = Selector::parse("[data-type='web']").unwrap();
-    // a.l1 is the result link (l1 is a stable class, not a Svelte hash).
-    let link_sel = Selector::parse("a.l1").unwrap();
-    // .search-snippet-title is defined in the CSS as a stable class.
-    let title_sel = Selector::parse(".search-snippet-title").unwrap();
-    // .generic-snippet holds the description text.
-    let desc_sel = Selector::parse(".generic-snippet").unwrap();
+fn titled_link(_: &ElementRef, link: &ElementRef) -> Option<String> {
+    Some(all_text(link)).filter(|title| !title.is_empty())
+}
 
-    for container in doc.select(&container_sel) {
-        if results.len() >= limit {
-            break;
-        }
-        let Some(link_el) = container.select(&link_sel).next() else {
-            continue;
-        };
-        let raw_href = link_el
-            .value()
-            .attr("href")
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let Some(url) = resolve_and_normalize(&raw_href, base_url) else {
-            continue;
-        };
-        if !seen.insert(url.clone()) {
-            continue;
-        }
-        let title = container
-            .select(&title_sel)
-            .next()
-            .map(|el| element_clean_text(&el))
-            .unwrap_or_else(|| {
-                link_el
-                    .text()
-                    .map(|t| t.trim())
-                    .filter(|t| !t.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            });
-        if title.is_empty() {
-            continue;
-        }
-        let snippet = container
-            .select(&desc_sel)
-            .next()
-            .map(|el| element_clean_text(&el))
-            .map(|t| truncate_chars(t, 280))
-            .unwrap_or_default();
+/// DuckDuckGo: `html.duckduckgo.com/html/` (div-based) and `lite.duckduckgo.com/lite/`
+/// (table/`result-link` based).
+pub fn extract_search_results_ddg(html: &str, base_url: &reqwest::Url, limit: usize) -> Vec<SearchItem> {
+    const PARTS: [&str; 3] = [
+        ".result, .results_links, .web-result",
+        "a.result__a, a.result-link, h2 a",
+        ".result__snippet, .result-snippet, td.result-snippet, a.result__snippet",
+    ];
+    search_items(html, base_url, limit, PARTS, titled_link)
+}
 
-        results.push(SearchItem {
-            title: truncate_chars(title, 180),
-            url,
-            snippet,
-        });
-    }
+/// Bing (`www.bing.com/search`).
+pub fn extract_search_results_bing(html: &str, base_url: &reqwest::Url, limit: usize) -> Vec<SearchItem> {
+    search_items(html, base_url, limit, ["li.b_algo", "h2 a, h3 a", ".b_caption p, .b_caption, p"], titled_link)
+}
 
-    results
+/// Brave (`search.brave.com/search`), by the names that do not change with its builds:
+/// `data-type="web"`, `l1`, `search-snippet-title` and `generic-snippet` are no Svelte hashes.
+pub fn extract_search_results_brave(html: &str, base_url: &reqwest::Url, limit: usize) -> Vec<SearchItem> {
+    let title = css(".search-snippet-title");
+    search_items(html, base_url, limit, ["[data-type='web']", "a.l1", ".generic-snippet"], |found, link| {
+        Some(found.select(&title).next().map_or_else(|| all_text(link), |title| element_clean_text(&title)))
+    })
+}
+
+/// Yahoo (`search.yahoo.com/search`): an independent, no-key fallback when the primary HTML
+/// engines rate-limit automated requests. Its links go through a tracking redirect, which
+/// `resolve_and_normalize` unwraps.
+pub fn extract_search_results_yahoo(html: &str, base_url: &reqwest::Url, limit: usize) -> Vec<SearchItem> {
+    const PARTS: [&str; 3] = [
+        "div.algo",
+        ".compTitle > a[href], .compTitle a[data-matarget='algo'], h3 a[href]",
+        ".compText p, .compText .lh-22, .compText",
+    ];
+    let title = css(".compTitle h3, h3.title, h3");
+    search_items(html, base_url, limit, PARTS, |found, link| {
+        Some(element_clean_text(&found.select(&title).next().unwrap_or(*link)))
+    })
 }
 
 // ── Shared utilities ──────────────────────────────────────────────────────────
-
-/// Extract Yahoo Search results (`search.yahoo.com/search`).
-///
-/// Yahoo is useful as an independent, no-key fallback when the primary HTML
-/// engines rate-limit automated requests. Its result links use a tracking
-/// redirect, which `resolve_and_normalize` unwraps before results leave the
-/// search layer.
-pub fn extract_search_results_yahoo(
-    html: &str,
-    base_url: &reqwest::Url,
-    limit: usize,
-) -> Vec<SearchItem> {
-    let doc = Html::parse_document(html);
-    let limit = limit.min(10);
-    let mut results = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-
-    let container_sel = Selector::parse("div.algo").unwrap();
-    let link_sel =
-        Selector::parse(".compTitle > a[href], .compTitle a[data-matarget='algo'], h3 a[href]")
-            .unwrap();
-    let title_sel = Selector::parse(".compTitle h3, h3.title, h3").unwrap();
-    let snippet_sel = Selector::parse(".compText p, .compText .lh-22, .compText").unwrap();
-
-    for container in doc.select(&container_sel) {
-        if results.len() >= limit {
-            break;
-        }
-        let Some(link_el) = container.select(&link_sel).next() else {
-            continue;
-        };
-        let raw_href = link_el.value().attr("href").unwrap_or("").trim();
-        let Some(url) = resolve_and_normalize(raw_href, base_url) else {
-            continue;
-        };
-        if !seen.insert(url.clone()) {
-            continue;
-        }
-
-        let title = container
-            .select(&title_sel)
-            .next()
-            .map(|el| element_clean_text(&el))
-            .unwrap_or_else(|| element_clean_text(&link_el));
-        if title.is_empty() {
-            continue;
-        }
-        let snippet = container
-            .select(&snippet_sel)
-            .next()
-            .map(|el| element_clean_text(&el))
-            .map(|text| truncate_chars(text, 280))
-            .unwrap_or_default();
-
-        results.push(SearchItem {
-            title: truncate_chars(title, 180),
-            url,
-            snippet,
-        });
-    }
-
-    results
-}
 
 /// Collect all visible text from an element, skipping script/style/nav subtrees.
 pub fn element_clean_text(element: &ElementRef) -> String {

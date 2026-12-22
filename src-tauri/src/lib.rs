@@ -116,6 +116,7 @@ pub mod hardware;
 pub mod image_gen;
 pub mod picture_rules;
 pub mod watermark;
+mod web_search;
 mod no_window;
 pub mod inference;
 pub mod llm_text;
