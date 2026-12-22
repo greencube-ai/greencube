@@ -20404,15 +20404,6 @@ fn live_context_window_for_state(state: &AppState) -> u32 {
     ctx_size_for(&model_path)
 }
 
-/// Legacy background summary refresh hook. Compaction now runs synchronously pre-turn
-/// at >=80% fill (avoiding lock contention and KV thrashing) or manually on demand via
-/// `compact_conversation`, so post-turn detached background threads are no longer spawned.
-fn spawn_summary_refresh(
-    _loaded: Arc<Mutex<Option<LoadedState>>>,
-    _db_arc: Arc<Mutex<db::Db>>,
-    _conversation_id: String,
-) {}
-
 fn spawn_memory_refresh(
     loaded: Arc<Mutex<Option<LoadedState>>>,
     db_arc: Arc<Mutex<db::Db>>,
@@ -57923,6 +57914,37 @@ fn live_restart(app: tauri::AppHandle, generation: u64) {
     }
 }
 
+/// The answer on screen again, from its start: what was written has changed.
+fn show_again(app: &tauri::AppHandle, generation: u64, reply: &str) {
+    live_restart(app.clone(), generation);
+    live_token(app.clone(), generation, reply);
+}
+
+/// Everything from `start` on becomes `text`, on screen too.
+fn rewrite_answer(app: &tauri::AppHandle, generation: u64, reply: &mut String, start: usize, text: &str) {
+    reply.truncate(start);
+    reply.push_str(text);
+    show_again(app, generation, reply);
+}
+
+/// `reply` is the whole answer: kept in the chat, shown, and the turn is over.
+fn end_with_reply(app: &tauri::AppHandle, db: &Mutex<db::Db>, generation: u64, conv_id: &str, reply: &str) {
+    if let Ok(db) = db.lock() {
+        save_reply(&db, generation, conv_id, reply).ok();
+    }
+    live_token(app.clone(), generation, reply);
+    app.emit("chat-done", ()).ok();
+}
+
+/// An account action that needs a connection or a permission first opens that window, and the turn is over.
+fn needs_first<P: Serialize + Clone>(app: &tauri::AppHandle, window: &str, needed: Option<P>) -> bool {
+    needed.is_some_and(|prompt| {
+        app.emit(window, &prompt).ok();
+        app.emit("chat-done", ()).ok();
+        true
+    })
+}
+
 /// The live copy ends with its generation (see GeneratingGuard).
 fn live_reply_end(generation: u64) {
     if let Ok(mut live) = LIVE.lock() {
@@ -59908,16 +59930,7 @@ pub fn send_message_streaming(
                         }
 
                         let response = request.follow_up.clone();
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &response).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &response);
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &response);
                         return;
                     }
                 }
@@ -59931,39 +59944,13 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(permission_prompt) =
-                        extract_operator_permission_prompt(&action_response)
-                    {
-                        app.emit("operator-permission-required", &permission_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "operator-permission-required", extract_operator_permission_prompt(&action_response)) {
                         return;
                     }
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
             }
@@ -60030,16 +60017,7 @@ pub fn send_message_streaming(
                         if !generation_is_current() {
                             return;
                         }
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &response).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &response);
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &response);
                         spawn_memory_refresh(
                             loaded.clone(),
                             db_arc.clone(),
@@ -60085,11 +60063,7 @@ pub fn send_message_streaming(
                     Ok(done) => done.clone(),
                     Err(error) => crate::agent_core::say(&format!("I couldn't do that just now: {error}"), &format!("No he podido hacerlo ahora: {error}"), &format!("No ho he pogut fer ara: {error}")),
                 };
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
             if let Some(question) = which_inbox.as_deref() {
@@ -60127,11 +60101,7 @@ pub fn send_message_streaming(
             {
                 let reply = offline_news_reply(&attachment_free_classification_text(&prompt));
                 log_activity("chat", "news asked with Online off: the app answered");
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
 
@@ -60146,11 +60116,7 @@ pub fn send_message_streaming(
                 let spanish = wants_a_spanish_reply(&prompt) || reads_as_spanish(&prompt) || crate::routing::drawing_word_is_spanish(&prompt);
                 if let Some(reply) = drawing_reply(&prompt, spanish) {
                     log_activity("chat", "a drawing asked for: the app answered");
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -60161,11 +60127,7 @@ pub fn send_message_streaming(
             if !online_lookups_active() && asks_whether_it_can_search(&prompt) {
                 let reply = can_search_reply(&prompt);
                 log_activity("chat", "asked whether it can search, Online off: the app answered");
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
 
@@ -60176,11 +60138,7 @@ pub fn send_message_streaming(
             // "make them now, about this", so they go to the engine.
             if let Some(reply) = history.is_empty().then(|| can_make_reply(&prompt)).flatten() {
                 log_activity("chat", "asked whether it can make a file: the app answered");
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
 
@@ -60202,11 +60160,7 @@ pub fn send_message_streaming(
                 let catalan = crate::app_lang::of(&prompt) == crate::app_lang::Lang::Ca
                     || (crate::app_lang::of(&prompt) != crate::app_lang::Lang::En && !spanish_only && crate::app_lang::of(last_question) == crate::app_lang::Lang::Ca);
                 let reply = if catalan && reads_as_spanish(&reply) { clock_line_in_catalan(&reply) } else { reply };
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
 
@@ -60349,11 +60303,7 @@ pub fn send_message_streaming(
             if let Some(outcome) = crate::mcp_client::answer_to_waiting(&prompt) {
                 let reply = outcome.unwrap_or_else(|error| format!("That didn't work: {error}"));
                 log_activity("agent", "an MCP change the person said yes to".to_string());
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
             // The person's own MCP servers: the 1-3 tools whose words the message shares; the
@@ -60377,11 +60327,7 @@ pub fn send_message_streaming(
                                 Err(missing) => format!("I need one more thing for {}: {missing}.", tool.title),
                             };
                             log_activity("agent", format!("{}: asked", tool.id));
-                            if let Ok(db) = db_arc.lock() {
-                                save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                            }
-                            live_token(app.clone(), chat_generation_id, &reply);
-                            app.emit("chat-done", ()).ok();
+                            end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                             return;
                         }
                     }
@@ -60402,11 +60348,7 @@ pub fn send_message_streaming(
                     None
                 };
                 if let Some(reply) = honest {
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -60423,11 +60365,7 @@ pub fn send_message_streaming(
                         "Desde aquí WhatsApp solo se abre con texto, y esto es un archivo: guárdalo con el botón de la tarjeta (PowerPoint o Word) y adjúntalo en WhatsApp. No se ha enviado nada.",
                         "Des d'aquí el WhatsApp només s'obre amb text, i això és un fitxer: desa'l amb el botó de la targeta (PowerPoint o Word) i adjunta'l al WhatsApp. No s'ha enviat res.",
                     );
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
                 if crate::connector_pc::cancels_an_open_whatsapp(&prompt, last_answer) {
@@ -60437,11 +60375,7 @@ pub fn send_message_streaming(
                         "No se ha enviado nada: WhatsApp solo tiene el mensaje escrito. Bórralo allí o cierra WhatsApp.",
                         "No s'ha enviat res: el WhatsApp només té el missatge escrit. Esborra'l allà o tanca el WhatsApp.",
                     );
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
                 if let Some((text, to)) = crate::connector_pc::dated_whatsapp(&prompt, last_answer, local_now().date()) {
@@ -60449,11 +60383,7 @@ pub fn send_message_streaming(
                     let reply = whatsapp_card_reply(&app, &prompt, &serde_json::json!({ "to": to, "message": text }))
                         .unwrap_or_else(|| crate::agent_core::say("I couldn't make the WhatsApp message just now.", "No he podido preparar el WhatsApp ahora.", "No he pogut preparar el WhatsApp ara."));
                     log_activity("agent", "whatsapp.draft: the same message with its date".to_string());
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
                 if let Some(found) = crate::connector_pc::send_it_on(&prompt, &recent, last_answer) {
@@ -60471,11 +60401,7 @@ pub fn send_message_streaming(
                         }
                     };
                     log_activity("agent", "whatsapp.draft: a draft from the chat".to_string());
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -60509,11 +60435,7 @@ pub fn send_message_streaming(
                             Ok(done) => done,
                             Err(error) => crate::agent_core::say(&format!("I couldn't do that just now: {error}"), &format!("No he podido hacerlo ahora: {error}"), &format!("No ho he pogut fer ara: {error}")),
                         };
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &reply);
-                        app.emit("chat-done", ()).ok();
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         return;
                     }
                 }
@@ -60556,11 +60478,7 @@ pub fn send_message_streaming(
                         log::info!("[answer] the last answer translated into {language} on its own");
                         let reply = if tail.is_empty() { translated } else { format!("{translated}\n\n{tail}") };
                         if generation_is_current() {
-                            if let Ok(db) = db_arc.lock() {
-                                save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                            }
-                            live_token(app.clone(), chat_generation_id, &reply);
-                            app.emit("chat-done", ()).ok();
+                            end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         }
                         return;
                     }
@@ -60603,11 +60521,7 @@ pub fn send_message_streaming(
                     if let Some((title, page)) = crate::pro_code::site_change_for_chat(ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size, &history_prompt, &site, keep_going) {
                         log_activity("artifact", "a change to the chat's site: made from its form");
                         let reply = format!("<greencube_webpage title=\"{title}\">\n{page}\n</greencube_webpage>");
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &reply);
-                        app.emit("chat-done", ()).ok();
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         return;
                     }
                     if !generation_is_current() || stop_flag.load(Ordering::Relaxed) {
@@ -60623,11 +60537,7 @@ pub fn send_message_streaming(
                     if let Some((title, page)) = crate::tool_pages::page(tool, &prompt, spanish) {
                         log_activity("artifact", "a small tool: the app made it");
                         let reply = format!("<greencube_webpage title=\"{title}\">\n{page}\n</greencube_webpage>");
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &reply);
-                        app.emit("chat-done", ()).ok();
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         return;
                     }
                 }
@@ -60646,11 +60556,7 @@ pub fn send_message_streaming(
                 let keep_going = || !stop_flag.load(Ordering::Relaxed) && generation_is_current();
                 if let Some((title, page)) = crate::pro_code::site_page_for_chat(ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size, &prompt, keep_going) {
                     let reply = format!("<greencube_webpage title=\"{title}\">\n{page}\n</greencube_webpage>");
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
                 if !generation_is_current() || stop_flag.load(Ordering::Relaxed) {
@@ -60702,23 +60608,10 @@ pub fn send_message_streaming(
                 }
                 if let Some(action_response) = execute_notion_search_prompt_action(&prompt, &db_arc)
                 {
-                    if let Some(connect_prompt) = extract_notion_connect_prompt(&action_response) {
-                        app.emit("notion-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "notion-connect-required", extract_notion_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_notion_page_create_prompt_action(
@@ -60727,45 +60620,19 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(connect_prompt) = extract_notion_connect_prompt(&action_response) {
-                        app.emit("notion-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "notion-connect-required", extract_notion_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) =
                     execute_dropbox_file_list_prompt_action(&prompt, &db_arc)
                 {
-                    if let Some(connect_prompt) = extract_dropbox_connect_prompt(&action_response) {
-                        app.emit("dropbox-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "dropbox-connect-required", extract_dropbox_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_dropbox_upload_prompt_action(
@@ -60774,45 +60641,19 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(connect_prompt) = extract_dropbox_connect_prompt(&action_response) {
-                        app.emit("dropbox-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "dropbox-connect-required", extract_dropbox_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) =
                     execute_github_repo_list_prompt_action(&prompt, &db_arc)
                 {
-                    if let Some(connect_prompt) = extract_github_connect_prompt(&action_response) {
-                        app.emit("github-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "github-connect-required", extract_github_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_github_issue_prompt_action(
@@ -60821,35 +60662,16 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(connect_prompt) = extract_github_connect_prompt(&action_response) {
-                        app.emit("github-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "github-connect-required", extract_github_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) =
                     execute_slack_channel_list_prompt_action(&prompt, &db_arc)
                 {
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_direct_slack_prompt_action(
@@ -60858,13 +60680,7 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_direct_gmail_prompt_action(
@@ -60877,39 +60693,13 @@ pub fn send_message_streaming(
                     ls.context_size,
                     &app,
                 ) {
-                    if let Some(permission_prompt) =
-                        extract_operator_permission_prompt(&action_response)
-                    {
-                        app.emit("operator-permission-required", &permission_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "operator-permission-required", extract_operator_permission_prompt(&action_response)) {
                         return;
                     }
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_restaurant_outreach_request(
@@ -60922,63 +60712,21 @@ pub fn send_message_streaming(
                     ls.context_size,
                     &app,
                 ) {
-                    if let Some(permission_prompt) =
-                        extract_operator_permission_prompt(&action_response)
-                    {
-                        app.emit("operator-permission-required", &permission_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "operator-permission-required", extract_operator_permission_prompt(&action_response)) {
                         return;
                     }
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_calendar_read_prompt_action(&prompt, &db_arc)
                 {
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_calendar_create_prompt_action(
@@ -60987,39 +60735,13 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(permission_prompt) =
-                        extract_operator_permission_prompt(&action_response)
-                    {
-                        app.emit("operator-permission-required", &permission_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "operator-permission-required", extract_operator_permission_prompt(&action_response)) {
                         return;
                     }
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 // Saved local memory is useful for personal facts, but it must
@@ -61039,17 +60761,7 @@ pub fn send_message_streaming(
                         if !generation_is_current() {
                             return;
                         }
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &memory_answer)
-                                .ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &memory_answer);
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &memory_answer);
                         return;
                     }
                 }
@@ -61079,17 +60791,7 @@ pub fn send_message_streaming(
                         if !generation_is_current() {
                             return;
                         }
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &web_answer)
-                                .ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &web_answer);
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &web_answer);
                         return;
                     }
                 }
@@ -61121,12 +60823,7 @@ pub fn send_message_streaming(
                     if !generation_is_current() {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &abstain).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &abstain);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &abstain);
                     return;
                 }
                 if looks_like_auto_web_lookup_request(&prompt) {
@@ -61140,12 +60837,7 @@ pub fn send_message_streaming(
                 if let Some(name) = (!names_an_inbox_sender(&prompt)).then(|| offline_unknown_name(&ls.inner.backend, &ls.inner.model, &ls.path, &prompt)).flatten() {
                     log::info!("[honesty] an unknown name with Online off: said so instead of answering");
                     let reply = offline_unknown_name_reply(&prompt, &name);
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -61239,11 +60931,7 @@ pub fn send_message_streaming(
                 };
                 {
                     log_activity("chat", format!("a ready-made drawing's names in {}: the app answered", crate::app_lang::name_of(lang)));
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -61256,11 +60944,7 @@ pub fn send_message_streaming(
                 if let Some(card) = ready_made_for(&template, lang, matches!(lang, crate::app_lang::Lang::Es)) {
                     let reply = format!("<greencube_artifact>{card}</greencube_artifact>");
                     log_activity("chat", "a draw ask naming nothing: the chat's ready-made drawing again");
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -61293,11 +60977,7 @@ pub fn send_message_streaming(
                     }) {
                         let reply = format!("<greencube_artifact>{card}</greencube_artifact>");
                         log_activity("chat", "another drawing, a ready-made one: the app answered");
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &reply);
-                        app.emit("chat-done", ()).ok();
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         return;
                     }
                 }
@@ -62470,8 +62150,7 @@ pub fn send_message_streaming(
                     log::info!("[card] closed a document card that ran over one round");
                     full_response = closed;
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 }
             }
@@ -62508,8 +62187,7 @@ pub fn send_message_streaming(
                     log::info!("[card] dropped a card nobody asked for (copied from earlier in the chat)");
                     full_response.replace_range(start.., &kept);
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 } else if goes_on_under_items && without_artifact_blocks(&full_response[start..]).split_whitespace().count() < 20 {
                     // The set written again as the whole answer to "ok sigue": the next item instead, from the card (E02, m83 Qwen).
@@ -62522,8 +62200,7 @@ pub fn send_message_streaming(
                         log::info!("[card] a go-on wrote the set again: the next item shown from the card");
                         full_response.replace_range(start.., &item);
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                 }
@@ -62546,8 +62223,7 @@ pub fn send_message_streaming(
                             log::info!("[card] a go-on under a deck wrote the slides out again as text; they went");
                             full_response.replace_range(start.., &kept);
                             if generation_is_current() {
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                         }
                     }
@@ -62567,8 +62243,7 @@ pub fn send_message_streaming(
                         log::info!("[answer] a question about the last answer wrote it out again: the copy went, the answer stayed");
                         full_response.replace_range(start.., &kept);
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                 }
@@ -62581,8 +62256,7 @@ pub fn send_message_streaming(
                     log::info!("[card] a web page written as a code block, shown as a page");
                     full_response.replace_range(start.., &page);
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 }
             }
@@ -62610,8 +62284,7 @@ pub fn send_message_streaming(
                 log::info!("[card] repaired a table card (brackets or rows)");
                 full_response = fixed;
                 if generation_is_current() {
-                    live_restart(app.clone(), chat_generation_id);
-                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                    show_again(&app, chat_generation_id, &full_response);
                 }
             }
             if let Some(clean) = without_placeholder_cards(&full_response) {
@@ -62623,8 +62296,7 @@ pub fn send_message_streaming(
                 full_response.truncate(prefix_len.min(full_response.len()));
                 full_response.push_str(&clean);
                 if generation_is_current() {
-                    live_restart(app.clone(), chat_generation_id);
-                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                    show_again(&app, chat_generation_id, &full_response);
                 }
             }
             let answers_asked = ["answer", "respuesta", "resposta", "solucion", "solucio", "solution"].iter().any(|w| crate::routing::normalize(&understood).contains(w));
@@ -62637,8 +62309,7 @@ pub fn send_message_streaming(
                 log::info!("[card] dropped card text that ran away into a repeated word chain");
                 full_response = clean;
                 if generation_is_current() {
-                    live_restart(app.clone(), chat_generation_id);
-                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                    show_again(&app, chat_generation_id, &full_response);
                 }
             }
             if let Some(cut) = with_leaked_json_close_cut(&full_response) {
@@ -62649,8 +62320,7 @@ pub fn send_message_streaming(
                 log::info!("[card] escaped quotes inside a document's text");
                 full_response = escaped;
                 if generation_is_current() {
-                    live_restart(app.clone(), chat_generation_id);
-                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                    show_again(&app, chat_generation_id, &full_response);
                 }
             }
             // A stopped loop: one copy of what repeated, and say what happened,
@@ -62665,8 +62335,7 @@ pub fn send_message_streaming(
                     };
                     full_response = format!("{kept}{note}");
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 }
             }
@@ -62692,8 +62361,7 @@ pub fn send_message_streaming(
                     }
                     full_response.replace_range(start.., &cut.unwrap_or(card));
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 }
             }
@@ -62818,8 +62486,7 @@ pub fn send_message_streaming(
                             full_response.truncate(prefix_len.min(full_response.len()));
                             full_response.push_str(&format!("{note}\n\n<greencube_artifact>{card}</greencube_artifact>"));
                             if generation_is_current() {
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                         }
                     }
@@ -63023,8 +62690,7 @@ pub fn send_message_streaming(
                                 Some(json) if generation_is_current() => {
                                     log::info!("[card] a named end part of a long document: that paragraph written on its own");
                                     full_response = format!("{kept}<greencube_artifact>{json}</greencube_artifact>");
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                                 _ => full_response = format!("{kept}{}", crate::app_lang::kept_card_note(lang_here)),
                             }
@@ -63089,8 +62755,7 @@ pub fn send_message_streaming(
                                 if !answer.is_empty() && !answer.contains('<') {
                                     log::info!("[card] the question got a short answer of its own");
                                     full_response.push_str(answer);
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                             }
                         }
@@ -63106,8 +62771,7 @@ pub fn send_message_streaming(
                                     updated.content = capped;
                                 }
                                 None if generation_is_current() => {
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                                 None => {}
                             }
@@ -63135,8 +62799,7 @@ pub fn send_message_streaming(
                         // more cards" then showed "Saved to Artifacts" and no
                         // deck (robot, recorded events, 2026-10-18).
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     } else if (!contains_artifact_block(&full_response)
                         || same_card_again(&full_response[prefix_len.min(full_response.len())..]))
@@ -63168,8 +62831,7 @@ pub fn send_message_streaming(
                             let honest = without_change_claims(&full_response[start..]);
                             full_response.replace_range(start.., &honest);
                             if generation_is_current() {
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                             log::info!("The engine changed a card nobody asked about; kept only its answer");
                         }
@@ -63196,8 +62858,7 @@ pub fn send_message_streaming(
                                 // Take back what streamed (the claim among it) and
                                 // show the reply as saved: what is on screen is
                                 // what is true.
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                             log::warn!(
                                 "The model claimed an artifact change and produced none; \
@@ -63322,8 +62983,7 @@ pub fn send_message_streaming(
                                 // Take back what was said before the lookup: the
                                 // reader should be left with the answer, not with
                                 // "I don't know" followed by the answer.
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                         }
                     }
@@ -63365,8 +63025,7 @@ pub fn send_message_streaming(
                             }
                             full_response.truncate(start);
                             full_response.push_str(&crate::image_gen::picture_is_made_in_images_note(&prompt));
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                             log::info!("[answer] the engine said it cannot make pictures: offered Images instead");
                         } else if points_to_another_image_maker(&full_response[start..])
                             && hands_over_a_picture_prompt(&full_response[start..])
@@ -63425,8 +63084,7 @@ pub fn send_message_streaming(
                                     full_response.push_str("\n\n");
                                     full_response.push_str(&rest);
                                 }
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                                 log::info!("[answer] the reply said it changed a file: no file was changed, said so");
                             }
                         }
@@ -63437,10 +63095,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(honest) = without_false_no_access(&prompt, &full_response[answer_start..]) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] a reply claiming no access to the attached file said what the file does not say");
                         }
                     }
@@ -63451,10 +63106,7 @@ pub fn send_message_streaming(
                         let answer_start = prefix_len.min(full_response.len());
                         let before = history_for_prompt.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone());
                         if let Some(kept) = before.and_then(|b| without_apology_for_a_held_answer(&attachment_free_classification_text(&prompt), &b, &full_response[answer_start..])) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] kept a right answer without apologising for it");
                         }
                     }
@@ -63468,10 +63120,7 @@ pub fn send_message_streaming(
                             known_user_name().as_deref(),
                             &understood,
                         ) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] removed a name from the greeting that is not the person's");
                         }
                     }
@@ -63483,10 +63132,7 @@ pub fn send_message_streaming(
                             .chain(history_for_prompt.iter().filter(|m| m.role == "user").map(|m| m.content.as_str()))
                             .collect();
                         if let Some(kept) = numbers_as_typed(&full_response[answer_start..], &typed) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] a number they gave came back as they typed it");
                         }
                     }
@@ -63496,10 +63142,7 @@ pub fn send_message_streaming(
                     if generation_is_current() && history_for_prompt.iter().any(|m| m.role == "assistant") {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(kept) = known_user_name().and_then(|name| without_name_opening(&full_response[answer_start..], &name)) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] removed their name from the opening (not the first reply)");
                         }
                     }
@@ -63510,10 +63153,7 @@ pub fn send_message_streaming(
                         let answer_start = prefix_len.min(full_response.len());
                         let connected = ["calcom", "calendly"].iter().any(|s| booking_slot(s).and_then(|(_, slot)| slot.lock().ok().map(|k| k.is_some())).unwrap_or(false));
                         if let Some(honest) = without_false_no_access_to_bookings(&prompt, &full_response[answer_start..], connected) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] a reply claiming no access to bookings said what the app can do");
                         }
                     }
@@ -63523,10 +63163,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(clean) = without_app_file_names(&full_response[answer_start..]) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&clean);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &clean);
                             log::info!("[answer] removed the app's own file names from the reply");
                         }
                     }
@@ -63548,10 +63185,7 @@ pub fn send_message_streaming(
                                 .map(|t| t.trim().to_string())
                                 .filter(|t| t.split_whitespace().count() >= 3 && reads_as_language(t, language))
                             {
-                                full_response.truncate(answer_start);
-                                full_response.push_str(&put);
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &put);
                                 log::info!("[answer] came back in another language: put into {language}");
                             }
                         }
@@ -63566,10 +63200,7 @@ pub fn send_message_streaming(
                         if let Some(cleaned) =
                             without_model_offline_lines(&prompt, &full_response[answer_start..])
                         {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&cleaned);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &cleaned);
                             log::info!("[answer] removed the model's own offline note");
                             // Nothing left ("can you search it later when i turn it on", E24, m84 Qwen): the app's own note.
                             if full_response[answer_start..].trim().is_empty() {
@@ -63618,10 +63249,7 @@ pub fn send_message_streaming(
                             let at = answer_start.min(full_response.len());
                             // Never down to nothing: "are you better than ChatGPT?" showed only the note (X015, m57-m58).
                             if let Some(kept) = without_no_access_claims(&full_response[at..]).filter(|k| k.split_whitespace().count() >= 4) {
-                                full_response.truncate(at);
-                                full_response.push_str(&kept);
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                rewrite_answer(&app, chat_generation_id, &mut full_response, at, &kept);
                             }
                             let note = offline_switch_note_under(&prompt, &full_response[at..]);
                             let note = if full_response[at..].trim().is_empty() { note.trim_start().to_string() } else { note };
@@ -63637,10 +63265,7 @@ pub fn send_message_streaming(
                         let started = std::time::Instant::now();
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some((held, dropped)) = deck_held_to_given_facts(&ls.inner.backend, &ls.inner.model, &ls.path, &full_response[answer_start..], &understood) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&held);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &held);
                             log::info!("[deck] {dropped} point(s) that said more than the facts given were taken out ({} ms)", started.elapsed().as_millis());
                         } else {
                             log::info!("[deck] every point held to the facts given ({} ms)", started.elapsed().as_millis());
@@ -63697,8 +63322,7 @@ pub fn send_message_streaming(
                                 full_response.truncate(answer_start);
                                 full_response.push_str(&cleaned);
                             }
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                             log::info!("[answer] removed the engine's claim that it cannot go online");
                         }
                     }
@@ -63708,10 +63332,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(kept) = crate::graph::without_lean_opening(&full_response[answer_start..]) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] an opening 'However' with nothing before it went");
                         }
                     }
@@ -63739,10 +63360,7 @@ pub fn send_message_streaming(
                                 "No he vuelto a abrir WhatsApp. Dime el mensaje entero como lo quieres (por ejemplo con la fecha) y abro WhatsApp con él.",
                                 "No he tornat a obrir el WhatsApp. Digue'm el missatge sencer com el vols (per exemple amb la data) i obro el WhatsApp amb ell.",
                             );
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] the engine said WhatsApp was opened: it was not");
                         }
                     }
@@ -63761,10 +63379,7 @@ pub fn send_message_streaming(
                             } else {
                                 kept
                             };
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] the engine copied an attached file into the answer: left out");
                         }
                     }
@@ -63781,10 +63396,7 @@ pub fn send_message_streaming(
                                 "No se ha movido ni borrado nada. Solo muevo archivos con un plan de orden que revisas antes (di «ordena mis descargas»), y nunca los borro: los instaladores viejos van a su propia carpeta para que los borres tú.",
                                 "No s'ha mogut ni esborrat res. Només moc fitxers amb un pla d'ordre que revises abans (digues «endreça les baixades»), i mai els esborro: els instal·ladors vells van a la seva carpeta perquè els esborris tu.",
                             );
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] the engine said it moved or deleted files: nothing was");
                         } else if claims_email_sent(&full_response[answer_start..])
                             && file_blocks(&prompt).iter().any(|(name, _)| !is_card_on_screen_block_name(name))
@@ -63796,10 +63408,7 @@ pub fn send_message_streaming(
                             let typed = prompt.rsplit("</file>").next().unwrap_or(&prompt);
                             let lang = crate::app_lang::of(typed);
                             let note = crate::app_lang::file_unchanged_note(lang, "");
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&note);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &note);
                             log::info!("[answer] the engine said it changed a file read for this turn: the file note");
                         } else if claims_mailbox_or_action_on_prompt(&prompt, &full_response[answer_start..]) {
                             crate::agent_core::set_reply_lang_in_chat(&prompt, history.iter().rev().find(|m| m.role == "user").map(|m| m.content.as_str()).unwrap_or(""));
@@ -63828,10 +63437,7 @@ pub fn send_message_streaming(
                                     "No s'ha enviat ni canviat res. Només envio o canvio el teu correu des d'una targeta que revises abans: demana'm que respongui, reenviï, arxivi o et doni de baixa i t'ensenyo exactament què passarà.",
                                 )
                             };
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] the engine said it sent an email: nothing was sent");
                         }
                     }
@@ -63883,10 +63489,7 @@ pub fn send_message_streaming(
                                     "Sí que puc buscar als teus Documents, Escriptori i Baixades d'aquest PC, i endreçar una carpeta amb un pla que tu confirmes. Digue'm de què va el fitxer o com es diu i el busco.",
                                 )
                             };
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] the engine said it cannot reach the {what}: the app can");
                         }
                     }
@@ -63898,10 +63501,7 @@ pub fn send_message_streaming(
                         if let Some(kept) = without_text_only_claims(&full_response[answer_start..]) {
                             // "Sin embargo, puedo ofrecerte..." left first once that sentence went (E20, m84 Cube 4B).
                             let kept = without_leading_connective(&kept);
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] the engine called itself text-only: that sentence left out");
                         }
                     }
@@ -63911,10 +63511,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(kept) = without_file_disclaimer(&full_response[answer_start..]) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] the file said nothing about it and the answer went on: that opening left out");
                         }
                     }
@@ -63925,10 +63522,7 @@ pub fn send_message_streaming(
                         if let Some(fixed) = current_operator_web_lookup_date()
                             .and_then(|today| with_age_from_the_clock(&prompt, &full_response[answer_start..], today))
                         {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&fixed);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &fixed);
                             log::info!("[answer] the age was worked out by the clock");
                         }
                     }
@@ -63950,8 +63544,7 @@ pub fn send_message_streaming(
                                 full_response.truncate(answer_start);
                                 full_response.push_str(&kept);
                             }
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                             log::info!("[answer] removed a day already gone given as the next one");
                         }
                     }
@@ -63960,10 +63553,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let start = prefix_len.min(full_response.len());
                         if let Some(kept) = without_name_as_opening(&full_response[start..]) {
-                            full_response.truncate(start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &kept);
                         }
                     }
                     // A blank for the person's own name is filled when the app knows it:
@@ -63974,10 +63564,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         if let Some(unsigned) = without_app_signature(&full_response[start..]) {
                             log::info!("[answer] the app's name under a sign-off became the name blank");
-                            full_response.truncate(start);
-                            full_response.push_str(&unsigned);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &unsigned);
                         }
                     }
                     card_check!("if generation_is_current() ");
@@ -63985,10 +63572,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         if let Some(filled) = stated_name(&prompt).or_else(known_user_name).and_then(|name| with_the_persons_name(&full_response[start..], &name)) {
                             log::info!("[answer] filled the person's name into a blank");
-                            full_response.truncate(start);
-                            full_response.push_str(&filled);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &filled);
                         }
                     }
                     // A "Total" row is added up again: arithmetic is the app's, not the engine's.
@@ -63997,10 +63581,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         if let Some(fixed) = crate::table_totals::with_totals_checked(&full_response[start..]) {
                             log::info!("[answer] put right a table total that did not add up");
-                            full_response.truncate(start);
-                            full_response.push_str(&fixed);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &fixed);
                         }
                     }
                     // The picture is on its way through Images, or the note below
@@ -64010,10 +63591,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         if let Some(kept) = crate::graph::without_cant_draw_sentence(&full_response[start..]) {
                             log::info!("[picture] removed a sentence that said it cannot draw");
-                            full_response.truncate(start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &kept);
                         }
                     }
                     card_check!("if crate::routing::asks_for_a_drawing(&prompt) && generation_is_curren");
@@ -64035,10 +63613,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         let plain = plain_email_text(&full_response[start..]);
                         if plain != full_response[start..] {
-                            full_response.truncate(start);
-                            full_response.push_str(&plain);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &plain);
                         }
                     }
                     card_check!("if writes_email && generation_is_current() ");
@@ -64056,8 +63631,7 @@ pub fn send_message_streaming(
                             if deck_build {
                                 full_response.push_str(&deck_sources_note());
                             }
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // A card and a question in one message: the question gets its
@@ -64079,8 +63653,7 @@ pub fn send_message_streaming(
                                     let card = full_response[start..].trim_start().to_string();
                                     full_response.truncate(start);
                                     full_response.push_str(&format!("{answer}\n\n{card}"));
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                             }
                         }
@@ -64119,8 +63692,7 @@ pub fn send_message_streaming(
                                         log::warn!("Could not save the redrawn drawing as the next version: {error}");
                                     }
                                 }
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                             None => {
                                 log::info!("[{}] the change could not be drawn; the drawing stays as it was", before.kind);
@@ -64197,8 +63769,7 @@ pub fn send_message_streaming(
                             // In the reply itself (Hector, 2026-11-05): a table as a table, a drawing as a card the chat shows in place.
                             let drawn = table_as_markdown(&card).unwrap_or_else(|| format!("<greencube_artifact>{card}</greencube_artifact>"));
                             full_response.push_str(&format!("\n\n{drawn}"));
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some((template card)) = fixed.filter(_ drawing_wanted && genera");
@@ -64282,8 +63853,7 @@ pub fn send_message_streaming(
                                 full_response.push_str(&kept);
                             }
                             full_response.push_str(&card);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // A drawing that helps, asked for or not: a learning question about a school
@@ -64461,8 +64031,7 @@ pub fn send_message_streaming(
                                 // In the reply itself (Hector, 2026-11-05): a table as a table, a drawing as a card the chat shows in place.
                                 let drawn = table_as_markdown(&card).unwrap_or_else(|| format!("<greencube_artifact>{card}</greencube_artifact>"));
                                 full_response.push_str(&format!("\n\n{drawn}"));
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                                 helpful_drew = true;
                             }
                         }
@@ -64497,8 +64066,7 @@ pub fn send_message_streaming(
                             full_response.push_str(&format!("
 
 <greencube_artifact>{card}</greencube_artifact>"));
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                             helpful_drew = true;
                         }
                     }
@@ -64550,8 +64118,7 @@ pub fn send_message_streaming(
                             }
                             log::info!("[{drawn_kind}] drawn: no other drawing fitted");
                             full_response.push_str(&card);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // A forced document card follows the same grammar.
@@ -64563,32 +64130,28 @@ pub fn send_message_streaming(
                     if let Some(escaped) = with_document_quotes_escaped(&full_response) {
                         full_response = escaped;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(escaped) = with_document_quotes_escaped(&full_response) ");
                     if let Some(fewer) = without_repeated_cards(&full_response) {
                         full_response = fewer;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(fewer) = without_repeated_cards(&full_response) ");
                     if let Some(shuffled) = shuffle_quiz_answers(&full_response) {
                         full_response = shuffled;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(shuffled) = shuffle_quiz_answers(&full_response) ");
                     if let Some(signed) = stated_name(&prompt).or_else(known_user_name).and_then(|name| with_own_name(&full_response, &name)) {
                         full_response = signed;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(signed) = stated_name(&prompt).or_else(known_user_name).an");
@@ -64598,8 +64161,7 @@ pub fn send_message_streaming(
                         full_response.truncate(answer_start);
                         full_response.push_str(&kept);
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // A card still open here (a deck continued past its round, cut mid-slide) is closed first: the
@@ -64609,8 +64171,7 @@ pub fn send_message_streaming(
                         log::info!("[card] closed a card left open before the note");
                         full_response = closed;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // "reply yes to marcos" with no email from Marcos: the engine wrote "Yes." (email run on his inbox, m72,
@@ -64633,8 +64194,7 @@ pub fn send_message_streaming(
                             full_response.truncate(prefix_len);
                             full_response.push_str(&line);
                             log::info!("[mail] no email from {who}: said so, no reply written");
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(who) = prompt");
@@ -64671,8 +64231,7 @@ pub fn send_message_streaming(
                                 full_response.push_str(&format!("\n\n{card}"));
                                 log::info!("[mail] showed the {} email(s) read as cards", read_mails.len().min(12));
                             }
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if !read_mails.is_empty() && generation_is_current() && full_response.");
@@ -64871,8 +64430,7 @@ pub fn send_message_streaming(
                                     log::info!("[card] the loop note left out: the card came out whole");
                                     full_response = full_response.replace(note, "");
                                     if generation_is_current() {
-                                        live_restart(app.clone(), chat_generation_id);
-                                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                                        show_again(&app, chat_generation_id, &full_response);
                                     }
                                 }
                             }
@@ -64885,8 +64443,7 @@ pub fn send_message_streaming(
                                 log::info!("[card] the message also asked to send it: said how");
                                 full_response = format!("{}\n\n{note}", full_response.trim_end());
                                 if generation_is_current() {
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                             }
                         }
@@ -64896,8 +64453,7 @@ pub fn send_message_streaming(
                                 log::info!("[reply] an offer to search left out: Online is on");
                                 full_response = kept;
                                 if generation_is_current() {
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                             }
                         }
@@ -64914,8 +64470,7 @@ pub fn send_message_streaming(
                             log::info!("[reply] names put in the reply's language ({reply_lang})");
                             full_response = local;
                             if generation_is_current() {
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                         }
                         card_check!("if let Some(local) = crate::exonyms::localized(&full_response reply_la");
@@ -64942,7 +64497,6 @@ pub fn send_message_streaming(
                         }
                         app.emit("chat-done", ()).ok();
                     }
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
                     spawn_memory_refresh(
                         loaded.clone(),
                         db_arc.clone(),
