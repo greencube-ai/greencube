@@ -6496,6 +6496,9 @@ vk_device ggml_vk_get_device(size_t idx) {
         device->serialize_submissions = getenv("GGML_VK_SERIALIZE_SUBMISSIONS") != nullptr;
 
         device->disable_fusion = getenv("GGML_VK_DISABLE_FUSION") != nullptr;
+        // The fused MoE expert kernels were tuned on NVIDIA (+1 to +10% there). On an Intel Xe-LPG GPU they take 37 ms per
+        // token where the separate mat-vecs take 21 ms, and reports for AMD in #33745 range from +1% to -4%.
+        device->moe_fusion = device->vendor_id == VK_VENDOR_ID_NVIDIA || getenv("GGML_VK_MOE_FUSION") != nullptr;
         device->disable_stream_k = getenv("GGML_VK_DISABLE_STREAM_K") != nullptr;
         device->force_stream_k = getenv("GGML_VK_FORCE_STREAM_K") != nullptr;
 
@@ -18633,7 +18636,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
         if (!ctx->device->disable_fusion) {
             vk_moe_fusion moe = VK_MOE_NONE;
             vk_moe_down_sum moe_ds;
-            const int moe_n = ggml_vk_moe_pattern(cgraph, i, moe, moe_ds);
+            const int moe_n = ctx->device->moe_fusion ? ggml_vk_moe_pattern(cgraph, i, moe, moe_ds) : 0;
             const bool moe_ok = moe_n > 0 && ggml_vk_moe_tensors_ok(ctx, cgraph, i, moe_n, moe, moe_ds);
             // Generated epilogues take precedence over the hand-written fusions they overlap with, except the MoE kernels.
             // An epilogue on the first expert mat-vec would take the chain that the MoE kernel fuses as a whole.
@@ -19085,7 +19088,7 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph, 
     for (int i = 0; i < graph->n_nodes; ++i) {
         vk_moe_fusion fusion;
         vk_moe_down_sum ds;
-        const int n = ggml_vk_moe_pattern(graph, i, fusion, ds);
+        const int n = ctx->device->moe_fusion ? ggml_vk_moe_pattern(graph, i, fusion, ds) : 0;
         if (n > 0) {
             moe_chain[i] = n;
             std::fill(in_moe_chain.begin() + i, in_moe_chain.begin() + i + n + 1, true);
