@@ -3,30 +3,20 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ModelStatus } from "../types";
 import { t } from "../i18n";
+import { upgradeDismissKey, upgradeFor, type UpgradeOffer } from "../lib/modelUpgrade";
 import TurtleMood from "./brand/TurtleMood";
 
-interface UpgradeOffer {
-  newModel: ModelStatus;
-  oldModel: ModelStatus;
-  dismissKey: string;
-}
-
-type Phase = "idle" | "downloading" | "done" | "error";
+type Phase = "idle" | "offer" | "downloading" | "done" | "error";
 
 function formatGb(bytes: number): string {
   return `${(bytes / (1024 ** 3)).toFixed(1)} GB`;
 }
 
-function inOwnFolder(path: string): boolean {
-  const p = path.replace(/\\/g, "/").toLowerCase();
-  return p.startsWith("c:/models/") || p.includes("/.greencube/models/") || p.includes("/share/greencube/models/");
-}
-
-// Automatic safe model upgrade after an app update unlocks a faster or smarter
-// engine for this PC. Starts downloading & verifying the new model (+ speed
-// helper) automatically in the background while the current model stays usable,
-// then switches and removes the old GGUF to free disk space. Silent when
-// offline, already up to date, or when the user chose "Later".
+// Two kinds of upgrade after an app update. A newer file of the SAME model is
+// fetched and checked in the background while the current one stays usable, then
+// swapped. A DIFFERENT model is only offered: it is a big download and it deletes
+// the model in use, which may be one the person picked. Silent when offline, up to
+// date, or once the person said no.
 export default function ModelUpgradeBanner() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [offer, setOffer] = useState<UpgradeOffer | null>(null);
@@ -61,33 +51,18 @@ export default function ModelUpgradeBanner() {
           if (startedRef.current || cancelled) return;
           const models = await invoke<ModelStatus[]>("list_models");
           if (cancelled) return;
-          const chat = models.filter((m) => !m.vision_action && !m.vision_captioner);
-          // Only consider GreenCube-managed models so we never auto-replace a
-          // user's custom model from LM Studio / Ollama / their own folder.
-          const installedOwn = chat.filter(
-            (m) => m.downloaded && !m.id.startsWith("custom:") && inOwnFolder(m.path),
-          );
-          if (installedOwn.length === 0) return;
-
-          const recommended = chat.find((m) => m.recommended);
-          if (!recommended) return;
-
-          let candidate: UpgradeOffer | null = null;
-          if (!recommended.downloaded) {
-            // Hardware tier unlocked a better model (e.g. 6/8/16/24 GB GPU moving to 12B / 35B / 26B).
-            const oldModel = installedOwn[0];
-            const dismissKey = `gc_model_upgrade_dismissed_${recommended.id}_${recommended.filename}`;
-            candidate = { newModel: recommended, oldModel, dismissKey };
-          } else if (recommended.upgrade_available && inOwnFolder(recommended.path)) {
-            // Same model tier, newer verified quant (e.g. old E2B -> faster Q4_K_M).
-            const dismissKey = `gc_model_upgrade_dismissed_${recommended.id}_${recommended.filename}`;
-            candidate = { newModel: recommended, oldModel: recommended, dismissKey };
-          }
-
+          const active = await invoke<string | null>("get_active_model", { conversationId: null });
+          if (cancelled) return;
+          const candidate = upgradeFor(models, active);
           if (!candidate) return;
-          if (localStorage.getItem(candidate.dismissKey) === "1") return;
+          if (localStorage.getItem(upgradeDismissKey(candidate.newModel)) === "1") return;
           startedRef.current = true;
-          await runUpgrade(candidate);
+          if (candidate.sameModel) {
+            await runUpgrade(candidate);
+          } else {
+            setOffer(candidate);
+            setPhase("offer");
+          }
         } catch {
           /* never disrupt startup */
         }
@@ -147,12 +122,42 @@ export default function ModelUpgradeBanner() {
   if (phase === "idle" || !offer) return null;
 
   function dismiss() {
-    if (offer) localStorage.setItem(offer.dismissKey, "1");
+    if (offer) localStorage.setItem(upgradeDismissKey(offer.newModel), "1");
     setPhase("idle");
   }
 
   return (
     <div className="fixed bottom-4 right-4 z-[9990] w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-4 shadow-xl">
+      {phase === "offer" && (
+        <>
+          <div className="text-[14px] text-ink" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
+            {t("{engine} suits this PC better", { engine: offer.newModel.display_name })}
+          </div>
+          <p className="mt-1 text-[12px] leading-snug text-ink-soft">
+            {t("It's a {size} download. Once it's ready, {old} is deleted to save space.", {
+              size: formatGb(offer.newModel.size_bytes),
+              old: offer.oldModel.display_name,
+            })}
+          </p>
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={dismiss}
+              className="rounded-lg px-3 py-1.5 text-[12px] text-ink-soft hover:bg-[var(--surface-sunken)] cursor-pointer"
+            >
+              {t("Keep {engine}", { engine: offer.oldModel.display_name })}
+            </button>
+            <button
+              type="button"
+              onClick={() => void runUpgrade(offer)}
+              className="rounded-lg border border-[var(--ink-rich)] bg-ink-rich px-3 py-1.5 text-[12px] font-medium text-white hover:brightness-110 cursor-pointer"
+            >
+              {t("Switch")}
+            </button>
+          </div>
+        </>
+      )}
+
       {phase === "downloading" && (
         <div className="flex items-start gap-3">
           <div className="w-10 shrink-0 pt-0.5">

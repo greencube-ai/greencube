@@ -29,7 +29,8 @@
     "cargo:check:vulkan": "npm run build:whatsapp && cargo check --manifest-path src-tauri/Cargo.toml --features vulkan",
     "test:documents": "node scripts/test-documents.mjs",
     "test:math-in-html": "node scripts/test-math-in-html.mjs",
-    "test:html-tables": "node scripts/test-html-tables.mjs"
+    "test:html-tables": "node scripts/test-html-tables.mjs",
+    "test:model-upgrade": "node scripts/test-model-upgrade.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

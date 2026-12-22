@@ -7,6 +7,7 @@ import { t, tr } from "../i18n";
 import ModelCatalog, { chatModels } from "./ModelCatalog";
 import TurtleMood from "./brand/TurtleMood";
 import TurtleRunner from "./brand/TurtleRunner";
+import { upgradeDismissKey } from "../lib/modelUpgrade";
 import { FIRST_TRY_READY_EVENT, firstTryCards, rememberPickedPrompt, type FirstTryKind } from "../lib/firstTry";
 import ThemeChoice from "../themes/ThemeChoice";
 
@@ -154,6 +155,9 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
     // Recorded before the download, so the machine fetches and later warms the
     // engine they actually chose.
     void invoke("set_active_model", { modelId: target.id }).catch(() => {});
+    // Choosing another engine here is the answer to "this one suits your PC better".
+    const suggested = models.find((m) => m.recommended);
+    if (suggested && suggested.id !== target.id) localStorage.setItem(upgradeDismissKey(suggested), "1");
     setView("download");
   }
 
