@@ -10,10 +10,11 @@ use crate::engine_backends::{gpu_engine, GpuEngine, CUDA_PACK};
 /// build-cuda-engine.yml): compute capability 6.1, the GTX 10 series.
 const OLDEST_CARD: (i32, i32) = (6, 1);
 
-/// The pack is built with CUDA 12.4. A driver from an older 12.x loads it, but
-/// cannot compile its code for the cards it carries no ready-made code for
-/// (GTX 10, GTX 16 and RTX 20).
-const OLDEST_DRIVER: i32 = 12_040;
+/// The pack is built with CUDA 12.8 (build-cuda-engine.yml): the same engine
+/// built with 12.4 read long documents 1.3-1.7x slower. Its cuBLAS and the
+/// code it carries as PTX (for cards between and after the ones it has ready
+/// code for) need a driver that knows 12.8; an older one keeps Vulkan.
+const OLDEST_DRIVER: i32 = 12_080;
 
 /// Starts in a row that put an engine on the card and crashed or failed there
 /// before an answer. A crash inside NVIDIA's code takes the whole app with it, so
@@ -213,7 +214,8 @@ mod tests {
 
     #[test]
     fn old_cards_and_old_drivers_stay_on_vulkan() {
-        assert!(new_enough(12_040, (6, 1)).is_ok());
+        assert!(new_enough(12_080, (6, 1)).is_ok());
+        assert!(new_enough(12_040, (8, 6)).unwrap_err().contains("driver is too old for it (CUDA 12.4)"));
         assert!(new_enough(13_000, (12, 0)).is_ok());
         assert!(new_enough(13_000, (5, 2)).unwrap_err().contains("card"));
         assert!(new_enough(12_020, (7, 5)).unwrap_err().contains("driver is too old for it (CUDA 12.2)"));
