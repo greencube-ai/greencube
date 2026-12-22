@@ -133,12 +133,13 @@ export function Btn({
   );
 }
 
-export function LinkBtn({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+export function LinkBtn({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] text-ink-soft underline decoration-[var(--border)] underline-offset-[3px] hover:text-ink"
+      disabled={disabled}
+      className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] text-ink-soft underline decoration-[var(--border)] underline-offset-[3px] hover:text-ink disabled:cursor-default disabled:opacity-50"
     >
       {children}
     </button>

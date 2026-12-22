@@ -111,6 +111,9 @@ export default function ActivationScreen({
     setShowLink(false);
   }
 
+  // While a code is being sent or checked, the address and the ways out are
+  // locked: the code belongs to the address it was sent to, and a late answer
+  // must not land on another screen or break a Google sign-in started since.
   async function handleSendCode() {
     if (busy) return;
     if (!emailDraft.includes("@")) {
@@ -131,14 +134,20 @@ export default function ActivationScreen({
   }
 
   async function handleVerifyCode() {
-    if (busy || codeDraft.trim().length < 6) return;
+    if (busy || codeDraft.length < 6) return;
     setBusy(true);
     setProblem(null);
     try {
       const result = await verifyEmailCode(emailDraft, codeDraft);
       showResult(result.email, result.status);
     } catch (e) {
-      setProblem({ text: t("That code didn't work. Check it and try again."), detail: errorMessage(e, "") || undefined });
+      const detail = errorMessage(e, "");
+      setProblem({
+        text: /fetch|network/i.test(detail)
+          ? t("Still can't reach us. Check your internet and try again in a moment.")
+          : t("That code didn't work. Check it and try again."),
+        detail: detail || undefined,
+      });
     } finally {
       setBusy(false);
     }
@@ -242,7 +251,7 @@ export default function ActivationScreen({
       </section>
 
       {/* The unlock. */}
-      <section className="relative z-[1] flex flex-col px-12 py-6">
+      <section className="relative z-[1] flex flex-col overflow-y-auto px-12 py-6">
         <LanguageSwitch onChange={changeLanguage} />
         <div className="my-auto animate-fade-up" key={view.kind}>
           {view.kind === "welcome" && (
@@ -310,6 +319,7 @@ export default function ActivationScreen({
                 autoComplete="email"
                 value={emailDraft}
                 onChange={setEmailDraft}
+                disabled={busy}
                 onEnter={() => void handleSendCode()}
                 placeholder={t("you@example.com")}
                 label={t("Email")}
@@ -318,7 +328,7 @@ export default function ActivationScreen({
                 {busy ? t("Sending…") : t("Send code")}
               </PrimaryButton>
               <Fine>
-                <LinkButton onClick={() => showStep("welcome")}>{t("Back")}</LinkButton>
+                <LinkButton onClick={() => showStep("welcome")} disabled={busy}>{t("Back")}</LinkButton>
               </Fine>
             </>
           )}
@@ -336,16 +346,17 @@ export default function ActivationScreen({
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 value={codeDraft}
-                onChange={setCodeDraft}
+                onChange={(value) => setCodeDraft(value.replace(/\s/g, ""))}
+                disabled={busy}
                 onEnter={() => void handleVerifyCode()}
                 placeholder="123456"
                 label={t("Code")}
               />
-              <PrimaryButton onClick={() => void handleVerifyCode()} disabled={busy || codeDraft.trim().length < 6}>
+              <PrimaryButton onClick={() => void handleVerifyCode()} disabled={busy || codeDraft.length < 6}>
                 {busy ? t("Checking…") : t("Sign in")}
               </PrimaryButton>
               <Fine>
-                <LinkButton onClick={() => showStep("email")}>{t("Use a different email")}</LinkButton>
+                <LinkButton onClick={() => showStep("email")} disabled={busy}>{t("Use a different email")}</LinkButton>
               </Fine>
             </>
           )}
@@ -482,6 +493,7 @@ function TextField({
   autoComplete: string;
   value: string;
   placeholder: string;
+  disabled: boolean;
   label: string;
   onChange: (value: string) => void;
   onEnter: () => void;
@@ -493,14 +505,14 @@ function TextField({
       aria-label={label}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => event.key === "Enter" && onEnter()}
-      className="mt-6 w-full rounded-[14px] border border-[var(--border)] bg-[var(--surface-card)] px-4 py-3 text-[15px] text-ink outline-none focus:border-[var(--border-selected)]"
+      className="mt-6 w-full rounded-[14px] border border-[var(--border)] bg-[var(--surface-card)] px-4 py-3 text-[15px] text-ink outline-none focus:border-[var(--border-selected)] disabled:opacity-50"
     />
   );
 }
 
-function LinkButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+function LinkButton({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className="cursor-pointer border-0 bg-transparent p-0 text-ink-soft underline underline-offset-2 hover:text-ink">
+    <button type="button" onClick={onClick} disabled={disabled} className="cursor-pointer border-0 bg-transparent p-0 text-ink-soft underline underline-offset-2 hover:text-ink disabled:cursor-default disabled:opacity-50">
       {children}
     </button>
   );
