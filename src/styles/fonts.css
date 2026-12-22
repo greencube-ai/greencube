@@ -6,29 +6,13 @@
  * your computer" product must not do. Vite fingerprints and inlines these into
  * the bundle.
  *
- * LICENSING — both (Geist, Literata) are SIL OFL 1.1, which expressly permits embedding,
- * redistribution, and sale, with the notices shipped alongside (see the OFL.txt
- * files next to the woff2s, and Settings → Licenses).
- *
- * General Sans (the site's display face) is deliberately ABSENT. Its Fontshare
- * EULA permits embedding only in read-only documents like PDFs and forbids
- * distributing the font files themselves, so shipping it inside an installed app
- * would breach the licence. The site is fine — its EULA blesses delivery via the
- * Fontshare API from ITF's own servers — but we can't do the same offline. The
- * site's own stack is `--display: 'General Sans', 'Geist', …`, so Geist is the
- * brand's declared fallback rather than a substitute invented here.
+ * LICENSING — Literata is SIL OFL 1.1, which expressly permits embedding,
+ * redistribution, and sale, with the notice shipped alongside (see the OFL.txt
+ * next to the woff2s, and Settings → Licenses). The site's display face,
+ * General Sans, may not be shipped inside an app.
  */
 
-/* Geist — variable, 300–700 in one 28 KB file. */
-@font-face {
-  font-family: "Geist";
-  src: url("../assets/fonts/Geist-var.woff2") format("woff2-variations");
-  font-weight: 300 700;
-  font-style: normal;
-  font-display: swap;
-}
-
-/* Literata: the serif voice for headings (chosen 2026-11-08: Instrument Serif's
+/* Literata: the one typeface, for headings and text (chosen 2026-11-08: Instrument Serif's
  * hairlines broke up on ordinary screens, the A and the t looked glitched).
  * Variable weight 400-600 and optical size, one file per alphabet: the browser
  * only loads an alphabet when a character from it is on screen. Latin, Cyrillic,

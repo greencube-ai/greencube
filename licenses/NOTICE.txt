@@ -56,4 +56,4 @@ unless a separate license applies. See LFM-Open-License-1.0.txt.
 
 Fonts
 -----
-Geist and Literata are distributed under the SIL Open Font License 1.1.
+Literata is distributed under the SIL Open Font License 1.1.

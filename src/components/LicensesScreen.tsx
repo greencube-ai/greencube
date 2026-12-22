@@ -16,19 +16,10 @@ interface FontLicense {
   licenseUrl: string;
 }
 
-// Bundled typefaces. The OFL lets us embed, redistribute and sell these, on the
-// condition its notices ship with them — so they belong on this screen exactly
-// like the models do. (The marketing site's display face, General Sans, is NOT
-// here on purpose: its licence permits embedding only in read-only documents,
-// never shipping the files inside an app, so the app uses Geist — the site's own
-// declared fallback. See src/styles/fonts.css.)
+// The bundled typeface. The OFL lets us embed, redistribute and sell it, on the
+// condition its notice ships with it, so it belongs on this screen exactly like
+// the models do.
 const FONTS: FontLicense[] = [
-  {
-    name: "Geist",
-    author: "Vercel",
-    license: "SIL Open Font License 1.1",
-    licenseUrl: "https://github.com/vercel/geist-font/blob/main/LICENSE.txt",
-  },
   {
     name: "Literata",
     author: "The Literata Project Authors (TypeTogether)",

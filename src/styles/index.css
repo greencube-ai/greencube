@@ -20,7 +20,8 @@ body {
   background-color: var(--cream);
   color: var(--ink);
   font-family: var(--sans);
-  font-feature-settings: "ss01", "cv11";
+  /* Literata pulls a space tight before a digit: "Qwen3.5 9B", "4.2 GB". */
+  word-spacing: 0.06em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
