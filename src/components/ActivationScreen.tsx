@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  EMAIL_CODE_SIGN_IN_ENABLED,
   recheckEntitlement,
+  sendEmailCode,
   signInWithProvider,
   signOut,
+  verifyEmailCode,
   type EntitlementStatus,
   type OAuthProvider,
 } from "../lib/supabase";
@@ -18,12 +21,14 @@ import TurtleMood, { type Mood } from "./brand/TurtleMood";
 // (what the grid pre-selected anyway) with a switch in the corner.
 //
 // Every state says what happened and what to do next, in plain words, and the
-// turtle's mood matches it. The sign-in itself is unchanged: Google or
-// Microsoft, checked once, then GreenCube runs offline.
+// turtle's mood matches it. Sign in with Google, Microsoft or a code sent to any
+// email address, checked once, then GreenCube runs offline.
 
 type View =
   | { kind: "welcome" }
   | { kind: "browser"; provider: OAuthProvider }
+  | { kind: "email" }
+  | { kind: "code" }
   | { kind: "unlocked"; email: string }
   | { kind: "none"; email: string }
   | { kind: "unreachable"; email: string };
@@ -47,6 +52,8 @@ export default function ActivationScreen({
   const [showLink, setShowLink] = useState(false);
   const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
+  const [emailDraft, setEmailDraft] = useState("");
+  const [codeDraft, setCodeDraft] = useState("");
   // A sign-in abandoned with "Go back" keeps waiting in the background for up to
   // three minutes; its answer must not land on whatever screen is showing then.
   const attempt = useRef(0);
@@ -102,6 +109,44 @@ export default function ActivationScreen({
     setView({ kind: "welcome" });
     setProblem(null);
     setShowLink(false);
+  }
+
+  async function handleSendCode() {
+    if (busy) return;
+    if (!emailDraft.includes("@")) {
+      setProblem({ text: t("Enter your email address.") });
+      return;
+    }
+    setBusy(true);
+    setProblem(null);
+    try {
+      await sendEmailCode(emailDraft);
+      setCodeDraft("");
+      setView({ kind: "code" });
+    } catch (e) {
+      setProblem({ text: t("Couldn't send the code. Nothing changed. Try again."), detail: errorMessage(e, "") || undefined });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVerifyCode() {
+    if (busy || codeDraft.trim().length < 6) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const result = await verifyEmailCode(emailDraft, codeDraft);
+      showResult(result.email, result.status);
+    } catch (e) {
+      setProblem({ text: t("That code didn't work. Check it and try again."), detail: errorMessage(e, "") || undefined });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function showStep(kind: "welcome" | "email") {
+    setProblem(null);
+    setView({ kind });
   }
 
   // Ask again with the session already on this computer: no browser. Covers the
@@ -165,7 +210,7 @@ export default function ActivationScreen({
 
   const mood: Mood =
     view.kind === "welcome" ? "wave"
-    : view.kind === "browser" ? "wait"
+    : view.kind === "browser" || view.kind === "email" || view.kind === "code" ? "wait"
     : view.kind === "unlocked" ? "cheer"
     : "sad";
 
@@ -206,15 +251,16 @@ export default function ActivationScreen({
               <Sub>{t("Sign in with the email you bought GreenCube with. We check it once.")}</Sub>
               <ProviderButton provider="google" dark onClick={() => handleSignIn("google")} />
               <ProviderButton provider="azure" onClick={() => handleSignIn("azure")} />
+              {EMAIL_CODE_SIGN_IN_ENABLED && (
+                <SecondaryButton onClick={() => showStep("email")}>{t("Use my email address instead")}</SecondaryButton>
+              )}
               <div className="mt-6 flex flex-col gap-2.5">
                 <PromiseLine title={t("Checked once.")} text={t("After this, GreenCube works fully offline.")} />
                 <PromiseLine title={t("Your chats never leave this PC.")} text={t("Signing in only checks your purchase.")} />
                 <PromiseLine title={t("15 days to change your mind.")} text={t("Full refund, no questions.")} />
               </div>
               <Fine>
-                {tr("Hotmail, Outlook or Live? Use Microsoft. Bought with another email? {support}", {
-                  support: <SupportLink />,
-                })}
+                {t("Microsoft covers Hotmail, Outlook and Live.")} <SupportLink />
               </Fine>
             </>
           )}
@@ -251,6 +297,55 @@ export default function ActivationScreen({
                 {tr("Changed your mind? {back}", {
                   back: <LinkButton onClick={handleGoBack}>{t("Go back")}</LinkButton>,
                 })}
+              </Fine>
+            </>
+          )}
+
+          {view.kind === "email" && (
+            <>
+              <Heading>{t("One step to unlock your copy")}</Heading>
+              <Sub>{t("Use the email you paid with.")}</Sub>
+              <TextField
+                type="email"
+                autoComplete="email"
+                value={emailDraft}
+                onChange={setEmailDraft}
+                onEnter={() => void handleSendCode()}
+                placeholder={t("you@example.com")}
+                label={t("Email")}
+              />
+              <PrimaryButton onClick={() => void handleSendCode()} disabled={busy}>
+                {busy ? t("Sending…") : t("Send code")}
+              </PrimaryButton>
+              <Fine>
+                <LinkButton onClick={() => showStep("welcome")}>{t("Back")}</LinkButton>
+              </Fine>
+            </>
+          )}
+
+          {view.kind === "code" && (
+            <>
+              <Heading>{t("One step to unlock your copy")}</Heading>
+              <Sub>
+                {tr("We sent a 6-digit code to {email}. It can take a minute, and it may land in spam.", {
+                  email: <b className="font-medium text-ink">{emailDraft.trim()}</b>,
+                })}
+              </Sub>
+              <TextField
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={codeDraft}
+                onChange={setCodeDraft}
+                onEnter={() => void handleVerifyCode()}
+                placeholder="123456"
+                label={t("Code")}
+              />
+              <PrimaryButton onClick={() => void handleVerifyCode()} disabled={busy || codeDraft.trim().length < 6}>
+                {busy ? t("Checking…") : t("Sign in")}
+              </PrimaryButton>
+              <Fine>
+                <LinkButton onClick={() => showStep("email")}>{t("Use a different email")}</LinkButton>
               </Fine>
             </>
           )}
@@ -373,6 +468,33 @@ function SecondaryButton({ children, onClick, disabled }: { children: ReactNode;
     >
       {children}
     </button>
+  );
+}
+
+function TextField({
+  label,
+  onChange,
+  onEnter,
+  ...input
+}: {
+  type: "email" | "text";
+  inputMode?: "numeric";
+  autoComplete: string;
+  value: string;
+  placeholder: string;
+  label: string;
+  onChange: (value: string) => void;
+  onEnter: () => void;
+}) {
+  return (
+    <input
+      {...input}
+      autoFocus
+      aria-label={label}
+      onChange={(event) => onChange(event.target.value)}
+      onKeyDown={(event) => event.key === "Enter" && onEnter()}
+      className="mt-6 w-full rounded-[14px] border border-[var(--border)] bg-[var(--surface-card)] px-4 py-3 text-[15px] text-ink outline-none focus:border-[var(--border-selected)]"
+    />
   );
 }
 
