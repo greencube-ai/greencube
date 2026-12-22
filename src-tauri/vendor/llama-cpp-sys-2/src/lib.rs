@@ -12,6 +12,8 @@
 mod common;
 mod ggml;
 mod gguf;
+#[cfg(feature = "common")]
+mod layout;
 mod llama;
 #[cfg(feature = "mtmd")]
 mod mtmd;
@@ -20,6 +22,8 @@ mod mtmd;
 pub use self::common::*;
 pub use self::ggml::*;
 pub use self::gguf::*;
+#[cfg(feature = "common")]
+pub use self::layout::layout_mismatches;
 pub use self::llama::*;
 #[cfg(feature = "mtmd")]
 pub use self::mtmd::*;

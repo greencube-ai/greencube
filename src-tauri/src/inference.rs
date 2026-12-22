@@ -5156,6 +5156,12 @@ mod forced_artifact_grammar_tests {
     }
 
     #[test]
+    fn bindings_match_the_linked_llama_cpp() {
+        let wrong = llama_cpp_2::layout_mismatches();
+        assert!(wrong.is_empty(), "update the bindings in vendor/llama-cpp-sys-2/src: {wrong:#?}");
+    }
+
+    #[test]
     fn moe_cache_is_opt_in_until_dedicated_gpu_benchmark() {
         use super::moe_cache_bytes_for;
         const MIB: usize = 1024 * 1024;
