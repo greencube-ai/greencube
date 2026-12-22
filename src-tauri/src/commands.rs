@@ -23977,7 +23977,7 @@ pub(crate) fn extract_google_api_error_summary(body: &str) -> String {
         }
     }
 
-    let lower = lowercase_keeping_offsets(&trimmed);
+    let lower = crate::text_safe::lower(&trimmed);
     if let Some(start) = lower.find("<title>") {
         let content_start = start + "<title>".len();
         if let Some(end_rel) = lower[content_start..].find("</title>") {
@@ -28289,7 +28289,7 @@ fn clean_outreach_location_candidate(candidate: &str) -> Option<String> {
 
 fn extract_restaurant_outreach_location(prompt: &str) -> Option<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
-    let lower = lowercase_keeping_offsets(&normalized);
+    let lower = crate::text_safe::lower(&normalized);
     for separator in [" near ", " in ", " around "] {
         if let Some(index) = lower.find(separator) {
             let tail = normalized[index + separator.len()..].trim();
@@ -29043,55 +29043,59 @@ fn extract_slack_channel_reference(prompt: &str) -> Option<String> {
     }
 }
 
+const TITLE_LABELS: &[&str] = &[" titled ", " title:", " title ", " titulo:", " título:", " titulo ", " título ", " called ", " named "];
+const CONTENT_LABELS: &[&str] = &[
+    " with content ", " content:", " content ", " contenido:", " contenido ", " body:", " cuerpo:",
+    " message:", " mensaje:",
+];
+
+/// How a request for a connected service names one of its fields: after a label ("title: ..."), else after
+/// a looser word ("... called X with body Y"), else in quotes.
+struct AskedField {
+    labels: &'static [&'static str],
+    /// What ends the text after a label.
+    ends: &'static [&'static str],
+    words: &'static [&'static str],
+    /// What ends the text after a looser word.
+    word_ends: &'static [&'static str],
+    or_quoted: bool,
+    clean: fn(&str) -> &str,
+}
+
+impl AskedField {
+    fn read(&self, prompt: &str) -> Option<String> {
+        if let Some(value) = extract_labeled_action_field(prompt, self.labels, self.ends) {
+            return Some(value);
+        }
+        let lower = crate::text_safe::lower(prompt);
+        let after_a_word = self.words.iter().find_map(|word| {
+            let tail = prompt[lower.find(word)? + word.len()..].trim();
+            let tail_lower = crate::text_safe::lower(tail);
+            let end = self.word_ends.iter().filter_map(|word| tail_lower.find(word)).min().unwrap_or(tail.len());
+            Some((self.clean)(tail[..end].trim())).filter(|value| !value.is_empty())
+        });
+        let in_quotes = || {
+            let parts: Vec<&str> = prompt.split('"').collect();
+            (self.or_quoted && parts.len() >= 3).then(|| parts[1].trim()).filter(|value| !value.is_empty())
+        };
+        after_a_word.or_else(in_quotes).map(str::to_string)
+    }
+}
+
+fn unquoted(text: &str) -> &str {
+    text.trim_matches('"').trim_matches('\'').trim()
+}
+
 fn extract_slack_message_body(prompt: &str) -> Option<String> {
-    if let Some(body) = extract_labeled_action_field(
-        prompt,
-        &[
-            " message:",
-            " mensaje:",
-            " text:",
-            " texto:",
-            " body:",
-            " cuerpo:",
-            " content:",
-            " contenido:",
-        ],
-        &[],
-    ) {
-        return Some(body);
+    AskedField {
+        labels: &[" message:", " mensaje:", " text:", " texto:", " body:", " cuerpo:", " content:", " contenido:"],
+        ends: &[],
+        words: &[" saying ", " saying:", " with message ", " con mensaje ", " that says ", " text ", " texto "],
+        word_ends: &[],
+        or_quoted: true,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [
-        " saying ",
-        " saying:",
-        " with message ",
-        " con mensaje ",
-        " that says ",
-        " text ",
-        " texto ",
-    ] {
-        if let Some(index) = lower.find(marker) {
-            let body = prompt[index + marker.len()..]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !body.is_empty() {
-                return Some(body.to_string());
-            }
-        }
-    }
-
-    let quote_parts = prompt.split('"').collect::<Vec<_>>();
-    if quote_parts.len() >= 3 {
-        let candidate = quote_parts[1].trim();
-        if !candidate.is_empty() {
-            return Some(candidate.to_string());
-        }
-    }
-
-    None
+    .read(prompt)
 }
 
 fn looks_like_github_repo_list_request(prompt: &str) -> bool {
@@ -29158,106 +29162,34 @@ fn extract_github_repo_slug(prompt: &str) -> Option<String> {
 }
 
 fn extract_github_issue_title(prompt: &str) -> Option<String> {
-    if let Some(title) = extract_labeled_action_field(
-        prompt,
-        &[
-            " titled ",
-            " title:",
-            " title ",
-            " titulo:",
-            " título:",
-            " titulo ",
-            " título ",
-            " called ",
+    AskedField {
+        labels: &[" titled ", " title:", " title ", " titulo:", " título:", " titulo ", " título ", " called "],
+        ends: &[
+            " body:", " cuerpo:", " message:", " mensaje:", " content:", " contenido:", " saying ",
+            " with body ", " description ", " descripcion:", " descripción:",
         ],
-        &[
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-            " content:",
-            " contenido:",
-            " saying ",
-            " with body ",
-            " description ",
-            " descripcion:",
-            " descripción:",
-        ],
-    ) {
-        return Some(title);
+        words: &[" titled ", " title ", " called "],
+        word_ends: &[" body ", " saying ", " with body ", " description "],
+        or_quoted: true,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" titled ", " title ", " called "] {
-        if let Some(start) = lower.find(marker) {
-            let tail = prompt[start + marker.len()..].trim();
-            let stop_markers = [" body ", " saying ", " with body ", " description "];
-            let stop = stop_markers
-                .iter()
-                .filter_map(|needle| tail.to_lowercase().find(needle))
-                .min()
-                .unwrap_or(tail.len());
-            let title = tail[..stop]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !title.is_empty() {
-                return Some(title.to_string());
-            }
-        }
-    }
-
-    let quote_parts = prompt.split('"').collect::<Vec<_>>();
-    if quote_parts.len() >= 3 {
-        let candidate = quote_parts[1].trim();
-        if !candidate.is_empty() {
-            return Some(candidate.to_string());
-        }
-    }
-
-    None
+    .read(prompt)
 }
 
 fn extract_github_issue_body(prompt: &str) -> Option<String> {
-    if let Some(body) = extract_labeled_action_field(
-        prompt,
-        &[
-            " with body ",
-            " body:",
-            " body ",
-            " cuerpo:",
-            " cuerpo ",
-            " description:",
-            " description ",
-            " descripcion:",
-            " descripción:",
-            " descripcion ",
-            " descripción ",
-            " message:",
-            " mensaje:",
-            " content:",
-            " contenido:",
+    AskedField {
+        labels: &[
+            " with body ", " body:", " body ", " cuerpo:", " cuerpo ", " description:", " description ",
+            " descripcion:", " descripción:", " descripcion ", " descripción ", " message:", " mensaje:",
+            " content:", " contenido:",
         ],
-        &[],
-    ) {
-        return Some(body);
+        ends: &[],
+        words: &[" with body ", " body ", " saying ", " description "],
+        word_ends: &[],
+        or_quoted: false,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" with body ", " body ", " saying ", " description "] {
-        if let Some(start) = lower.find(marker) {
-            let body = prompt[start + marker.len()..]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !body.is_empty() {
-                return Some(body.to_string());
-            }
-        }
-    }
-    None
+    .read(prompt)
 }
 
 fn looks_like_notion_search_request(prompt: &str) -> bool {
@@ -29280,7 +29212,7 @@ fn looks_like_notion_page_create_request(prompt: &str) -> bool {
 }
 
 fn extract_notion_search_query(prompt: &str) -> Option<String> {
-    let lower = lowercase_keeping_offsets(&prompt);
+    let lower = crate::text_safe::lower(&prompt);
     for marker in [
         "search notion for ",
         "find in notion ",
@@ -29304,107 +29236,30 @@ fn extract_notion_search_query(prompt: &str) -> Option<String> {
 }
 
 fn extract_notion_page_title(prompt: &str) -> Option<String> {
-    if let Some(title) = extract_labeled_action_field(
-        prompt,
-        &[
-            " titled ",
-            " title:",
-            " title ",
-            " titulo:",
-            " título:",
-            " titulo ",
-            " título ",
-            " called ",
-            " named ",
+    AskedField {
+        labels: TITLE_LABELS,
+        ends: &[
+            " with content ", " content:", " content ", " contenido:", " contenido ", " body:", " cuerpo:",
+            " message:", " mensaje:", " saying ", " in notion ",
         ],
-        &[
-            " with content ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-            " saying ",
-            " in notion ",
-        ],
-    ) {
-        return Some(title);
+        words: &[" titled ", " title ", " called ", " named "],
+        word_ends: &[" with content ", " content ", " body ", " saying ", " in notion "],
+        or_quoted: true,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" titled ", " title ", " called ", " named "] {
-        if let Some(start) = lower.find(marker) {
-            let tail = prompt[start + marker.len()..].trim();
-            let stop_markers = [
-                " with content ",
-                " content ",
-                " body ",
-                " saying ",
-                " in notion ",
-            ];
-            let stop = stop_markers
-                .iter()
-                .filter_map(|needle| tail.to_lowercase().find(needle))
-                .min()
-                .unwrap_or(tail.len());
-            let title = tail[..stop]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !title.is_empty() {
-                return Some(title.to_string());
-            }
-        }
-    }
-
-    let quote_parts = prompt.split('"').collect::<Vec<_>>();
-    if quote_parts.len() >= 3 {
-        let candidate = quote_parts[1].trim();
-        if !candidate.is_empty() {
-            return Some(candidate.to_string());
-        }
-    }
-
-    None
+    .read(prompt)
 }
 
 fn extract_notion_page_markdown(prompt: &str) -> Option<String> {
-    if let Some(body) = extract_labeled_action_field(
-        prompt,
-        &[
-            " with content ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-        ],
-        &[],
-    ) {
-        return Some(body);
+    AskedField {
+        labels: CONTENT_LABELS,
+        ends: &[],
+        words: &[" with content ", " content ", " body ", " saying "],
+        word_ends: &[],
+        or_quoted: false,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" with content ", " content ", " body ", " saying "] {
-        if let Some(start) = lower.find(marker) {
-            let body = prompt[start + marker.len()..]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !body.is_empty() {
-                return Some(body.to_string());
-            }
-        }
-    }
-    None
+    .read(prompt)
 }
 
 fn extract_notion_parent_page_id(prompt: &str) -> Option<String> {
@@ -29453,7 +29308,7 @@ fn looks_like_dropbox_file_list_request(prompt: &str) -> bool {
 
 fn extract_dropbox_search_query(prompt: &str) -> Option<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
-    let lower = lowercase_keeping_offsets(&normalized);
+    let lower = crate::text_safe::lower(&normalized);
     for marker in [
         "search dropbox for ",
         "find in dropbox ",
@@ -29494,95 +29349,34 @@ fn looks_like_dropbox_upload_request(prompt: &str) -> bool {
 }
 
 fn extract_dropbox_upload_title(prompt: &str) -> Option<String> {
-    if let Some(title) = extract_labeled_action_field(
-        prompt,
-        &[
-            " titled ",
-            " title:",
-            " title ",
-            " titulo:",
-            " título:",
-            " titulo ",
-            " título ",
-            " called ",
-            " named ",
+    AskedField {
+        labels: TITLE_LABELS,
+        ends: &[
+            " with content ", " content:", " content ", " contenido:", " contenido ", " body:", " cuerpo:",
+            " message:", " mensaje:", " to /",
         ],
-        &[
-            " with content ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-            " to /",
-        ],
-    ) {
-        return Some(title);
+        words: &[" titled ", " called ", " named "],
+        word_ends: &[" with content "],
+        or_quoted: false,
+        clean: |text| text.trim_matches(|ch| matches!(ch, '"' | '\'' | '.' | ',' | '!' | '?')),
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" titled ", " called ", " named "] {
-        if let Some(index) = lower.find(marker) {
-            let tail = prompt[index + marker.len()..].trim();
-            let end = tail
-                .to_lowercase()
-                .find(" with content ")
-                .unwrap_or(tail.len());
-            let candidate = tail[..end]
-                .trim()
-                .trim_matches(|ch: char| matches!(ch, '"' | '\'' | '.' | ',' | '!' | '?'));
-            if !candidate.is_empty() {
-                return Some(candidate.to_string());
-            }
-        }
-    }
-    None
+    .read(prompt)
 }
 
 fn extract_dropbox_upload_content(prompt: &str) -> Option<String> {
-    if let Some(content) = extract_labeled_action_field(
-        prompt,
-        &[
-            " with content ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-        ],
-        &[" to /"],
-    ) {
-        return Some(content);
+    AskedField {
+        labels: CONTENT_LABELS,
+        ends: &[" to /"],
+        words: &[" with content ", " saying "],
+        word_ends: &[],
+        or_quoted: false,
+        clean: |text| text.trim_matches(['"', '\'']),
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    if let Some(index) = lower.find(" with content ") {
-        let content = prompt[index + " with content ".len()..]
-            .trim()
-            .trim_matches(|ch: char| matches!(ch, '"' | '\''));
-        if !content.is_empty() {
-            return Some(content.to_string());
-        }
-    }
-    if let Some(index) = lower.find(" saying ") {
-        let content = prompt[index + " saying ".len()..]
-            .trim()
-            .trim_matches(|ch: char| matches!(ch, '"' | '\''));
-        if !content.is_empty() {
-            return Some(content.to_string());
-        }
-    }
-    None
+    .read(prompt)
 }
 
 fn extract_dropbox_upload_path(prompt: &str) -> Option<String> {
-    let lower = lowercase_keeping_offsets(&prompt);
+    let lower = crate::text_safe::lower(&prompt);
     if let Some(index) = lower.find(" to /") {
         let tail = prompt[index + 4..].trim();
         let path = tail
@@ -29632,54 +29426,16 @@ fn looks_like_direct_gmail_send_request(prompt: &str) -> bool {
 }
 
 fn extract_email_subject_and_body_from_prompt(prompt: &str) -> Option<(String, String)> {
-    let subject = extract_labeled_action_field(
-        prompt,
-        &[
-            " subject:",
-            " subject ",
-            " asunto:",
-            " asunto ",
-            " title:",
-            " title ",
-            " titulo:",
-            " título:",
-            " titulo ",
-            " título ",
-        ],
-        &[
-            " body:",
-            " body ",
-            " cuerpo:",
-            " cuerpo ",
-            " message:",
-            " message ",
-            " mensaje:",
-            " mensaje ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-        ],
-    )?;
-    let body = extract_labeled_action_field(
-        prompt,
-        &[
-            " body:",
-            " body ",
-            " cuerpo:",
-            " cuerpo ",
-            " message:",
-            " message ",
-            " mensaje:",
-            " mensaje ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-        ],
-        &[],
-    )?;
-
+    const SUBJECT: &[&str] = &[
+        " subject:", " subject ", " asunto:", " asunto ", " title:", " title ", " titulo:", " título:",
+        " titulo ", " título ",
+    ];
+    const BODY: &[&str] = &[
+        " body:", " body ", " cuerpo:", " cuerpo ", " message:", " message ", " mensaje:", " mensaje ",
+        " content:", " content ", " contenido:", " contenido ",
+    ];
+    let subject = extract_labeled_action_field(prompt, SUBJECT, BODY)?;
+    let body = extract_labeled_action_field(prompt, BODY, &[])?;
     Some((subject, body))
 }
 
@@ -33229,7 +32985,7 @@ fn clean_public_figure_subject(subject: &str) -> String {
 }
 
 fn extract_public_figure_target(query: &str) -> Option<(PublicFigureRole, String)> {
-    let lower = lowercase_keeping_offsets(&query);
+    let lower = crate::text_safe::lower(&query);
     // Spanish too: "¿Quién es el presidente actual de México?" matched none of
     // these, went to a web search, and a junk page's "López Obrador took
     // office in December 2026" became the answer (2026-10-06).
@@ -33925,7 +33681,7 @@ fn looks_like_ranked_place_recommendation(prompt: &str) -> bool {
 
 fn extract_place_lookup_subject(query: &str) -> Option<(String, Option<String>)> {
     let normalized = normalize_auto_web_lookup_text(query);
-    let lower = lowercase_keeping_offsets(&normalized);
+    let lower = crate::text_safe::lower(&normalized);
     for separator in [" near ", " in "] {
         if let Some(index) = lower.find(separator) {
             let before = normalized[..index].trim();
@@ -35748,7 +35504,7 @@ fn extract_public_figure_answer_from_text(prompt: &str, text: &str) -> Option<St
 
     for sentence in sentences {
         let trimmed = sentence.trim();
-        let lower = lowercase_keeping_offsets(&trimmed);
+        let lower = crate::text_safe::lower(&trimmed);
         if trimmed.len() < 18
             || trimmed.ends_with('?')
             || sentence_looks_like_generic_fact_noise(&lower)
@@ -45469,7 +45225,7 @@ fn title_case_auto_web_lookup_name(value: &str) -> String {
 
 fn extract_next_fixture_subject(prompt: &str) -> Option<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
-    let lower = lowercase_keeping_offsets(&normalized);
+    let lower = crate::text_safe::lower(&normalized);
 
     if let Some(start) = lower.find("will ") {
         let after = &normalized[start + 5..];
@@ -65642,7 +65398,7 @@ fn called_in(note: &str) -> Option<String> {
         "or", "but", "because", "so", "the", "a", "an", "cuando", "mañana", "luego", "después", "antes", "por",
         "desde", "siempre", "ahora", "en", "a", "y", "o", "pero", "porque", "si", "de", "el", "la", "un", "una",
     ];
-    let lower = lowercase_keeping_offsets(note);
+    let lower = crate::text_safe::lower(note);
     CUES.iter().find_map(|cue| {
         let at = lower.find(cue)?;
         let rest = note.get(at + cue.len()..)?;
@@ -65815,24 +65571,6 @@ fn with_own_name(text: &str, name: &str) -> Option<String> {
     }
     out.push_str(rest);
     changed.then_some(out)
-}
-
-/// Lower case with every letter keeping its byte length, so a position found
-/// in the result is the same position in the original. Plain `to_lowercase`
-/// turns "İ" into two letters and the Kelvin sign into one byte: a position
-/// found after them, used to cut the original, landed mid-letter and the
-/// reply thread panicked ("İstanbul: who is the mayor?"). Those few letters
-/// are left as they are; everything else is lower-cased as usual.
-pub(crate) fn lowercase_keeping_offsets(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            let mut lower = c.to_lowercase();
-            match (lower.next(), lower.next()) {
-                (Some(l), None) if l.len_utf8() == c.len_utf8() => l,
-                _ => c,
-            }
-        })
-        .collect()
 }
 
 /// A "GreenCube" line right under a sign-off ("Cheers,", "Un saludo,", "Love!") as the name blank in the reply's
@@ -74164,14 +73902,14 @@ what is this".to_string() },
     #[test]
     fn lower_case_keeps_every_position() {
         for text in ["İstanbul: who is the mayor?", "\u{212A}elvin, WHO IS THE PRESIDENT", "ÁÉÍÓÚ Ñandú ¿Quién es?", "Straße ẞ who is"] {
-            let lower = super::lowercase_keeping_offsets(text);
+            let lower = crate::text_safe::lower(text);
             assert_eq!(lower.len(), text.len(), "{text}");
             assert!(text.char_indices().all(|(i, _)| lower.is_char_boundary(i)), "{text}");
         }
-        assert_eq!(super::lowercase_keeping_offsets("ÁRBOL Quién"), "árbol quién");
+        assert_eq!(crate::text_safe::lower("ÁRBOL Quién"), "árbol quién");
         // Where a marker is found, the original can be cut there.
         let text = "İstanbul: who is the mayor?";
-        let at = super::lowercase_keeping_offsets(text).find("who is").unwrap();
+        let at = crate::text_safe::lower(text).find("who is").unwrap();
         assert_eq!(&text[at..], "who is the mayor?");
     }
 
