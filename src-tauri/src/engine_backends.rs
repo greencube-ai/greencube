@@ -31,9 +31,9 @@ use std::sync::OnceLock;
 pub static CUDA_PACK: Option<CudaPack> = None;
 #[cfg(windows)]
 pub static CUDA_PACK: Option<CudaPack> = Some(CudaPack {
-    folder: "cuda12-llama-cpp-sys-2-0.1.162",
-    sha256: "18df4af0b13d3382c97e7e4468e55a238ac32d242c387c4fa5b2271e12b43e2c",
-    bytes: 623_719_444,
+    folder: "cuda12-r2-llama-cpp-sys-2-0.1.162",
+    sha256: "85b69967cdb2992c8d1c8fa1f6cb9f929d51e8bd6cfc54e1ebcb5eb5fca70770",
+    bytes: 771_015_884,
 });
 
 pub struct CudaPack {

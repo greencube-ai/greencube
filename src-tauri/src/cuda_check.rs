@@ -22,7 +22,7 @@ const OLDEST_DRIVER: i32 = 12_080;
 const GIVE_UP_AFTER: u32 = 2;
 
 /// Can the pack run here at all? Asked once, from NVIDIA's own driver, before
-/// 624 MB are downloaded and before the engine is chosen.
+/// the pack is downloaded and before the engine is chosen.
 pub fn runs_here() -> Result<(), String> {
     static ANSWER: OnceLock<Result<(), String>> = OnceLock::new();
     ANSWER.get_or_init(|| ask_driver().and_then(|(driver, card)| new_enough(driver, card))).clone()
