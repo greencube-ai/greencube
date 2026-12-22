@@ -1675,5 +1675,18 @@
   "A big model that stays quick, because it only uses a small part of itself for each word.": "Un modelo grande que sigue siendo rápido, porque solo usa una pequeña parte de sí mismo en cada palabra.",
   "A popular model for writing code. Needs a big graphics card or plenty of memory.": "Un modelo popular para escribir código. Necesita una tarjeta gráfica grande o mucha memoria.",
   "OpenAI's open model. It always thinks a little before it answers.": "El modelo abierto de OpenAI. Siempre piensa un poco antes de responder.",
-  "The big Ornith. For PCs with a 24 GB graphics card or lots of memory.": "El Ornith grande. Para PCs con una tarjeta gráfica de 24 GB o mucha memoria."
+  "The big Ornith. For PCs with a 24 GB graphics card or lots of memory.": "El Ornith grande. Para PCs con una tarjeta gráfica de 24 GB o mucha memoria.",
+  "Couldn't upgrade to {engine}. Your current engine was kept. Try again.": "No se pudo cambiar a {engine}. Se ha mantenido tu motor actual. Inténtalo de nuevo.",
+  "Upgrade & replace ({size})": "Actualizar y reemplazar ({size})",
+  "Keep both": "Quedarme con los dos",
+  "Upgrading…": "Actualizando…",
+  "A faster, smarter update for {engine} is ready.": "Hay una versión más rápida y más lista de {engine}.",
+  "Your model": "Tu modelo",
+  "Upgrade & replace": "Actualizar y reemplazar",
+  "Drop any .gguf file in a folder, or use models from LM Studio, Ollama, Jan or GPT4All.": "Pon cualquier archivo .gguf en una carpeta, o usa modelos de LM Studio, Ollama, Jan o GPT4All.",
+  "Add or scan": "Añadir o buscar",
+  "Added that .gguf file's folder. Your model is now ready in the list above.": "Carpeta de ese archivo .gguf añadida. Tu modelo ya está en la lista de arriba.",
+  "Couldn't add that .gguf file. Nothing changed. Try again.": "No se pudo añadir ese archivo .gguf. No ha cambiado nada. Inténtalo de nuevo.",
+  "Searched that folder. Any compatible .gguf models found are now in your list.": "Se ha buscado en esa carpeta. Los modelos .gguf compatibles ya están en tu lista.",
+  "Add a folder…": "Añadir una carpeta…"
 }
