@@ -59,7 +59,7 @@ fn client(seconds: u64) -> Result<Client, String> {
     crate::browser::make_http_client(seconds).map_err(|error| format!("Failed to create HTTP client: {error}"))
 }
 
-fn address_with(base: &str, params: &[(&str, &str)]) -> Option<String> {
+pub(crate) fn address_with(base: &str, params: &[(&str, &str)]) -> Option<String> {
     let mut url = Url::parse(base).ok()?;
     url.query_pairs_mut().extend_pairs(params);
     Some(url.to_string())
@@ -154,7 +154,7 @@ pub(crate) fn run_duckduckgo_html_search(query: &str, limit: usize) -> ProviderS
 
 // ── JSON providers ────────────────────────────────────────────────────────────
 
-fn wants_json(request: RequestBuilder) -> RequestBuilder {
+pub(crate) fn wants_json(request: RequestBuilder) -> RequestBuilder {
     request.header(header::USER_AGENT, USER_AGENT_BROWSER).header(header::ACCEPT, "application/json")
 }
 

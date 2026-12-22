@@ -32393,14 +32393,7 @@ fn yahoo_chart_quote(symbol: &str) -> Option<(String, String, serde_json::Value)
             .append_pair("range", "1d");
         let requested_url = api_url.to_string();
         log::info!("[search] trying Yahoo Finance quote API ({host})");
-        let response = client
-            .get(api_url)
-            .header(reqwest::header::USER_AGENT, crate::browser::USER_AGENT_BROWSER)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-            .ok()?;
-        let final_url = response.url().to_string();
-        let data: serde_json::Value = serde_json::from_str(&response.text().ok()?).ok()?;
+        let Reply { data, answered: final_url, .. } = ask_with(&client, &requested_url, None)?;
         let meta = data["chart"]["result"].as_array()?.first()?["meta"].clone();
         meta["regularMarketPrice"].as_f64()?;
         Some((requested_url, final_url, meta))
@@ -32458,32 +32451,19 @@ fn try_yahoo_finance_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearc
     };
     let page_url = format!("https://finance.yahoo.com/quote/{symbol}");
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: match kind {
-                MarketQuoteKind::Index => format!("{label} quote"),
-                MarketQuoteKind::Equity => format!("{short_name} stock price"),
-                MarketQuoteKind::Commodity => format!("{label} price"),
-            },
-            url: page_url,
-            snippet,
-        }],
-        note: format!("Fetched current market quote for {label} via Yahoo Finance chart API"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Yahoo Finance API",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current market quote for {label}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: match kind {
+            MarketQuoteKind::Index => format!("{label} quote"),
+            MarketQuoteKind::Equity => format!("{short_name} stock price"),
+            MarketQuoteKind::Commodity => format!("{label} price"),
+        },
+        url: page_url,
+        snippet,
+    };
+    let fetched = format!("Fetched current market quote for {label}");
+    let mut found = fetched_result(query, "Yahoo Finance API", requested_url, final_url, vec![item], fetched);
+    found.note = format!("Fetched current market quote for {label} via Yahoo Finance chart API");
+    Some(found)
 }
 
 /// A question about what is expected of a listed company: its next results,
@@ -32898,29 +32878,59 @@ fn extract_exchange_rate_target(query: &str) -> Option<(String, String, f64)> {
 /// thrown away (2026-10-05).
 fn single_fact_result(query: &str, source: &str, url: &str, title: String, snippet: String, note: String) -> OperatorBrowserWebSearchResult {
     log::info!("[search] answered by the backup source {source}");
+    let item = OperatorBrowserWebSearchItem { title, url: url.to_string(), snippet };
+    let mut found = fetched_result(query, source, url, url, vec![item], &note);
+    found.note = note;
+    found
+}
+
+/// What a data service gave: `fetched` says what it is, for the trace, and with the source for the note.
+fn fetched_result(
+    query: &str,
+    source: &str,
+    asked: impl Into<String>,
+    answered: impl Into<String>,
+    results: Vec<OperatorBrowserWebSearchItem>,
+    fetched: impl Into<String>,
+) -> OperatorBrowserWebSearchResult {
+    let (asked, answered, fetched, count) = (asked.into(), answered.into(), fetched.into(), results.len());
     OperatorBrowserWebSearchResult {
         query: query.to_string(),
-        search_url: url.to_string(),
-        final_url: url.to_string(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem { title, url: url.to_string(), snippet }],
-        trace: vec![make_operator_web_search_trace_step(
-            "search", source, query, url.to_string(), url.to_string(), true, 1, note.clone(),
-        )],
-        note,
+        search_url: asked.clone(),
+        final_url: answered.clone(),
+        result_count: count,
+        results,
+        note: format!("{fetched} via {source}"),
+        trace: vec![make_operator_web_search_trace_step("search", source, query, asked, answered, true, count, fetched)],
     }
 }
 
+const SERVICE_SECONDS: u64 = 3;
+
+/// A service's JSON, the address that answered, and whether its status says all is well.
+struct Reply {
+    ok: bool,
+    answered: String,
+    data: serde_json::Value,
+}
+
+fn ask_service(seconds: u64, address: &str, key: Option<(&str, &str)>) -> Option<Reply> {
+    ask_with(&crate::browser::make_http_client(seconds).ok()?, address, key)
+}
+
+/// For a lookup that asks more than once: one client keeps the connection open between requests.
+fn ask_with(client: &reqwest::blocking::Client, address: &str, key: Option<(&str, &str)>) -> Option<Reply> {
+    let mut request = wants_json(client.get(address));
+    if let Some((header, value)) = key {
+        request = request.header(header, value);
+    }
+    let response = request.send().ok()?;
+    let (ok, answered) = (response.status().is_success(), response.url().to_string());
+    Some(Reply { ok, answered, data: serde_json::from_str(&response.text().ok()?).ok()? })
+}
+
 fn fetch_json(url: &str) -> Option<serde_json::Value> {
-    let client = crate::browser::make_http_client(8).ok()?;
-    let response = client
-        .get(url)
-        .header(reqwest::header::USER_AGENT, crate::browser::USER_AGENT_BROWSER)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    response.status().is_success().then_some(())?;
-    serde_json::from_str(&response.text().ok()?).ok()
+    ask_service(8, url, None).filter(|reply| reply.ok).map(|reply| reply.data)
 }
 
 /// Crypto prices when CoinGecko is down or rate-limits us: Binance's public
@@ -33139,7 +33149,6 @@ fn try_sports_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
 
 fn try_frankfurter_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     let (from, to, amount) = extract_exchange_rate_target(query)?;
-    let client = crate::browser::make_http_client(8).ok()?;
     let mut api_url = reqwest::Url::parse("https://api.frankfurter.dev/v2/rate/").ok()?;
     api_url
         .path_segments_mut()
@@ -33150,18 +33159,7 @@ fn try_frankfurter_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWe
     let requested_url = api_url.to_string();
 
     log::info!("[search] trying Frankfurter exchange-rate API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(8, &requested_url, None)?;
     let rate = data["rate"].as_f64()?;
     let converted = rate * amount;
     let rate_date = data["date"].as_str().unwrap_or("").trim();
@@ -33173,28 +33171,13 @@ fn try_frankfurter_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWe
         format!("{left} {from} = {right} {to} at the {rate_date} reference rate.")
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{from}/{to} exchange rate"),
-            url: "https://frankfurter.dev/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched current exchange rate for {from}/{to} via Frankfurter API"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Frankfurter API",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current exchange rate for {from}/{to}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: format!("{from}/{to} exchange rate"),
+        url: "https://frankfurter.dev/".to_string(),
+        snippet,
+    };
+    let fetched = format!("Fetched current exchange rate for {from}/{to}");
+    Some(fetched_result(query, "Frankfurter API", requested_url, final_url, vec![item], fetched))
 }
 
 #[derive(Clone, Copy)]
@@ -33493,32 +33476,14 @@ fn try_wikidata_public_figure_lookup(query: &str) -> Option<OperatorBrowserWebSe
     let snippet = format!("Current {} of {}: {}.", role.label(), subject, holder_name);
     let entity_url = format!("https://www.wikidata.org/wiki/{holder_id}");
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: format!("https://www.wikidata.org/wiki/{subject_id}"),
-        final_url: entity_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("Current {} of {}", role.label(), subject),
-            url: entity_url,
-            snippet,
-        }],
-        note: format!(
-            "Fetched current {} for {} via Wikidata",
-            role.label(),
-            subject
-        ),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Wikidata",
-            query,
-            format!("https://www.wikidata.org/wiki/{subject_id}"),
-            format!("https://www.wikidata.org/wiki/{holder_id}"),
-            true,
-            1,
-            format!("Fetched current {} for {}", role.label(), subject),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: format!("Current {} of {}", role.label(), subject),
+        url: entity_url.clone(),
+        snippet,
+    };
+    let fetched = format!("Fetched current {} for {}", role.label(), subject);
+    let subject_url = format!("https://www.wikidata.org/wiki/{subject_id}");
+    Some(fetched_result(query, "Wikidata", subject_url, entity_url, vec![item], fetched))
 }
 
 fn extract_news_topic(query: &str) -> Option<String> {
@@ -33637,28 +33602,12 @@ fn try_openlibrary_book_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
     }
 
     let subject = extract_book_lookup_subject(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut url = reqwest::Url::parse("https://openlibrary.org/search.json").ok()?;
-    url.query_pairs_mut()
-        .append_pair("title", &subject)
-        // Open Library does not always rank an exact title first. Request enough
-        // candidates to select the exact, canonical work locally.
-        .append_pair("limit", "25");
-    let requested_url = url.to_string();
+    // Open Library does not always rank an exact title first. Request enough
+    // candidates to select the exact, canonical work locally.
+    let requested_url = address_with("https://openlibrary.org/search.json", &[("title", &subject), ("limit", "25")])?;
 
     log::info!("[search] trying Open Library");
-    let response = client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(SERVICE_SECONDS, &requested_url, None)?;
     let doc = select_openlibrary_book_doc(data["docs"].as_array()?, &subject)?;
     let title = doc["title"].as_str()?.trim();
     if title.is_empty() {
@@ -33688,28 +33637,9 @@ fn try_openlibrary_book_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
         format!("{title} is listed on Open Library.")
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: title.to_string(),
-            url: result_url,
-            snippet,
-        }],
-        note: format!("Fetched book information for {subject} via Open Library"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Open Library",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched book information for {subject}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem { title: title.to_string(), url: result_url, snippet };
+    let fetched = format!("Fetched book information for {subject}");
+    Some(fetched_result(query, "Open Library", requested_url, final_url, vec![item], fetched))
 }
 
 fn looks_like_research_lookup(prompt: &str) -> bool {
@@ -33820,34 +33750,25 @@ fn paper_too_old_for(query: &str, year: i64) -> bool {
     asks_now && year > 0 && year < this_year - 1
 }
 
+fn top_paper(topic: &str, title: &str, year: i64, authors: &str) -> String {
+    let year_said = if year > 0 { format!(" ({year})") } else { String::new() };
+    let by = if year > 0 && !authors.is_empty() { format!(" by {authors}") } else { String::new() };
+    format!("Top paper on {topic}: \"{title}\"{year_said}{by}.")
+}
+
 fn try_semantic_scholar_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     if !looks_like_research_lookup(query) {
         return None;
     }
 
     let topic = extract_research_topic(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut url =
-        reqwest::Url::parse("https://api.semanticscholar.org/graph/v1/paper/search").ok()?;
-    url.query_pairs_mut()
-        .append_pair("query", &topic)
-        .append_pair("limit", "5")
-        .append_pair("fields", "title,year,abstract,url,authors,venue");
-    let requested_url = url.to_string();
+    let requested_url = address_with(
+        "https://api.semanticscholar.org/graph/v1/paper/search",
+        &[("query", &topic), ("limit", "5"), ("fields", "title,year,abstract,url,authors,venue")],
+    )?;
 
     log::info!("[search] trying Semantic Scholar");
-    let response = client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(SERVICE_SECONDS, &requested_url, None)?;
     let paper = data["data"].as_array()?.first()?;
     let title = paper["title"].as_str()?.trim();
     if title.is_empty() {
@@ -33862,36 +33783,11 @@ fn try_semantic_scholar_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
         .as_str()
         .unwrap_or("https://www.semanticscholar.org/")
         .to_string();
-    let snippet = if !authors.is_empty() && year > 0 {
-        format!("Top paper on {topic}: \"{title}\" ({year}) by {authors}.")
-    } else if year > 0 {
-        format!("Top paper on {topic}: \"{title}\" ({year}).")
-    } else {
-        format!("Top paper on {topic}: \"{title}\".")
-    };
+    let snippet = top_paper(&topic, title, year, &authors);
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: title.to_string(),
-            url,
-            snippet,
-        }],
-        note: format!("Fetched research papers for {topic} via Semantic Scholar"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Semantic Scholar",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched research papers for {topic}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem { title: title.to_string(), url, snippet };
+    let fetched = format!("Fetched research papers for {topic}");
+    Some(fetched_result(query, "Semantic Scholar", requested_url, final_url, vec![item], fetched))
 }
 
 fn try_crossref_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
@@ -33900,26 +33796,13 @@ fn try_crossref_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     }
 
     let topic = extract_research_topic(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut url = reqwest::Url::parse("https://api.crossref.org/works").ok()?;
-    url.query_pairs_mut()
-        .append_pair("query.bibliographic", &topic)
-        .append_pair("rows", "5");
-    let requested_url = url.to_string();
+    let requested_url = address_with(
+        "https://api.crossref.org/works",
+        &[("query.bibliographic", &topic), ("rows", "5")],
+    )?;
 
     log::info!("[search] trying Crossref");
-    let response = client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(SERVICE_SECONDS, &requested_url, None)?;
     let item = data["message"]["items"].as_array()?.first()?;
     let title = item["title"]
         .as_array()
@@ -33953,36 +33836,11 @@ fn try_crossref_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
                 format!("https://doi.org/{doi}")
             }
         });
-    let snippet = if !authors.is_empty() && year > 0 {
-        format!("Top paper on {topic}: \"{title}\" ({year}) by {authors}.")
-    } else if year > 0 {
-        format!("Top paper on {topic}: \"{title}\" ({year}).")
-    } else {
-        format!("Top paper on {topic}: \"{title}\".")
-    };
+    let snippet = top_paper(&topic, title, year, &authors);
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: title.to_string(),
-            url: item_url,
-            snippet,
-        }],
-        note: format!("Fetched research papers for {topic} via Crossref"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Crossref",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched research papers for {topic}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem { title: title.to_string(), url: item_url, snippet };
+    let fetched = format!("Fetched research papers for {topic}");
+    Some(fetched_result(query, "Crossref", requested_url, final_url, vec![item], fetched))
 }
 
 fn looks_like_pubmed_query(prompt: &str) -> bool {
@@ -34003,56 +33861,19 @@ fn try_pubmed_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     }
 
     let topic = extract_research_topic(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut search_url =
-        reqwest::Url::parse("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").ok()?;
-    search_url
-        .query_pairs_mut()
-        .append_pair("db", "pubmed")
-        .append_pair("retmode", "json")
-        .append_pair("retmax", "1")
-        .append_pair("term", &topic);
-    let requested_url = search_url.to_string();
-
+    let requested_url = address_with(
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
+        &[("db", "pubmed"), ("retmode", "json"), ("retmax", "1"), ("term", &topic)],
+    )?;
     log::info!("[search] trying PubMed");
-    let search_body = client
-        .get(search_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?
-        .text()
-        .ok()?;
-    let search_data: serde_json::Value = serde_json::from_str(&search_body).ok()?;
-    let id = search_data["esearchresult"]["idlist"]
-        .as_array()?
-        .first()?
-        .as_str()?
-        .to_string();
-
-    let mut summary_url =
-        reqwest::Url::parse("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi").ok()?;
-    summary_url
-        .query_pairs_mut()
-        .append_pair("db", "pubmed")
-        .append_pair("retmode", "json")
-        .append_pair("id", &id);
-    let final_url = summary_url.to_string();
-    let summary_body = client
-        .get(summary_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?
-        .text()
-        .ok()?;
-    let summary_data: serde_json::Value = serde_json::from_str(&summary_body).ok()?;
+    let client = crate::browser::make_http_client(SERVICE_SECONDS).ok()?;
+    let found = ask_with(&client, &requested_url, None)?.data;
+    let id = found["esearchresult"]["idlist"].as_array()?.first()?.as_str()?.to_string();
+    let final_url = address_with(
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+        &[("db", "pubmed"), ("retmode", "json"), ("id", &id)],
+    )?;
+    let summary_data = ask_with(&client, &final_url, None)?.data;
     let summary = &summary_data["result"][&id];
     let title = summary["title"].as_str()?.trim();
     if title.is_empty() {
@@ -34066,28 +33887,9 @@ fn try_pubmed_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
         format!("Top PubMed result on {topic}: \"{title}\" ({pubdate}).")
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: title.to_string(),
-            url: article_url,
-            snippet,
-        }],
-        note: format!("Fetched research papers for {topic} via PubMed"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "PubMed",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched research papers for {topic}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem { title: title.to_string(), url: article_url, snippet };
+    let fetched = format!("Fetched research papers for {topic}");
+    Some(fetched_result(query, "PubMed", requested_url, final_url, vec![item], fetched))
 }
 
 fn looks_like_places_lookup(prompt: &str) -> bool {
@@ -34357,7 +34159,6 @@ fn try_foursquare_places_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
 
     let api_key = configured_foursquare_api_key()?;
     let (subject, location) = extract_place_lookup_subject(query)?;
-    let client = crate::browser::search_client().ok()?;
     let mut url = reqwest::Url::parse("https://api.foursquare.com/v3/places/search").ok()?;
     url.query_pairs_mut()
         .append_pair("query", &subject)
@@ -34368,19 +34169,8 @@ fn try_foursquare_places_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
     let requested_url = url.to_string();
 
     log::info!("[search] trying Foursquare");
-    let response = client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header("Authorization", api_key)
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } =
+        ask_service(SERVICE_SECONDS, &requested_url, Some(("Authorization", &api_key)))?;
     let results = data["results"].as_array()?;
     if results.is_empty() {
         return None;
@@ -34420,24 +34210,10 @@ fn try_foursquare_places_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
         return None;
     }
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: items.len(),
-        results: items,
-        note: format!("Fetched place results for {subject} via Foursquare"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Foursquare",
-            query,
-            requested_url,
-            final_url,
-            true,
-            5,
-            format!("Fetched place results for {subject}"),
-        )],
-    })
+    let fetched = format!("Fetched place results for {subject}");
+    let mut found = fetched_result(query, "Foursquare", requested_url, final_url, items, fetched);
+    found.trace[0].result_count = 5;
+    Some(found)
 }
 
 #[allow(dead_code)]
@@ -34527,32 +34303,14 @@ fn try_polygon_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchResul
     let api_key = configured_polygon_api_key()?;
     let (symbol, label, kind) = extract_market_quote_target(query)?;
     let polygon_symbol = polygon_supported_equity_symbol(&symbol, kind)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://api.polygon.io/v3/snapshot").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("ticker", &polygon_symbol)
-        .append_pair("type", "stocks")
-        .append_pair("limit", "1")
-        .append_pair("apiKey", &api_key);
-    let requested_url = api_url.to_string();
+    let requested_url = address_with(
+        "https://api.polygon.io/v3/snapshot",
+        &[("ticker", &polygon_symbol), ("type", "stocks"), ("limit", "1"), ("apiKey", &api_key)],
+    )?;
 
     log::info!("[search] trying Polygon snapshot API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } =
+        ask_service(SERVICE_SECONDS, &requested_url, None).filter(|reply| reply.ok)?;
     let result = data["results"].as_array()?.first()?;
     let price = result["session"]["price"]
         .as_f64()
@@ -34571,35 +34329,20 @@ fn try_polygon_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchResul
         format_usd_price(price)
     );
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!(
-                "{} stock price",
-                if short_name.is_empty() {
-                    &label
-                } else {
-                    short_name
-                }
-            ),
-            url: format!("https://polygon.io/stocks/{polygon_symbol}"),
-            snippet,
-        }],
-        note: format!("Fetched current market quote for {label} via Polygon"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Polygon",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current market quote for {label}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: format!(
+            "{} stock price",
+            if short_name.is_empty() {
+                &label
+            } else {
+                short_name
+            }
+        ),
+        url: format!("https://polygon.io/stocks/{polygon_symbol}"),
+        snippet,
+    };
+    let fetched = format!("Fetched current market quote for {label}");
+    Some(fetched_result(query, "Polygon", requested_url, final_url, vec![item], fetched))
 }
 
 #[allow(dead_code)]
@@ -34632,30 +34375,14 @@ fn try_twelve_data_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
     let api_key = configured_twelve_data_api_key()?;
     let (symbol, label, kind) = extract_market_quote_target(query)?;
     let td_symbol = twelve_data_symbol_for_quote(&symbol, kind)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://api.twelvedata.com/price").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("symbol", &td_symbol)
-        .append_pair("apikey", &api_key);
-    let requested_url = api_url.to_string();
+    let requested_url = address_with(
+        "https://api.twelvedata.com/price",
+        &[("symbol", &td_symbol), ("apikey", &api_key)],
+    )?;
 
     log::info!("[search] trying Twelve Data price API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } =
+        ask_service(SERVICE_SECONDS, &requested_url, None).filter(|reply| reply.ok)?;
     let price = data["price"]
         .as_str()
         .and_then(|value| value.parse::<f64>().ok())
@@ -34667,62 +34394,31 @@ fn try_twelve_data_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
         MarketQuoteKind::Commodity => format!("{label} current price: {formatted}."),
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: match kind {
-                MarketQuoteKind::Index => format!("{label} quote"),
-                MarketQuoteKind::Equity => format!("{label} stock price"),
-                MarketQuoteKind::Commodity => format!("{label} price"),
-            },
-            url: "https://twelvedata.com/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched current market quote for {label} via Twelve Data"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Twelve Data",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current market quote for {label}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: match kind {
+            MarketQuoteKind::Index => format!("{label} quote"),
+            MarketQuoteKind::Equity => format!("{label} stock price"),
+            MarketQuoteKind::Commodity => format!("{label} price"),
+        },
+        url: "https://twelvedata.com/".to_string(),
+        snippet,
+    };
+    let fetched = format!("Fetched current market quote for {label}");
+    Some(fetched_result(query, "Twelve Data", requested_url, final_url, vec![item], fetched))
 }
 
 #[allow(dead_code)]
 fn try_open_exchange_rates_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     let app_id = configured_open_exchange_rates_app_id()?;
     let (from, to, amount) = extract_exchange_rate_target(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://openexchangerates.org/api/latest.json").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("app_id", &app_id)
-        .append_pair("symbols", &format!("{from},{to}"));
-    let requested_url = api_url.to_string();
+    let requested_url = address_with(
+        "https://openexchangerates.org/api/latest.json",
+        &[("app_id", &app_id), ("symbols", &format!("{from},{to}"))],
+    )?;
 
     log::info!("[search] trying Open Exchange Rates API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } =
+        ask_service(SERVICE_SECONDS, &requested_url, None).filter(|reply| reply.ok)?;
     let base = data["base"].as_str().unwrap_or("USD").trim().to_uppercase();
     let rates = &data["rates"];
     let from_rate = if from == base {
@@ -34749,28 +34445,13 @@ fn try_open_exchange_rates_lookup(query: &str) -> Option<OperatorBrowserWebSearc
     let right = format_decimal_with_grouping(converted, if converted >= 1.0 { 2 } else { 4 });
     let snippet = format!("{left} {from} = {right} {to} right now.");
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{from}/{to} exchange rate"),
-            url: "https://openexchangerates.org/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched current exchange rate for {from}/{to} via Open Exchange Rates"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Open Exchange Rates",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current exchange rate for {from}/{to}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: format!("{from}/{to} exchange rate"),
+        url: "https://openexchangerates.org/".to_string(),
+        snippet,
+    };
+    let fetched = format!("Fetched current exchange rate for {from}/{to}");
+    Some(fetched_result(query, "Open Exchange Rates", requested_url, final_url, vec![item], fetched))
 }
 
 #[allow(dead_code)]
@@ -34781,33 +34462,14 @@ fn try_newsapi_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
 
     let api_key = configured_news_api_key()?;
     let topic = extract_news_topic(query).unwrap_or_else(|| "world".to_string());
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://newsapi.org/v2/everything").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("q", &topic)
-        .append_pair("language", "en")
-        .append_pair("sortBy", "publishedAt")
-        .append_pair("pageSize", "5");
-    let requested_url = api_url.to_string();
+    let requested_url = address_with(
+        "https://newsapi.org/v2/everything",
+        &[("q", &topic), ("language", "en"), ("sortBy", "publishedAt"), ("pageSize", "5")],
+    )?;
 
     log::info!("[search] trying NewsAPI");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header("X-Api-Key", api_key)
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } =
+        ask_service(SERVICE_SECONDS, &requested_url, Some(("X-Api-Key", &api_key))).filter(|reply| reply.ok)?;
     let articles = data["articles"].as_array()?;
     let results = articles
         .iter()
@@ -34841,24 +34503,10 @@ fn try_newsapi_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
         return None;
     }
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: results.len(),
-        results,
-        note: format!("Fetched latest news for {topic} via NewsAPI"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "NewsAPI",
-            query,
-            requested_url,
-            final_url,
-            true,
-            5,
-            format!("Fetched latest news for {topic}"),
-        )],
-    })
+    let fetched = format!("Fetched latest news for {topic}");
+    let mut found = fetched_result(query, "NewsAPI", requested_url, final_url, results, fetched);
+    found.trace[0].result_count = 5;
+    Some(found)
 }
 
 fn looks_like_odds_lookup(prompt: &str) -> bool {
@@ -34923,34 +34571,21 @@ fn try_the_odds_api_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult
 
     let api_key = configured_odds_api_key()?;
     let sport_key = detect_odds_sport(query);
-    let client = crate::browser::search_client().ok()?;
     let endpoint = format!("https://api.the-odds-api.com/v4/sports/{sport_key}/odds/");
-    let mut api_url = reqwest::Url::parse(&endpoint).ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("regions", "us")
-        .append_pair("markets", "h2h")
-        .append_pair("oddsFormat", "american")
-        .append_pair("dateFormat", "iso")
-        .append_pair("apiKey", &api_key);
-    let requested_url = api_url.to_string();
+    let requested_url = address_with(
+        &endpoint,
+        &[
+            ("regions", "us"),
+            ("markets", "h2h"),
+            ("oddsFormat", "american"),
+            ("dateFormat", "iso"),
+            ("apiKey", &api_key),
+        ],
+    )?;
 
     log::info!("[search] trying The Odds API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let events: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data: events, answered: final_url, .. } =
+        ask_service(SERVICE_SECONDS, &requested_url, None).filter(|reply| reply.ok)?;
     let event = events.as_array()?.iter().max_by_key(|item| {
         let home = item["home_team"].as_str().unwrap_or("");
         let away = item["away_team"].as_str().unwrap_or("");
@@ -35007,28 +34642,13 @@ fn try_the_odds_api_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult
         )
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{away_team} at {home_team} odds"),
-            url: "https://the-odds-api.com/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched sports odds for {sport_title} via The Odds API"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "The Odds API",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched sports odds for {sport_title}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: format!("{away_team} at {home_team} odds"),
+        url: "https://the-odds-api.com/".to_string(),
+        snippet,
+    };
+    let fetched = format!("Fetched sports odds for {sport_title}");
+    Some(fetched_result(query, "The Odds API", requested_url, final_url, vec![item], fetched))
 }
 
 #[allow(dead_code)]
@@ -35057,28 +34677,11 @@ fn try_sportmonks_livescore_lookup(query: &str) -> Option<OperatorBrowserWebSear
     }
 
     let api_key = configured_sportmonks_api_key()?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url =
-        reqwest::Url::parse("https://api.sportmonks.com/v3/football/livescores").ok()?;
-    api_url.query_pairs_mut().append_pair("api_token", &api_key);
-    let requested_url = api_url.to_string();
+    let requested_url = address_with("https://api.sportmonks.com/v3/football/livescores", &[("api_token", &api_key)])?;
 
     log::info!("[search] trying Sportmonks livescores");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } =
+        ask_service(SERVICE_SECONDS, &requested_url, None).filter(|reply| reply.ok)?;
     let fixtures = data["data"].as_array()?;
     let keywords = extract_operator_web_search_keywords(query);
     let fixture = fixtures.iter().max_by_key(|item| {
@@ -35102,28 +34705,12 @@ fn try_sportmonks_livescore_lookup(query: &str) -> Option<OperatorBrowserWebSear
         format!("Current football fixture found: {name}.")
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: name.to_string(),
-            url: "https://docs.sportmonks.com/football/".to_string(),
-            snippet,
-        }],
-        note: "Fetched football live scores via Sportmonks".to_string(),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Sportmonks",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            "Fetched football live scores",
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: name.to_string(),
+        url: "https://docs.sportmonks.com/football/".to_string(),
+        snippet,
+    };
+    Some(fetched_result(query, "Sportmonks", requested_url, final_url, vec![item], "Fetched football live scores"))
 }
 
 fn looks_like_flight_lookup(prompt: &str) -> bool {
@@ -35303,36 +34890,21 @@ fn try_amadeus_flight_lookup(query: &str) -> Option<OperatorBrowserWebSearchResu
     }
 
     let (origin, destination, departure_date) = extract_flight_route_search(query)?;
-    let access_token = fetch_amadeus_access_token()?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url =
-        reqwest::Url::parse("https://test.api.amadeus.com/v2/shopping/flight-offers").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("originLocationCode", &origin)
-        .append_pair("destinationLocationCode", &destination)
-        .append_pair("departureDate", &departure_date)
-        .append_pair("adults", "1")
-        .append_pair("max", "3");
-    let requested_url = api_url.to_string();
+    let bearer = format!("Bearer {}", fetch_amadeus_access_token()?);
+    let requested_url = address_with(
+        "https://test.api.amadeus.com/v2/shopping/flight-offers",
+        &[
+            ("originLocationCode", &origin),
+            ("destinationLocationCode", &destination),
+            ("departureDate", &departure_date),
+            ("adults", "1"),
+            ("max", "3"),
+        ],
+    )?;
 
     log::info!("[search] trying Amadeus flight offers API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .bearer_auth(access_token)
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } =
+        ask_service(SERVICE_SECONDS, &requested_url, Some(("Authorization", &bearer))).filter(|reply| reply.ok)?;
     let offer = data["data"].as_array()?.first()?;
     let price = offer["price"]["total"].as_str().unwrap_or("").trim();
     let currency = offer["price"]["currency"].as_str().unwrap_or("").trim();
@@ -35377,28 +34949,13 @@ fn try_amadeus_flight_lookup(query: &str) -> Option<OperatorBrowserWebSearchResu
         )
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{origin} to {destination} flight offers"),
-            url: "https://developers.amadeus.com/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched flight offers for {origin} to {destination} via Amadeus"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Amadeus",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched flight offers for {origin} to {destination}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: format!("{origin} to {destination} flight offers"),
+        url: "https://developers.amadeus.com/".to_string(),
+        snippet,
+    };
+    let fetched = format!("Fetched flight offers for {origin} to {destination}");
+    Some(fetched_result(query, "Amadeus", requested_url, final_url, vec![item], fetched))
 }
 
 fn trim_generic_fact_subject(subject: &str) -> String {
@@ -36407,56 +35964,23 @@ fn try_coingecko_crypto_price_lookup(query: &str) -> Option<OperatorBrowserWebSe
     let (coin_id, label) = extract_crypto_price_target(query)?;
     let quote_currency = extract_price_quote_currency(query);
     let quote_currency_key = quote_currency.to_ascii_lowercase();
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://api.coingecko.com/api/v3/simple/price").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("ids", coin_id)
-        .append_pair("vs_currencies", &quote_currency_key)
-        .append_pair("include_last_updated_at", "true");
-    let requested_url = api_url.to_string();
+    let requested_url = address_with(
+        "https://api.coingecko.com/api/v3/simple/price",
+        &[("ids", coin_id), ("vs_currencies", &quote_currency_key), ("include_last_updated_at", "true")],
+    )?;
 
     log::info!("[search] trying CoinGecko API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(SERVICE_SECONDS, &requested_url, None)?;
     let current_price = data[coin_id][quote_currency_key.as_str()].as_f64()?;
 
     let price = format_currency_price(current_price, &quote_currency);
     let coin_url = format!("https://www.coingecko.com/en/coins/{coin_id}");
     let snippet = format!("{label} current price: {price} {quote_currency} right now.");
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{label} price in {quote_currency}"),
-            url: coin_url,
-            snippet,
-        }],
-        note: format!("Fetched current crypto price for {label} via CoinGecko API"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "CoinGecko API",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current crypto price for {label}"),
-        )],
-    })
+    let title = format!("{label} price in {quote_currency}");
+    let item = OperatorBrowserWebSearchItem { title, url: coin_url, snippet };
+    let fetched = format!("Fetched current crypto price for {label}");
+    Some(fetched_result(query, "CoinGecko API", requested_url, final_url, vec![item], fetched))
 }
 
 /// The country this computer is set to (two letters, "ES"), for telling apart
