@@ -505,7 +505,7 @@
   "Reading now…": "تجري القراءة الآن…",
   "Loading the reader…": "تحميل القارئ…",
   "{count} skipped": "تم تخطي {count}",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "لا توجد مساحة على هذا الحاسوب لقراءة الصور{skipped}. النصوص والمستندات تعمل كالمعتاد.",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "الحواسيب التي ذاكرتها 8 غيغابايت أو أقل لا تستطيع قراءة الصور{skipped}. النصوص والمستندات تعمل كالمعتاد.",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "لم يُثبَّت قارئ صور بعد{skipped}. أضف واحدًا من الإعدادات وستعمل الصور في كل محادثة.",
   "Could not start agent: {error}": "تعذّر تشغيل الوكيل: {error}",
   "Looking at your documents": "النظر في مستنداتك",

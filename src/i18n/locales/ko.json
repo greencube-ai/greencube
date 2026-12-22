@@ -505,7 +505,7 @@
   "Reading now…": "읽는 중…",
   "Loading the reader…": "판독기 불러오는 중…",
   "{count} skipped": "{count}개 건너뜀",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "이 컴퓨터에는 이미지를 읽을 공간이 없습니다{skipped}. 텍스트와 문서는 평소처럼 작동합니다.",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "메모리가 8GB 이하인 컴퓨터에서는 이미지를 읽을 수 없습니다{skipped}. 텍스트와 문서는 평소처럼 작동합니다.",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "아직 이미지 판독기가 설치되지 않았습니다{skipped}. 설정에서 추가하면 모든 채팅에서 이미지가 작동합니다.",
   "Could not start agent: {error}": "에이전트를 시작하지 못했습니다: {error}",
   "Looking at your documents": "문서를 살펴보는 중",

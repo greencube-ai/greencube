@@ -505,7 +505,7 @@
   "Reading now…": "अभी पढ़ रहे हैं…",
   "Loading the reader…": "रीडर लोड हो रहा है…",
   "{count} skipped": "{count} छोड़ी गईं",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "इस कंप्यूटर में तस्वीरें पढ़ने की जगह नहीं है{skipped}। टेक्स्ट और दस्तावेज़ सामान्य रूप से काम करते हैं।",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "8 GB या उससे कम मेमोरी वाले कंप्यूटर तस्वीरें नहीं पढ़ सकते{skipped}। टेक्स्ट और दस्तावेज़ सामान्य रूप से काम करते हैं।",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "अभी कोई तस्वीर रीडर इंस्टॉल नहीं है{skipped}। सेटिंग्स में एक जोड़ें और तस्वीरें हर चैट में काम करेंगी।",
   "Could not start agent: {error}": "एजेंट शुरू नहीं हो सका: {error}",
   "Looking at your documents": "आपके दस्तावेज़ देख रहे हैं",

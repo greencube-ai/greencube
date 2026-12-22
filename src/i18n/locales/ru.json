@@ -505,7 +505,7 @@
   "Reading now…": "Читаем…",
   "Loading the reader…": "Загружаем модуль чтения…",
   "{count} skipped": "пропущено: {count}",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "На этом компьютере не хватает места, чтобы читать изображения{skipped}. Текст и документы работают как обычно.",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "Компьютеры с 8 ГБ памяти или меньше не могут читать изображения{skipped}. Текст и документы работают как обычно.",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "Модуль чтения изображений ещё не установлен{skipped}. Добавьте его в Настройках, и изображения заработают во всех чатах.",
   "Could not start agent: {error}": "Не удалось запустить агента: {error}",
   "Looking at your documents": "Смотрим ваши документы",

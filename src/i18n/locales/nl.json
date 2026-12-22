@@ -505,7 +505,7 @@
   "Reading now…": "Nu aan het lezen…",
   "Loading the reader…": "Lezer laden…",
   "{count} skipped": "{count} overgeslagen",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "Deze computer heeft geen ruimte om afbeeldingen te lezen{skipped}. Tekst en documenten werken gewoon.",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "Pc's met 8 GB geheugen of minder kunnen geen afbeeldingen lezen{skipped}. Tekst en documenten werken gewoon.",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "Er is nog geen afbeeldingslezer geïnstalleerd{skipped}. Voeg er een toe in Instellingen en afbeeldingen werken in elke chat.",
   "Could not start agent: {error}": "Agent kon niet starten: {error}",
   "Looking at your documents": "Je documenten bekijken",

@@ -505,7 +505,7 @@
   "Reading now…": "Trwa czytanie…",
   "Loading the reader…": "Ładowanie czytnika…",
   "{count} skipped": "pominięto: {count}",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "Ten komputer nie ma miejsca na czytanie obrazów{skipped}. Tekst i dokumenty działają normalnie.",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "Komputery z 8 GB pamięci lub mniej nie mogą czytać obrazów{skipped}. Tekst i dokumenty działają normalnie.",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "Nie zainstalowano jeszcze czytnika obrazów{skipped}. Dodaj go w Ustawieniach, a obrazy będą działać w każdym czacie.",
   "Could not start agent: {error}": "Nie udało się uruchomić agenta: {error}",
   "Looking at your documents": "Przeglądanie twoich dokumentów",

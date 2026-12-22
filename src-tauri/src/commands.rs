@@ -73784,7 +73784,7 @@ pub fn image_reading_available() -> bool {
 }
 
 const VISION_UNSUPPORTED_MESSAGE: &str =
-    "Reading images needs a second model in memory, which this computer doesn't have room for. \
+    "PCs with 8 GB of memory or less can't read images. \
      Text and documents work normally.";
 
 /// Describe an image using the Moondream2 vision captioner.

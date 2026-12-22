@@ -505,7 +505,7 @@
   "Reading now…": "読み取り中…",
   "Loading the reader…": "読み取り機能を読み込み中…",
   "{count} skipped": "{count} 枚をスキップ",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "このパソコンには画像を読む余裕がありません{skipped}。テキストとドキュメントは通常どおり使えます。",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "メモリが8 GB以下のパソコンでは画像を読めません{skipped}。テキストとドキュメントは通常どおり使えます。",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "画像リーダーがまだインストールされていません{skipped}。設定から追加すると、どのチャットでも画像が使えます。",
   "Could not start agent: {error}": "エージェントを開始できませんでした：{error}",
   "Looking at your documents": "ドキュメントを確認しています",

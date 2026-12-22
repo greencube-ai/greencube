@@ -505,7 +505,7 @@
   "Reading now…": "Đang đọc…",
   "Loading the reader…": "Đang tải trình đọc…",
   "{count} skipped": "bỏ qua {count}",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "Máy này không đủ chỗ để đọc ảnh{skipped}. Văn bản và tài liệu vẫn dùng bình thường.",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "Máy có bộ nhớ 8 GB trở xuống không đọc được ảnh{skipped}. Văn bản và tài liệu vẫn dùng bình thường.",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "Chưa cài trình đọc ảnh{skipped}. Thêm một trình trong Cài đặt và ảnh sẽ dùng được ở mọi cuộc trò chuyện.",
   "Could not start agent: {error}": "Không khởi động được tác tử: {error}",
   "Looking at your documents": "Đang xem tài liệu của bạn",

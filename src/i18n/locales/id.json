@@ -505,7 +505,7 @@
   "Reading now…": "Sedang membaca…",
   "Loading the reader…": "Memuat pembaca…",
   "{count} skipped": "{count} dilewati",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "Komputer ini tidak punya ruang untuk membaca gambar{skipped}. Teks dan dokumen tetap berfungsi normal.",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "Komputer dengan memori 8 GB atau kurang tidak bisa membaca gambar{skipped}. Teks dan dokumen tetap berfungsi normal.",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "Belum ada pembaca gambar yang terpasang{skipped}. Tambahkan satu di Pengaturan dan gambar akan berfungsi di setiap obrolan.",
   "Could not start agent: {error}": "Tidak bisa memulai agen: {error}",
   "Looking at your documents": "Melihat dokumenmu",

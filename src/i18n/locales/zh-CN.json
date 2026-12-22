@@ -505,7 +505,7 @@
   "Reading now…": "正在读取…",
   "Loading the reader…": "正在加载读取器…",
   "{count} skipped": "跳过 {count} 张",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "这台电脑没有足够空间读取图片{skipped}。文字和文档照常可用。",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "内存为 8 GB 或更少的电脑无法读取图片{skipped}。文字和文档照常可用。",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "还没有安装图片读取器{skipped}。在设置中添加一个，所有对话都能使用图片。",
   "Could not start agent: {error}": "无法启动智能体：{error}",
   "Looking at your documents": "正在查看你的文档",

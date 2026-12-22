@@ -505,7 +505,7 @@
   "Reading now…": "กำลังอ่าน…",
   "Loading the reader…": "กำลังโหลดตัวอ่าน…",
   "{count} skipped": "ข้าม {count} รูป",
-  "This computer doesn't have room to read images{skipped}. Text and documents work normally.": "คอมพิวเตอร์เครื่องนี้ไม่มีพื้นที่พอสำหรับอ่านรูปภาพ{skipped} ข้อความและเอกสารยังใช้งานได้ตามปกติ",
+  "PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.": "คอมพิวเตอร์ที่มีหน่วยความจำ 8 GB หรือน้อยกว่าอ่านรูปภาพไม่ได้{skipped} ข้อความและเอกสารยังใช้งานได้ตามปกติ",
   "No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.": "ยังไม่ได้ติดตั้งตัวอ่านรูปภาพ{skipped} เพิ่มได้ในการตั้งค่า แล้วรูปภาพจะใช้ได้ในทุกแชต",
   "Could not start agent: {error}": "เริ่มเอเจนต์ไม่ได้: {error}",
   "Looking at your documents": "กำลังดูเอกสารของคุณ",

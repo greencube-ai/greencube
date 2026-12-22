@@ -9950,7 +9950,7 @@ export default function MainArea({
         const many = images.length === 1 ? "" : ` (${t("{count} skipped", { count: images.length })})`;
         setSkippedImagesNotice(
           !imageReadingAvailable
-            ? t("This computer doesn't have room to read images{skipped}. Text and documents work normally.", { skipped: many })
+            ? t("PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.", { skipped: many })
             : t("No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.", { skipped: many }),
         );
       }
