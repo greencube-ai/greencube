@@ -158,6 +158,7 @@ pub mod school_catalog;
 pub mod templates;
 pub mod templates_ca;
 pub mod text_safe;
+pub mod oauth;
 pub mod processes;
 pub mod punnett;
 pub mod econ;

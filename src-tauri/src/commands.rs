@@ -2,7 +2,6 @@ use crate::llm_text::ModelText;
 use std::cell::Cell;
 use crate::no_window::NoConsoleWindow;
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +14,7 @@ use llama_cpp_2::{llama_backend::LlamaBackend, model::LlamaModel};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{db, hardware, models, policy, runtime};
+use crate::{db, hardware, models, oauth, policy, runtime};
 
 const OPERATOR_SURFACE_CONTROL: &str = "surface-control";
 const OPERATOR_TERMINAL_CONTROL: &str = "terminal-control";
@@ -572,12 +571,6 @@ const HISTORY_FLOOR_CHARS: usize = 160;
 
 static DOWNLOAD_GATE: OnceLock<Mutex<()>> = OnceLock::new();
 static VISION_GATE: OnceLock<Mutex<()>> = OnceLock::new();
-static GOOGLE_OAUTH_FLOW: OnceLock<Mutex<Option<GoogleOAuthFlowState>>> = OnceLock::new();
-static MICROSOFT_365_OAUTH_FLOW: OnceLock<Mutex<Option<Microsoft365OAuthFlowState>>> =
-    OnceLock::new();
-static GITHUB_DEVICE_FLOW: OnceLock<Mutex<Option<GitHubDeviceFlowState>>> = OnceLock::new();
-static NOTION_OAUTH_FLOW: OnceLock<Mutex<Option<NotionOAuthFlowState>>> = OnceLock::new();
-static DROPBOX_OAUTH_FLOW: OnceLock<Mutex<Option<DropboxOAuthFlowState>>> = OnceLock::new();
 static PENDING_AGENT_ACTIONS: OnceLock<Mutex<HashMap<String, PendingAgentAction>>> =
     OnceLock::new();
 
@@ -717,26 +710,6 @@ fn download_gate() -> &'static Mutex<()> {
 /// crash. The gate makes them run one at a time.
 fn vision_gate() -> &'static Mutex<()> {
     VISION_GATE.get_or_init(|| Mutex::new(()))
-}
-
-fn google_oauth_flow() -> &'static Mutex<Option<GoogleOAuthFlowState>> {
-    GOOGLE_OAUTH_FLOW.get_or_init(|| Mutex::new(None))
-}
-
-fn microsoft_365_oauth_flow() -> &'static Mutex<Option<Microsoft365OAuthFlowState>> {
-    MICROSOFT_365_OAUTH_FLOW.get_or_init(|| Mutex::new(None))
-}
-
-fn github_device_flow() -> &'static Mutex<Option<GitHubDeviceFlowState>> {
-    GITHUB_DEVICE_FLOW.get_or_init(|| Mutex::new(None))
-}
-
-fn notion_oauth_flow() -> &'static Mutex<Option<NotionOAuthFlowState>> {
-    NOTION_OAUTH_FLOW.get_or_init(|| Mutex::new(None))
-}
-
-fn dropbox_oauth_flow() -> &'static Mutex<Option<DropboxOAuthFlowState>> {
-    DROPBOX_OAUTH_FLOW.get_or_init(|| Mutex::new(None))
 }
 
 fn pending_agent_actions() -> &'static Mutex<HashMap<String, PendingAgentAction>> {
@@ -21146,110 +21119,6 @@ pub struct GoogleWorkspaceDisconnectResult {
 }
 
 #[derive(Serialize, Clone)]
-pub struct GoogleWorkspaceOAuthStartResult {
-    pub auth_url: String,
-    pub redirect_uri: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct GoogleWorkspaceOAuthFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub auth_url: Option<String>,
-    pub redirect_uri: Option<String>,
-    pub account_email: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct Microsoft365OAuthStartResult {
-    pub auth_url: String,
-    pub redirect_uri: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct Microsoft365OAuthFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub auth_url: Option<String>,
-    pub redirect_uri: Option<String>,
-    pub account_email: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct NotionOAuthStartResult {
-    pub auth_url: String,
-    pub redirect_uri: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct NotionOAuthFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub auth_url: Option<String>,
-    pub redirect_uri: Option<String>,
-    pub account_name: Option<String>,
-    pub workspace_name: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct DropboxOAuthStartResult {
-    pub auth_url: String,
-    pub redirect_uri: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct DropboxOAuthFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub auth_url: Option<String>,
-    pub redirect_uri: Option<String>,
-    pub account_email: Option<String>,
-    pub account_name: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct GitHubDeviceFlowStartResult {
-    pub verification_uri: String,
-    pub user_code: String,
-    pub auth_url: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct GitHubDeviceFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub verification_uri: Option<String>,
-    pub user_code: Option<String>,
-    pub auth_url: Option<String>,
-    pub account_login: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
 pub struct AppIntegrationSetupField {
     pub key: String,
     pub label: String,
@@ -21711,54 +21580,6 @@ struct GooglePlacesCandidate {
     address: Option<String>,
     website_url: Option<String>,
     source_url: String,
-}
-
-struct GoogleOAuthFlowState {
-    stage: String,
-    auth_url: String,
-    redirect_uri: String,
-    started_at: i64,
-    account_email: Option<String>,
-    error: Option<String>,
-}
-
-struct Microsoft365OAuthFlowState {
-    stage: String,
-    auth_url: String,
-    redirect_uri: String,
-    started_at: i64,
-    account_email: Option<String>,
-    error: Option<String>,
-}
-
-struct GitHubDeviceFlowState {
-    stage: String,
-    verification_uri: String,
-    user_code: String,
-    auth_url: String,
-    started_at: i64,
-    account_login: Option<String>,
-    error: Option<String>,
-}
-
-struct NotionOAuthFlowState {
-    stage: String,
-    auth_url: String,
-    redirect_uri: String,
-    started_at: i64,
-    account_name: Option<String>,
-    workspace_name: Option<String>,
-    error: Option<String>,
-}
-
-struct DropboxOAuthFlowState {
-    stage: String,
-    auth_url: String,
-    redirect_uri: String,
-    started_at: i64,
-    account_email: Option<String>,
-    account_name: Option<String>,
-    error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -24676,10 +24497,6 @@ fn google_can_send(db: &db::Db) -> bool {
         && load_nonempty_setting(db, GOOGLE_GRANTED_SCOPES_SETTING).is_some_and(|granted| granted.contains("gmail.send") || granted.contains("gmail.modify"))
 }
 
-fn generate_google_pkce_verifier() -> String {
-    generate_oauth_pkce_verifier("gc")
-}
-
 fn microsoft_365_scopes() -> &'static [&'static str] {
     &[
         "openid",
@@ -24696,90 +24513,12 @@ fn github_scopes() -> &'static [&'static str] {
     &["repo", "read:user"]
 }
 
-fn generate_oauth_pkce_verifier(prefix: &str) -> String {
-    let mut verifier = format!("{prefix}-{}-{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4())
-        .replace('-', "")
-        .replace('{', "")
-        .replace('}', "");
-    while verifier.len() < 64 {
-        verifier.push_str(&uuid::Uuid::new_v4().simple().to_string());
-    }
-    verifier.truncate(96);
-    verifier
-}
-
-fn generate_microsoft_365_pkce_verifier() -> String {
-    generate_oauth_pkce_verifier("ms")
-}
-
-/// The challenge that goes out in the browser URL, as SHA-256 rather than the
-/// verifier itself.
-///
-/// PKCE exists to stop anyone who intercepts the authorization code from
-/// trading it for the person's mail and calendar. With `plain` the challenge
-/// IS the verifier, so whoever sees the browser request — another app on the
-/// machine watching the loopback URL, a logging browser extension, the
-/// person's own history — has both halves and PKCE protects nothing. S256
-/// sends only the hash, and both Google and Microsoft prefer it.
-fn oauth_pkce_challenge(verifier: &str) -> String {
-    use base64::Engine;
-    use sha2::{Digest, Sha256};
-
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
-}
-
-fn update_google_oauth_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<GoogleOAuthFlowState>) -> Option<GoogleOAuthFlowState>,
-{
-    if let Ok(mut guard) = google_oauth_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_google_oauth_flow_status() -> GoogleWorkspaceOAuthFlowStatus {
-    let Ok(guard) = google_oauth_flow().lock() else {
-        return GoogleWorkspaceOAuthFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            error: Some("Google OAuth flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        GoogleWorkspaceOAuthFlowStatus {
-            active: matches!(flow.stage.as_str(), "pending" | "waiting-for-browser"),
-            stage: flow.stage.clone(),
-            auth_url: Some(flow.auth_url.clone()),
-            redirect_uri: Some(flow.redirect_uri.clone()),
-            account_email: flow.account_email.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        GoogleWorkspaceOAuthFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
 fn persist_optional_setting(db: &db::Db, key: &str, value: Option<&str>) -> Result<(), String> {
     db.set_app_setting_value(key, value)
         .map_err(|e| format!("Failed to save app setting '{key}': {e}"))
 }
 
-fn extract_google_api_error_summary(body: &str) -> String {
+pub(crate) fn extract_google_api_error_summary(body: &str) -> String {
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return "empty response body".to_string();
@@ -24846,58 +24585,22 @@ fn clear_stale_google_tokens(db_arc: &Arc<Mutex<db::Db>>) -> Result<(), String> 
 }
 
 fn fetch_google_account_email(access_token: &str) -> Option<String> {
-    let client = crate::browser::make_http_client(10).ok()?;
-    let response = client
+    let request = crate::browser::make_http_client(10)
+        .ok()?
         .get("https://www.googleapis.com/oauth2/v2/userinfo")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let body = response.text().ok()?;
-    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
-    value["email"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
+        .bearer_auth(access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    oauth::text(&oauth::json_reply(request, "Google user lookup", "Google user response").ok()?["email"])
 }
 
 fn fetch_microsoft_365_account_email(access_token: &str) -> Option<String> {
-    let client = crate::browser::make_http_client(10).ok()?;
-    let response = client
+    let request = crate::browser::make_http_client(10)
+        .ok()?
         .get("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let body = response.text().ok()?;
-    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
-    value["mail"]
-        .as_str()
-        .or_else(|| value["userPrincipalName"].as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
+        .bearer_auth(access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let value = oauth::json_reply(request, "Microsoft 365 user lookup", "Microsoft 365 user response").ok()?;
+    trim_optional_nonempty_string(value["mail"].as_str().or_else(|| value["userPrincipalName"].as_str()))
 }
 
 fn github_api_url(path: &str) -> Result<reqwest::Url, String> {
@@ -24907,35 +24610,12 @@ fn github_api_url(path: &str) -> Result<reqwest::Url, String> {
 }
 
 fn fetch_github_account_login(access_token: &str) -> Result<String, String> {
-    let client = crate::browser::make_http_client(10)?;
-    let response = client
+    let request = crate::browser::make_http_client(10)?
         .get(github_api_url("user")?)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .map_err(|e| format!("GitHub user lookup failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read GitHub user response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "GitHub user lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse GitHub user response: {e}"))?;
-    trim_optional_nonempty_string(value["login"].as_str())
-        .ok_or_else(|| "GitHub user lookup returned no login".to_string())
+        .bearer_auth(access_token)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+    let value = oauth::json_reply(request, "GitHub user lookup", "GitHub user response")?;
+    oauth::text(&value["login"]).ok_or_else(|| "GitHub user lookup returned no login".to_string())
 }
 
 fn ensure_github_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
@@ -24946,301 +24626,82 @@ fn ensure_github_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, Str
         })
 }
 
-fn begin_github_device_connect_internal(
-    db_arc: &Arc<Mutex<db::Db>>,
-) -> Result<GitHubDeviceFlowStartResult, String> {
-    let credentials = load_github_credentials(db_arc)?;
-    let client_id = credentials
+fn begin_github_device_connect_internal(db_arc: &Arc<Mutex<db::Db>>) -> Result<oauth::Started, String> {
+    let client_id = load_github_credentials(db_arc)?
         .client_id
         .ok_or_else(|| "GitHub is not configured for this build yet. Add the GitHub OAuth app client ID in Settings > Admin first.".to_string())?;
-    let client = crate::browser::make_http_client(12)?;
-    let scopes = github_scopes().join(" ");
-    let response = client
+    let request = crate::browser::make_http_client(12)?
         .post("https://github.com/login/device/code")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
         .header(reqwest::header::ACCEPT, "application/json")
-        .form(&[
-            ("client_id", client_id.as_str()),
-            ("scope", scopes.as_str()),
-        ])
-        .send()
-        .map_err(|e| format!("GitHub device sign-in start failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read GitHub device sign-in response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "GitHub device sign-in start failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse GitHub device sign-in response: {e}"))?;
-    let device_code = trim_optional_nonempty_string(value["device_code"].as_str())
+        .form(&[("client_id", client_id.as_str()), ("scope", &github_scopes().join(" "))]);
+    let value = oauth::json_reply(request, "GitHub device sign-in start", "GitHub device sign-in response")?;
+    let device_code = oauth::text(&value["device_code"])
         .ok_or_else(|| "GitHub device sign-in did not return a device code".to_string())?;
-    let user_code = trim_optional_nonempty_string(value["user_code"].as_str())
+    let user_code = oauth::text(&value["user_code"])
         .ok_or_else(|| "GitHub device sign-in did not return a user code".to_string())?;
-    let verification_uri = trim_optional_nonempty_string(value["verification_uri"].as_str())
+    let verification_uri = oauth::text(&value["verification_uri"])
         .ok_or_else(|| "GitHub device sign-in did not return a verification URL".to_string())?;
-    let auth_url = trim_optional_nonempty_string(value["verification_uri_complete"].as_str())
-        .unwrap_or_else(|| verification_uri.clone());
+    let auth_url = oauth::text(&value["verification_uri_complete"]).unwrap_or_else(|| verification_uri.clone());
     let expires_in_seconds = value["expires_in"].as_u64().unwrap_or(900);
-    let interval_seconds = value["interval"].as_u64().unwrap_or(5).clamp(1, 15);
-    let started_at = current_unix_seconds();
-    let browser_open_error = open_url_in_system_browser(&auth_url).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_github_device_flow_state(|_| {
-        Some(GitHubDeviceFlowState {
-            stage: "waiting-for-browser".to_string(),
-            verification_uri: verification_uri.clone(),
-            user_code: user_code.clone(),
-            auth_url: auth_url.clone(),
-            started_at,
-            account_login: None,
-            error: None,
-        })
-    });
+    let interval = value["interval"].as_u64().unwrap_or(5).clamp(1, 15);
+    let deadline = current_unix_seconds() + i64::try_from(expires_in_seconds).unwrap_or(900);
+    let links = vec![
+        ("verification_uri", Some(verification_uri)),
+        ("user_code", Some(user_code)),
+        ("auth_url", Some(auth_url)),
+    ];
+    let started = oauth::open_page(&oauth::GITHUB, links, expires_in_seconds, open_url_in_system_browser);
 
     let db_arc = Arc::clone(db_arc);
-    let client_id_for_thread = client_id.clone();
     std::thread::spawn(move || {
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                update_github_device_flow_state(|flow| {
-                    let mut flow = flow?;
-                    flow.stage = "error".to_string();
-                    flow.error = Some(format!("GitHub device-flow polling setup failed: {error}"));
-                    Some(flow)
-                });
-                return;
-            }
-        };
-
-        let deadline = started_at + i64::try_from(expires_in_seconds).unwrap_or(900);
-        let mut interval = interval_seconds;
-        update_github_device_flow_state(|flow| {
-            let mut flow = flow?;
-            flow.stage = "polling".to_string();
-            Some(flow)
+        let outcome = wait_for_github_approval(&client_id, &device_code, deadline, interval).and_then(|access_token| {
+            let login = fetch_github_account_login(&access_token)?;
+            let connected_at = current_unix_seconds().to_string();
+            let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
+            persist_optional_setting(&db, GITHUB_ACCESS_TOKEN_SETTING, Some(&access_token))?;
+            persist_optional_setting(&db, GITHUB_ACCOUNT_LOGIN_SETTING, Some(&login))?;
+            persist_optional_setting(&db, GITHUB_CONNECTED_AT_SETTING, Some(&connected_at))?;
+            Ok(vec![("account_login", Some(login))])
         });
-
-        loop {
-            if current_unix_seconds() >= deadline {
-                update_github_device_flow_state(|flow| {
-                    let mut flow = flow?;
-                    flow.stage = "error".to_string();
-                    flow.error =
-                        Some("GitHub sign-in expired before it was completed.".to_string());
-                    Some(flow)
-                });
-                return;
-            }
-
-            std::thread::sleep(Duration::from_secs(interval));
-            let response = match client
-                .post("https://github.com/login/oauth/access_token")
-                .header(
-                    reqwest::header::USER_AGENT,
-                    crate::browser::USER_AGENT_BROWSER,
-                )
-                .header(reqwest::header::ACCEPT, "application/json")
-                .form(&[
-                    ("client_id", client_id_for_thread.as_str()),
-                    ("device_code", device_code.as_str()),
-                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ])
-                .send()
-            {
-                Ok(response) => response,
-                Err(error) => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(format!("GitHub sign-in polling failed: {error}"));
-                        Some(flow)
-                    });
-                    return;
-                }
-            };
-
-            let status = response.status();
-            let body = match response.text() {
-                Ok(body) => body,
-                Err(error) => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(format!(
-                            "Failed to read GitHub sign-in polling response: {error}"
-                        ));
-                        Some(flow)
-                    });
-                    return;
-                }
-            };
-            if !status.is_success() {
-                update_github_device_flow_state(|flow| {
-                    let mut flow = flow?;
-                    flow.stage = "error".to_string();
-                    flow.error = Some(format!(
-                        "GitHub sign-in polling failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    Some(flow)
-                });
-                return;
-            }
-
-            let value: serde_json::Value = match serde_json::from_str(&body) {
-                Ok(value) => value,
-                Err(error) => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(format!(
-                            "Failed to parse GitHub sign-in polling response: {error}"
-                        ));
-                        Some(flow)
-                    });
-                    return;
-                }
-            };
-
-            if let Some(access_token) =
-                trim_optional_nonempty_string(value["access_token"].as_str())
-            {
-                let account_login = match fetch_github_account_login(&access_token) {
-                    Ok(login) => Some(login),
-                    Err(error) => {
-                        update_github_device_flow_state(|flow| {
-                            let mut flow = flow?;
-                            flow.stage = "error".to_string();
-                            flow.error = Some(error);
-                            Some(flow)
-                        });
-                        return;
-                    }
-                };
-
-                let connected_at = current_unix_seconds();
-                let db = match db_arc.lock() {
-                    Ok(db) => db,
-                    Err(error) => {
-                        update_github_device_flow_state(|flow| {
-                            let mut flow = flow?;
-                            flow.stage = "error".to_string();
-                            flow.error = Some(format!("DB lock error: {error}"));
-                            Some(flow)
-                        });
-                        return;
-                    }
-                };
-                if let Err(error) =
-                    persist_optional_setting(&db, GITHUB_ACCESS_TOKEN_SETTING, Some(&access_token))
-                        .and_then(|_| {
-                            persist_optional_setting(
-                                &db,
-                                GITHUB_ACCOUNT_LOGIN_SETTING,
-                                account_login.as_deref(),
-                            )
-                        })
-                        .and_then(|_| {
-                            persist_optional_setting(
-                                &db,
-                                GITHUB_CONNECTED_AT_SETTING,
-                                Some(&connected_at.to_string()),
-                            )
-                        })
-                {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(error);
-                        Some(flow)
-                    });
-                    return;
-                }
-
-                update_github_device_flow_state(|flow| {
-                    let mut flow = flow?;
-                    flow.stage = "completed".to_string();
-                    flow.account_login = account_login;
-                    flow.error = None;
-                    Some(flow)
-                });
-                return;
-            }
-
-            let error_code =
-                trim_optional_nonempty_string(value["error"].as_str()).unwrap_or_default();
-            match error_code.as_str() {
-                "authorization_pending" => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "waiting-for-approval".to_string();
-                        Some(flow)
-                    });
-                }
-                "slow_down" => {
-                    interval = (interval + 5).min(15);
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "waiting-for-approval".to_string();
-                        Some(flow)
-                    });
-                }
-                "expired_token" => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some("GitHub sign-in expired. Start it again and finish the code entry more quickly.".to_string());
-                        Some(flow)
-                    });
-                    return;
-                }
-                "access_denied" => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some("GitHub sign-in was denied.".to_string());
-                        Some(flow)
-                    });
-                    return;
-                }
-                _ => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(if error_code.is_empty() {
-                            extract_google_api_error_summary(&body)
-                        } else {
-                            format!("GitHub sign-in failed: {error_code}")
-                        });
-                        Some(flow)
-                    });
-                    return;
-                }
-            }
-        }
+        oauth::finish(&oauth::GITHUB, outcome);
     });
+    Ok(started)
+}
 
-    Ok(GitHubDeviceFlowStartResult {
-        verification_uri,
-        user_code,
-        auth_url,
-        expires_in_seconds,
-        browser_opened,
-        browser_open_error,
-    })
+/// Asks GitHub every few seconds until the person has typed the code there.
+fn wait_for_github_approval(client_id: &str, device_code: &str, deadline: i64, mut interval: u64) -> Result<String, String> {
+    let client = crate::browser::make_http_client(12)
+        .map_err(|e| format!("GitHub device-flow polling setup failed: {e}"))?;
+    oauth::set_stage(&oauth::GITHUB, "polling");
+    loop {
+        if current_unix_seconds() >= deadline {
+            return Err("GitHub sign-in expired before it was completed.".to_string());
+        }
+        std::thread::sleep(Duration::from_secs(interval));
+        let request = client
+            .post("https://github.com/login/oauth/access_token")
+            .header(reqwest::header::ACCEPT, "application/json")
+            .form(&[
+                ("client_id", client_id),
+                ("device_code", device_code),
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ]);
+        let value = oauth::json_reply(request, "GitHub sign-in polling", "GitHub sign-in polling response")?;
+        if let Some(access_token) = oauth::text(&value["access_token"]) {
+            return Ok(access_token);
+        }
+        match oauth::text(&value["error"]).as_deref() {
+            Some("authorization_pending") => {}
+            Some("slow_down") => interval = (interval + 5).min(15),
+            Some("expired_token") => {
+                return Err("GitHub sign-in expired. Start it again and finish the code entry more quickly.".to_string())
+            }
+            Some("access_denied") => return Err("GitHub sign-in was denied.".to_string()),
+            Some(code) => return Err(format!("GitHub sign-in failed: {code}")),
+            None => return Err(extract_google_api_error_summary(&value.to_string())),
+        }
+        oauth::set_stage(&oauth::GITHUB, "waiting-for-approval");
+    }
 }
 
 fn notion_version_header_value() -> &'static str {
@@ -25262,124 +24723,54 @@ fn extract_notion_owner_display_name(value: &serde_json::Value) -> Option<String
 fn fetch_notion_bot_user_details(
     access_token: &str,
 ) -> Result<(Option<String>, Option<String>, Option<String>), String> {
-    let client = crate::browser::make_http_client(10)?;
-    let response = client
+    let request = crate::browser::make_http_client(10)?
         .get("https://api.notion.com/v1/users/me")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(access_token)
+        .header("Notion-Version", notion_version_header_value());
+    let value = oauth::json_reply(request, "Notion user lookup", "Notion user response")?;
+    let account_name = oauth::text(&value["name"]).or_else(|| oauth::text(&value["person"]["email"]));
+    Ok((account_name, oauth::text(&value["bot"]["workspace_name"]), oauth::text(&value["bot"]["workspace_id"])))
+}
+
+fn notion_token_request(
+    client: &reqwest::blocking::Client,
+    client_id: &str,
+    client_secret: &str,
+    payload: serde_json::Value,
+) -> reqwest::blocking::RequestBuilder {
+    client
+        .post("https://api.notion.com/v1/oauth/token")
+        .header(reqwest::header::ACCEPT, "application/json")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
         .header("Notion-Version", notion_version_header_value())
-        .send()
-        .map_err(|e| format!("Notion user lookup failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Notion user response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Notion user lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Notion user response: {e}"))?;
-    let account_name = trim_optional_nonempty_string(value["name"].as_str())
-        .or_else(|| trim_optional_nonempty_string(value["person"]["email"].as_str()));
-    let workspace_name = trim_optional_nonempty_string(value["bot"]["workspace_name"].as_str());
-    let workspace_id = trim_optional_nonempty_string(value["bot"]["workspace_id"].as_str());
-    Ok((account_name, workspace_name, workspace_id))
+        .header(reqwest::header::AUTHORIZATION, notion_basic_auth_header(client_id, client_secret))
+        .body(payload.to_string())
 }
 
 fn refresh_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
     let credentials = load_notion_credentials(db_arc)?;
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Notion client ID is not configured".to_string())?;
-    let client_secret = credentials
-        .client_secret
-        .ok_or_else(|| "Notion client secret is not configured".to_string())?;
-    let refresh_token = credentials
-        .refresh_token
-        .ok_or_else(|| "Notion refresh token is not configured".to_string())?;
-    let client = crate::browser::make_http_client(12)?;
-    let payload = serde_json::to_string(&serde_json::json!({
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token.as_str(),
-    }))
-    .map_err(|e| format!("Failed to build Notion token refresh request: {e}"))?;
-    let response = client
-        .post("https://api.notion.com/v1/oauth/token")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .header("Notion-Version", notion_version_header_value())
-        .header(
-            reqwest::header::AUTHORIZATION,
-            notion_basic_auth_header(&client_id, &client_secret),
-        )
-        .body(payload)
-        .send()
-        .map_err(|e| format!("Notion token refresh failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Notion token refresh response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Notion token refresh failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Notion token refresh response: {e}"))?;
-    let access_token = trim_optional_nonempty_string(value["access_token"].as_str())
+    let client_id = credentials.client_id.ok_or_else(|| "Notion client ID is not configured".to_string())?;
+    let client_secret = credentials.client_secret.ok_or_else(|| "Notion client secret is not configured".to_string())?;
+    let refresh_token = credentials.refresh_token.ok_or_else(|| "Notion refresh token is not configured".to_string())?;
+    let payload = serde_json::json!({"grant_type": "refresh_token", "refresh_token": refresh_token});
+    let request = notion_token_request(&crate::browser::make_http_client(12)?, &client_id, &client_secret, payload);
+    let value = oauth::json_reply(request, "Notion token refresh", "Notion token refresh response")?;
+    let access_token = oauth::text(&value["access_token"])
         .ok_or_else(|| "Notion token refresh did not return an access token".to_string())?;
-    let next_refresh_token = resolve_refresh_token(
-        Some(refresh_token),
-        trim_optional_nonempty_string(value["refresh_token"].as_str()),
-    );
-    let account_name =
-        extract_notion_owner_display_name(&value).or_else(|| credentials.account_name.clone());
-    let workspace_name = trim_optional_nonempty_string(value["workspace_name"].as_str())
-        .or_else(|| credentials.workspace_name.clone());
-    let workspace_id = trim_optional_nonempty_string(value["workspace_id"].as_str())
-        .or_else(|| credentials.workspace_id.clone());
-    let refreshed_at = current_unix_seconds();
+    let next_refresh_token = resolve_refresh_token(Some(refresh_token), oauth::text(&value["refresh_token"]));
+    let account_name = extract_notion_owner_display_name(&value).or(credentials.account_name);
+    let workspace_name = oauth::text(&value["workspace_name"]).or(credentials.workspace_name);
+    let workspace_id = oauth::text(&value["workspace_id"]).or(credentials.workspace_id);
+    let refreshed_at = current_unix_seconds().to_string();
     let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
     persist_optional_setting(&db, NOTION_ACCESS_TOKEN_SETTING, Some(&access_token))?;
-    persist_optional_setting(
-        &db,
-        NOTION_REFRESH_TOKEN_SETTING,
-        next_refresh_token.as_deref(),
-    )?;
+    persist_optional_setting(&db, NOTION_REFRESH_TOKEN_SETTING, next_refresh_token.as_deref())?;
     persist_optional_setting(&db, NOTION_ACCOUNT_NAME_SETTING, account_name.as_deref())?;
-    persist_optional_setting(
-        &db,
-        NOTION_WORKSPACE_NAME_SETTING,
-        workspace_name.as_deref(),
-    )?;
+    persist_optional_setting(&db, NOTION_WORKSPACE_NAME_SETTING, workspace_name.as_deref())?;
     persist_optional_setting(&db, NOTION_WORKSPACE_ID_SETTING, workspace_id.as_deref())?;
-    persist_optional_setting(
-        &db,
-        NOTION_LAST_TOKEN_REFRESHED_AT_SETTING,
-        Some(&refreshed_at.to_string()),
-    )?;
+    persist_optional_setting(&db, NOTION_LAST_TOKEN_REFRESHED_AT_SETTING, Some(&refreshed_at))?;
     if load_i64_setting(&db, NOTION_CONNECTED_AT_SETTING).is_none() {
-        persist_optional_setting(
-            &db,
-            NOTION_CONNECTED_AT_SETTING,
-            Some(&refreshed_at.to_string()),
-        )?;
+        persist_optional_setting(&db, NOTION_CONNECTED_AT_SETTING, Some(&refreshed_at))?;
     }
     Ok(access_token)
 }
@@ -25395,10 +24786,7 @@ fn ensure_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, Str
     Err("Notion is not connected yet. Connect it in Settings > Admin first.".to_string())
 }
 
-fn begin_notion_oauth_connect_internal(
-    db_arc: &Arc<Mutex<db::Db>>,
-    app: &AppHandle,
-) -> Result<NotionOAuthStartResult, String> {
+fn begin_notion_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
     let credentials = load_notion_credentials(db_arc)?;
     let client_id = credentials
         .client_id
@@ -25406,460 +24794,44 @@ fn begin_notion_oauth_connect_internal(
     let client_secret = credentials
         .client_secret
         .ok_or_else(|| "Notion is not configured for this build yet. Add the Notion OAuth app client secret in Settings > Admin first.".to_string())?;
-    let existing_refresh_token = credentials.refresh_token.clone();
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| format!("Failed to start OAuth callback listener: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Failed to read OAuth callback listener address: {e}"))?
-        .port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/oauth2callback");
-    let state = generate_oauth_pkce_verifier("no");
-
-    let mut auth_url = reqwest::Url::parse("https://api.notion.com/v1/oauth/authorize")
-        .map_err(|e| format!("Failed to build Notion auth URL: {e}"))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("owner", "user")
-        .append_pair("state", &state);
-    let auth_url_string = auth_url.to_string();
-    let started_at = current_unix_seconds();
-    let redirect_uri_for_thread = redirect_uri.clone();
-    let browser_open_error = open_url_in_system_browser(&auth_url_string).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_notion_oauth_flow_state(|_| {
-        Some(NotionOAuthFlowState {
-            stage: "waiting-for-browser".to_string(),
-            auth_url: auth_url_string.clone(),
-            redirect_uri: redirect_uri.clone(),
-            started_at,
-            account_name: None,
-            workspace_name: None,
-            error: None,
-        })
-    });
-
-    let db_arc_thread = db_arc.clone();
-    let app_for_thread = app.clone();
-    std::thread::spawn(move || {
-        struct AppFocusGuard {
-            app: AppHandle,
+    let saved_refresh_token = credentials.refresh_token;
+    let state = oauth::random_verifier("no");
+    let sign_in = oauth::BrowserSignIn {
+        account: &oauth::NOTION,
+        company: "Notion",
+        connects: "workspace",
+        callback: "OAuth callback",
+        redirect_host: "127.0.0.1",
+        redirect_port: 0,
+        authorize_url: "https://api.notion.com/v1/oauth/authorize".to_string(),
+        client_id: client_id.clone(),
+        params: vec![("owner", "user".to_string()), ("state", state.clone())],
+        state,
+        save: persist_optional_setting,
+    };
+    let token_request = move |client: &reqwest::blocking::Client, code: &str, redirect_uri: &str| {
+        let payload = serde_json::json!({"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri});
+        notion_token_request(client, &client_id, &client_secret, payload)
+    };
+    begin_browser_sign_in(db_arc, app, sign_in, token_request, move |tokens, access_token| {
+        let (account_name, workspace_name, workspace_id) = fetch_notion_bot_user_details(&access_token).unwrap_or_default();
+        let account_name = account_name.or_else(|| extract_notion_owner_display_name(tokens));
+        let workspace_name = workspace_name.or_else(|| oauth::text(&tokens["workspace_name"]));
+        let workspace_id = workspace_id.or_else(|| oauth::text(&tokens["workspace_id"]));
+        let connected_at = Some(current_unix_seconds().to_string());
+        oauth::SignedIn {
+            connected_to: workspace_name.as_ref().map_or("Notion".to_string(), |name| format!("the Notion workspace {name}")),
+            shown: vec![("account_name", account_name.clone()), ("workspace_name", workspace_name.clone())],
+            settings: vec![
+                (NOTION_ACCESS_TOKEN_SETTING, Some(access_token)),
+                (NOTION_REFRESH_TOKEN_SETTING, resolve_refresh_token(saved_refresh_token, oauth::text(&tokens["refresh_token"]))),
+                (NOTION_WORKSPACE_NAME_SETTING, workspace_name),
+                (NOTION_WORKSPACE_ID_SETTING, workspace_id),
+                (NOTION_ACCOUNT_NAME_SETTING, account_name),
+                (NOTION_CONNECTED_AT_SETTING, connected_at.clone()),
+                (NOTION_LAST_TOKEN_REFRESHED_AT_SETTING, connected_at),
+            ],
         }
-
-        impl Drop for AppFocusGuard {
-            fn drop(&mut self) {
-                focus_primary_app_window(&self.app);
-            }
-        }
-
-        let _focus_guard = AppFocusGuard {
-            app: app_for_thread.clone(),
-        };
-
-        update_notion_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "pending".to_string();
-                current
-            })
-        });
-
-        let (mut stream, _) = match listener.accept() {
-            Ok(parts) => parts,
-            Err(error) => {
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("OAuth callback listener failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let mut buffer = [0u8; 4096];
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(error) => {
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Failed to read OAuth callback: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-        let request_line = request.lines().next().unwrap_or("");
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-        let callback_url = match reqwest::Url::parse(&format!("http://127.0.0.1{path}")) {
-            Ok(url) => url,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not parse the Notion sign-in callback.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse OAuth callback URL: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let query_pairs = callback_url
-            .query_pairs()
-            .into_owned()
-            .collect::<HashMap<_, _>>();
-        if let Some(error) = query_pairs.get("error") {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "Notion returned an authorization error. GreenCube did not connect the workspace.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!("Notion authorization error: {error}"));
-                    current
-                })
-            });
-            return;
-        }
-
-        if query_pairs.get("state").map(String::as_str) != Some(state.as_str()) {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "GreenCube rejected the callback because the OAuth state did not match.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some("Notion OAuth state mismatch".to_string());
-                    current
-                })
-            });
-            return;
-        }
-
-        let Some(code) = query_pairs.get("code").cloned() else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "Notion did not return an authorization code to GreenCube.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Notion OAuth callback did not include a code".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not create the HTTP client needed to finish sign-in.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(error);
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let payload = match serde_json::to_string(&serde_json::json!({
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri_for_thread,
-        })) {
-            Ok(payload) => payload,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not build the Notion token request.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to build Notion token request: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let response = match client
-            .post("https://api.notion.com/v1/oauth/token")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .header("Notion-Version", notion_version_header_value())
-            .header(
-                reqwest::header::AUTHORIZATION,
-                notion_basic_auth_header(&client_id, &client_secret),
-            )
-            .body(payload)
-            .send()
-        {
-            Ok(response) => response,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not exchange the Notion authorization code for tokens.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Notion token exchange failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let status = response.status();
-        let body = match response.text() {
-            Ok(body) => body,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not read the Notion token response.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to read Notion token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        if !status.is_success() {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "Notion rejected the token exchange. GreenCube did not save any credentials.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!(
-                        "Notion token exchange failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    current
-                })
-            });
-            return;
-        }
-
-        let value: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not parse the Notion token response.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse Notion token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let access_token = trim_optional_nonempty_string(value["access_token"].as_str());
-        let refresh_token = resolve_refresh_token(
-            existing_refresh_token.clone(),
-            trim_optional_nonempty_string(value["refresh_token"].as_str()),
-        );
-        let workspace_name = trim_optional_nonempty_string(value["workspace_name"].as_str());
-        let workspace_id = trim_optional_nonempty_string(value["workspace_id"].as_str());
-        let account_name = extract_notion_owner_display_name(&value);
-
-        let Some(access_token) = access_token else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "Notion did not return an access token to GreenCube.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Notion token response did not include an access token".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let (account_name, workspace_name, workspace_id) =
-            match fetch_notion_bot_user_details(&access_token) {
-                Ok((fetched_account_name, fetched_workspace_name, fetched_workspace_id)) => (
-                    fetched_account_name.or(account_name),
-                    fetched_workspace_name.or(workspace_name),
-                    fetched_workspace_id.or(workspace_id),
-                ),
-                Err(_) => (account_name, workspace_name, workspace_id),
-            };
-
-        let connected_at = current_unix_seconds();
-        let db = match db_arc_thread.lock() {
-            Ok(db) => db,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube connected to Notion but could not save the credentials locally.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("DB lock error: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        if let Err(error) =
-            persist_optional_setting(&db, NOTION_ACCESS_TOKEN_SETTING, Some(&access_token))
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_REFRESH_TOKEN_SETTING,
-                        refresh_token.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_WORKSPACE_NAME_SETTING,
-                        workspace_name.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_WORKSPACE_ID_SETTING,
-                        workspace_id.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_ACCOUNT_NAME_SETTING,
-                        account_name.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_CONNECTED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_LAST_TOKEN_REFRESHED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-        {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "GreenCube finished Notion sign-in but failed while storing the credentials.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(error);
-                    current
-                })
-            });
-            return;
-        }
-
-        let success_detail = if let Some(workspace_name) = workspace_name.as_deref() {
-            format!("GreenCube connected successfully to the Notion workspace {workspace_name}.")
-        } else {
-            "GreenCube connected successfully to Notion.".to_string()
-        };
-        write_provider_oauth_browser_response(&mut stream, "Notion", true, &success_detail);
-        update_notion_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "completed".to_string();
-                current.account_name = account_name.clone();
-                current.workspace_name = workspace_name.clone();
-                current.error = None;
-                current
-            })
-        });
-    });
-
-    Ok(NotionOAuthStartResult {
-        auth_url: auth_url_string,
-        redirect_uri,
-        expires_in_seconds: 300,
-        browser_opened,
-        browser_open_error,
     })
 }
 
@@ -26046,115 +25018,53 @@ fn create_notion_page_internal(
     })
 }
 
-fn fetch_dropbox_account_details(
-    access_token: &str,
-) -> Result<(Option<String>, Option<String>), String> {
-    let client = crate::browser::make_http_client(10)?;
-    let response = client
+fn fetch_dropbox_account_details(access_token: &str) -> Result<(Option<String>, Option<String>), String> {
+    let request = crate::browser::make_http_client(10)?
         .post("https://api.dropboxapi.com/2/users/get_current_account")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body("null")
-        .send()
-        .map_err(|e| format!("Dropbox account lookup failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Dropbox account response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Dropbox account lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Dropbox account response: {e}"))?;
-    let account_email = trim_optional_nonempty_string(value["email"].as_str());
-    let account_name = trim_optional_nonempty_string(value["name"]["display_name"].as_str())
-        .or_else(|| trim_optional_nonempty_string(value["name"]["familiar_name"].as_str()));
-    Ok((account_email, account_name))
+        .body("null");
+    let value = oauth::json_reply(request, "Dropbox account lookup", "Dropbox account response")?;
+    let account_name = oauth::text(&value["name"]["display_name"]).or_else(|| oauth::text(&value["name"]["familiar_name"]));
+    Ok((oauth::text(&value["email"]), account_name))
+}
+
+fn dropbox_token_request(
+    client: &reqwest::blocking::Client,
+    client_id: &str,
+    client_secret: &str,
+    grant: &[(&str, &str)],
+) -> reqwest::blocking::RequestBuilder {
+    let app = [("client_id", client_id), ("client_secret", client_secret)];
+    client
+        .post("https://api.dropboxapi.com/oauth2/token")
+        .header(reqwest::header::ACCEPT, "application/json")
+        .form(&[grant, &app].concat())
 }
 
 fn refresh_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
     let credentials = load_dropbox_credentials(db_arc)?;
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Dropbox client ID is not configured".to_string())?;
-    let client_secret = credentials
-        .client_secret
-        .ok_or_else(|| "Dropbox client secret is not configured".to_string())?;
-    let refresh_token = credentials
-        .refresh_token
-        .ok_or_else(|| "Dropbox refresh token is not configured".to_string())?;
-    let client = crate::browser::make_http_client(12)?;
-    let response = client
-        .post("https://api.dropboxapi.com/oauth2/token")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token.as_str()),
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-        ])
-        .send()
-        .map_err(|e| format!("Dropbox token refresh failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Dropbox token refresh response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Dropbox token refresh failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Dropbox token refresh response: {e}"))?;
-    let access_token = trim_optional_nonempty_string(value["access_token"].as_str())
+    let client_id = credentials.client_id.ok_or_else(|| "Dropbox client ID is not configured".to_string())?;
+    let client_secret = credentials.client_secret.ok_or_else(|| "Dropbox client secret is not configured".to_string())?;
+    let refresh_token = credentials.refresh_token.ok_or_else(|| "Dropbox refresh token is not configured".to_string())?;
+    let grant = [("grant_type", "refresh_token"), ("refresh_token", refresh_token.as_str())];
+    let request = dropbox_token_request(&crate::browser::make_http_client(12)?, &client_id, &client_secret, &grant);
+    let value = oauth::json_reply(request, "Dropbox token refresh", "Dropbox token refresh response")?;
+    let access_token = oauth::text(&value["access_token"])
         .ok_or_else(|| "Dropbox token refresh did not return an access token".to_string())?;
-    let next_refresh_token = resolve_refresh_token(
-        Some(refresh_token),
-        trim_optional_nonempty_string(value["refresh_token"].as_str()),
-    );
-    let (account_email, account_name) = fetch_dropbox_account_details(&access_token).unwrap_or((
-        credentials.account_email.clone(),
-        credentials.account_name.clone(),
-    ));
-    let refreshed_at = current_unix_seconds();
+    let next_refresh_token = resolve_refresh_token(Some(refresh_token), oauth::text(&value["refresh_token"]));
+    let (account_email, account_name) =
+        fetch_dropbox_account_details(&access_token).unwrap_or((credentials.account_email, credentials.account_name));
+    let refreshed_at = current_unix_seconds().to_string();
     let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
     persist_optional_setting(&db, DROPBOX_ACCESS_TOKEN_SETTING, Some(&access_token))?;
-    persist_optional_setting(
-        &db,
-        DROPBOX_REFRESH_TOKEN_SETTING,
-        next_refresh_token.as_deref(),
-    )?;
+    persist_optional_setting(&db, DROPBOX_REFRESH_TOKEN_SETTING, next_refresh_token.as_deref())?;
     persist_optional_setting(&db, DROPBOX_ACCOUNT_EMAIL_SETTING, account_email.as_deref())?;
     persist_optional_setting(&db, DROPBOX_ACCOUNT_NAME_SETTING, account_name.as_deref())?;
-    persist_optional_setting(
-        &db,
-        DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING,
-        Some(&refreshed_at.to_string()),
-    )?;
+    persist_optional_setting(&db, DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING, Some(&refreshed_at))?;
     if load_i64_setting(&db, DROPBOX_CONNECTED_AT_SETTING).is_none() {
-        persist_optional_setting(
-            &db,
-            DROPBOX_CONNECTED_AT_SETTING,
-            Some(&refreshed_at.to_string()),
-        )?;
+        persist_optional_setting(&db, DROPBOX_CONNECTED_AT_SETTING, Some(&refreshed_at))?;
     }
     Ok(access_token)
 }
@@ -26170,10 +25080,7 @@ fn ensure_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
     Err("Dropbox is not connected yet. Connect it in Settings > Admin first.".to_string())
 }
 
-fn begin_dropbox_oauth_connect_internal(
-    db_arc: &Arc<Mutex<db::Db>>,
-    app: &AppHandle,
-) -> Result<DropboxOAuthStartResult, String> {
+fn begin_dropbox_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
     let credentials = load_dropbox_credentials(db_arc)?;
     let client_id = credentials
         .client_id
@@ -26181,416 +25088,40 @@ fn begin_dropbox_oauth_connect_internal(
     let client_secret = credentials
         .client_secret
         .ok_or_else(|| "Dropbox is not configured for this build yet. Add the Dropbox OAuth app client secret in Settings > Admin first.".to_string())?;
-    let existing_refresh_token = credentials.refresh_token.clone();
-    let redirect_port = 53682;
-    let redirect_uri = format!("http://127.0.0.1:{redirect_port}/oauth2callback");
-    let listener = TcpListener::bind(("127.0.0.1", redirect_port))
-        .map_err(|e| format!("Failed to start OAuth callback listener: {e}"))?;
-    let state = generate_oauth_pkce_verifier("no");
-
-    let mut auth_url = reqwest::Url::parse("https://www.dropbox.com/oauth2/authorize")
-        .map_err(|e| format!("Failed to build Dropbox auth URL: {e}"))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("token_access_type", "offline")
-        .append_pair("state", &state);
-    let auth_url_string = auth_url.to_string();
-    let started_at = current_unix_seconds();
-    let redirect_uri_for_thread = redirect_uri.clone();
-    let browser_open_error = open_url_in_system_browser(&auth_url_string).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_dropbox_oauth_flow_state(|_| {
-        Some(DropboxOAuthFlowState {
-            stage: "waiting-for-browser".to_string(),
-            auth_url: auth_url_string.clone(),
-            redirect_uri: redirect_uri.clone(),
-            started_at,
-            account_email: None,
-            account_name: None,
-            error: None,
-        })
-    });
-
-    let db_arc_thread = db_arc.clone();
-    let app_for_thread = app.clone();
-    std::thread::spawn(move || {
-        struct AppFocusGuard {
-            app: AppHandle,
+    let saved_refresh_token = credentials.refresh_token;
+    let state = oauth::random_verifier("no");
+    let sign_in = oauth::BrowserSignIn {
+        account: &oauth::DROPBOX,
+        company: "Dropbox",
+        connects: "account",
+        callback: "OAuth callback",
+        redirect_host: "127.0.0.1",
+        redirect_port: 53682,
+        authorize_url: "https://www.dropbox.com/oauth2/authorize".to_string(),
+        client_id: client_id.clone(),
+        params: vec![("token_access_type", "offline".to_string()), ("state", state.clone())],
+        state,
+        save: persist_optional_setting,
+    };
+    let token_request = move |client: &reqwest::blocking::Client, code: &str, redirect_uri: &str| {
+        let grant = [("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect_uri)];
+        dropbox_token_request(client, &client_id, &client_secret, &grant)
+    };
+    begin_browser_sign_in(db_arc, app, sign_in, token_request, move |tokens, access_token| {
+        let (account_email, account_name) = fetch_dropbox_account_details(&access_token).unwrap_or_default();
+        let connected_at = Some(current_unix_seconds().to_string());
+        oauth::SignedIn {
+            connected_to: account_name.as_ref().map_or("Dropbox".to_string(), |name| format!("Dropbox for {name}")),
+            shown: vec![("account_email", account_email.clone()), ("account_name", account_name.clone())],
+            settings: vec![
+                (DROPBOX_ACCESS_TOKEN_SETTING, Some(access_token)),
+                (DROPBOX_REFRESH_TOKEN_SETTING, resolve_refresh_token(saved_refresh_token, oauth::text(&tokens["refresh_token"]))),
+                (DROPBOX_ACCOUNT_EMAIL_SETTING, account_email),
+                (DROPBOX_ACCOUNT_NAME_SETTING, account_name),
+                (DROPBOX_CONNECTED_AT_SETTING, connected_at.clone()),
+                (DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING, connected_at),
+            ],
         }
-
-        impl Drop for AppFocusGuard {
-            fn drop(&mut self) {
-                focus_primary_app_window(&self.app);
-            }
-        }
-
-        let _focus_guard = AppFocusGuard {
-            app: app_for_thread.clone(),
-        };
-
-        update_dropbox_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "pending".to_string();
-                current
-            })
-        });
-
-        let (mut stream, _) = match listener.accept() {
-            Ok(parts) => parts,
-            Err(error) => {
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("OAuth callback listener failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let mut buffer = [0u8; 4096];
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(error) => {
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Failed to read OAuth callback: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-        let request_line = request.lines().next().unwrap_or("");
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-        let callback_url = match reqwest::Url::parse(&format!("http://127.0.0.1{path}")) {
-            Ok(url) => url,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not parse the Dropbox sign-in callback.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse OAuth callback URL: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let query_pairs = callback_url
-            .query_pairs()
-            .into_owned()
-            .collect::<HashMap<_, _>>();
-        if let Some(error) = query_pairs.get("error") {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "Dropbox returned an authorization error. GreenCube did not connect the account.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!("Dropbox authorization error: {error}"));
-                    current
-                })
-            });
-            return;
-        }
-
-        if query_pairs.get("state").map(String::as_str) != Some(state.as_str()) {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "GreenCube rejected the callback because the OAuth state did not match.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some("Dropbox OAuth state mismatch".to_string());
-                    current
-                })
-            });
-            return;
-        }
-
-        let Some(code) = query_pairs.get("code").cloned() else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "Dropbox did not return an authorization code to GreenCube.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Dropbox OAuth callback did not include a code".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not create the HTTP client needed to finish sign-in.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(error);
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let response = match client
-            .post("https://api.dropboxapi.com/oauth2/token")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("code", code.as_str()),
-                ("redirect_uri", redirect_uri_for_thread.as_str()),
-                ("client_id", client_id.as_str()),
-                ("client_secret", client_secret.as_str()),
-            ])
-            .send()
-        {
-            Ok(response) => response,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not exchange the Dropbox authorization code for tokens.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Dropbox token exchange failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let status = response.status();
-        let body = match response.text() {
-            Ok(body) => body,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not read the Dropbox token response.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to read Dropbox token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        if !status.is_success() {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "Dropbox rejected the token exchange. GreenCube did not save any credentials.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!(
-                        "Dropbox token exchange failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    current
-                })
-            });
-            return;
-        }
-
-        let value: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not parse the Dropbox token response.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse Dropbox token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let access_token = trim_optional_nonempty_string(value["access_token"].as_str());
-        let refresh_token = resolve_refresh_token(
-            existing_refresh_token.clone(),
-            trim_optional_nonempty_string(value["refresh_token"].as_str()),
-        );
-
-        let Some(access_token) = access_token else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "Dropbox did not return an access token to GreenCube.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Dropbox token response did not include an access token".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let (account_email, account_name) = match fetch_dropbox_account_details(&access_token) {
-            Ok(details) => details,
-            Err(_) => (None, None),
-        };
-        let connected_at = current_unix_seconds();
-        let db = match db_arc_thread.lock() {
-            Ok(db) => db,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube connected to Dropbox but could not save the credentials locally.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("DB lock error: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        if let Err(error) =
-            persist_optional_setting(&db, DROPBOX_ACCESS_TOKEN_SETTING, Some(&access_token))
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_REFRESH_TOKEN_SETTING,
-                        refresh_token.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_ACCOUNT_EMAIL_SETTING,
-                        account_email.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_ACCOUNT_NAME_SETTING,
-                        account_name.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_CONNECTED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-        {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "GreenCube finished Dropbox sign-in but failed while storing the credentials.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(error);
-                    current
-                })
-            });
-            return;
-        }
-
-        let success_detail = if let Some(account_name) = account_name.as_deref() {
-            format!("GreenCube connected successfully to Dropbox for {account_name}.")
-        } else {
-            "GreenCube connected successfully to Dropbox.".to_string()
-        };
-        write_provider_oauth_browser_response(&mut stream, "Dropbox", true, &success_detail);
-        update_dropbox_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "completed".to_string();
-                current.account_email = account_email.clone();
-                current.account_name = account_name.clone();
-                current.error = None;
-                current
-            })
-        });
-    });
-
-    Ok(DropboxOAuthStartResult {
-        auth_url: auth_url_string,
-        redirect_uri,
-        expires_in_seconds: 300,
-        browser_opened,
-        browser_open_error,
     })
 }
 
@@ -27194,34 +25725,6 @@ fn send_slack_message_internal(
     })
 }
 
-fn write_provider_oauth_browser_response(
-    stream: &mut std::net::TcpStream,
-    provider: &str,
-    ok: bool,
-    detail: &str,
-) {
-    let title = if ok {
-        format!("GreenCube {provider} connection complete")
-    } else {
-        format!("GreenCube {provider} connection failed")
-    };
-    let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body style=\"font-family:Segoe UI,Arial,sans-serif;padding:32px;background:#f5f1e8;color:#1e2a22;\"><h2 style=\"margin:0 0 12px;\">{title}</h2><p style=\"max-width:640px;line-height:1.5;\">{}</p><p style=\"margin-top:18px;color:#526056;\">You can close this tab and return to GreenCube.</p></body></html>",
-        detail
-    );
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    );
-    let _ = stream.write_all(response.as_bytes());
-    let _ = stream.flush();
-}
-
-fn write_oauth_browser_response(stream: &mut std::net::TcpStream, ok: bool, detail: &str) {
-    write_provider_oauth_browser_response(stream, "Google", ok, detail);
-}
-
 /// Schemes we hand to the OS. Deny-by-default is the point: this ends up at
 /// Windows' FileProtocolHandler, which will happily act on `file:` or a
 /// registered custom scheme, so only the ones we actually use are allowed.
@@ -27293,434 +25796,89 @@ fn focus_primary_app_window(app: &AppHandle) {
     }
 }
 
-fn begin_google_workspace_oauth_connect_internal(
+/// The browser sign-in shared by Google, Microsoft, Notion and Dropbox; the app comes back to the
+/// front when it ends, however it ends.
+fn begin_browser_sign_in(
     db_arc: &Arc<Mutex<db::Db>>,
     app: &AppHandle,
-) -> Result<GoogleWorkspaceOAuthStartResult, String> {
+    sign_in: oauth::BrowserSignIn,
+    token_request: impl FnOnce(&reqwest::blocking::Client, &str, &str) -> reqwest::blocking::RequestBuilder + Send + 'static,
+    signed_in: impl FnOnce(&serde_json::Value, String) -> oauth::SignedIn + Send + 'static,
+) -> Result<oauth::Started, String> {
+    let app = app.clone();
+    let after = move || focus_primary_app_window(&app);
+    oauth::start(sign_in, db_arc.clone(), open_url_in_system_browser, token_request, signed_in, after)
+}
+
+/// When a new access token runs out, half a minute early.
+fn token_expires_at(tokens: &serde_json::Value) -> Option<String> {
+    tokens["expires_in"].as_i64().map(|seconds| (current_unix_seconds() + seconds.max(60) - 30).to_string())
+}
+
+/// Google's two tokens are sealed; the rest is saved as it is.
+fn save_google_setting(db: &db::Db, key: &str, value: Option<&str>) -> Result<(), String> {
+    match key {
+        GOOGLE_ACCESS_TOKEN_SETTING | GOOGLE_REFRESH_TOKEN_SETTING => persist_google_token(db, key, value),
+        _ => persist_optional_setting(db, key, value),
+    }
+}
+
+fn begin_google_workspace_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
     let credentials = load_google_workspace_credentials(db_arc)?;
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Google client ID is not configured".to_string())?;
-    let client_secret = credentials.client_secret.clone();
-    let existing_refresh_token = credentials.refresh_token.clone();
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| format!("Failed to start OAuth callback listener: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Failed to read OAuth callback listener address: {e}"))?
-        .port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/oauth2callback");
-    let code_verifier = generate_google_pkce_verifier();
+    let client_id = credentials.client_id.ok_or_else(|| "Google client ID is not configured".to_string())?;
+    let client_secret = credentials.client_secret.filter(|secret| !secret.is_empty());
+    let saved_refresh_token = credentials.refresh_token;
+    let code_verifier = oauth::random_verifier("gc");
     let state = uuid::Uuid::new_v4().to_string();
-    let scopes = google_scopes().join(" ");
-
-    let mut auth_url = reqwest::Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
-        .map_err(|e| format!("Failed to build Google auth URL: {e}"))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("scope", &scopes)
-        .append_pair("access_type", "offline")
-        .append_pair("prompt", "consent")
-        .append_pair("state", &state)
-        .append_pair("code_challenge", &oauth_pkce_challenge(&code_verifier))
-        .append_pair("code_challenge_method", "S256");
-    let auth_url_string = auth_url.to_string();
-    let started_at = current_unix_seconds();
-    let redirect_uri_for_thread = redirect_uri.clone();
-    let browser_open_error = open_url_in_system_browser(&auth_url_string).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_google_oauth_flow_state(|_| {
-        Some(GoogleOAuthFlowState {
-            stage: "waiting-for-browser".to_string(),
-            auth_url: auth_url_string.clone(),
-            redirect_uri: redirect_uri.clone(),
-            started_at,
-            account_email: None,
-            error: None,
-        })
-    });
-
-    let db_arc_thread = db_arc.clone();
-    let app_for_thread = app.clone();
-    std::thread::spawn(move || {
-        struct AppFocusGuard {
-            app: AppHandle,
-        }
-
-        impl Drop for AppFocusGuard {
-            fn drop(&mut self) {
-                focus_primary_app_window(&self.app);
-            }
-        }
-
-        let _focus_guard = AppFocusGuard {
-            app: app_for_thread.clone(),
-        };
-
-        update_google_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "pending".to_string();
-                current
-            })
-        });
-
-        let (mut stream, _) = match listener.accept() {
-            Ok(parts) => parts,
-            Err(error) => {
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("OAuth callback listener failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let mut buffer = [0u8; 4096];
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(error) => {
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Failed to read OAuth callback: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-        let request_line = request.lines().next().unwrap_or("");
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-        let callback_url = match reqwest::Url::parse(&format!("http://127.0.0.1{path}")) {
-            Ok(url) => url,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not parse the Google sign-in callback.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse OAuth callback URL: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let query_pairs = callback_url
-            .query_pairs()
-            .into_owned()
-            .collect::<HashMap<_, _>>();
-        if let Some(error) = query_pairs.get("error") {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "Google returned an authorization error. GreenCube did not connect the account.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!("Google authorization error: {error}"));
-                    current
-                })
-            });
-            return;
-        }
-
-        if query_pairs.get("state").map(String::as_str) != Some(state.as_str()) {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "GreenCube rejected the callback because the OAuth state did not match.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some("Google OAuth state mismatch".to_string());
-                    current
-                })
-            });
-            return;
-        }
-
-        let Some(code) = query_pairs.get("code").cloned() else {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "Google did not return an authorization code to GreenCube.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Google OAuth callback did not include a code".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not create the HTTP client needed to finish sign-in.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(error);
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
+    let sign_in = oauth::BrowserSignIn {
+        account: &oauth::GOOGLE,
+        company: "Google",
+        connects: "account",
+        callback: "OAuth callback",
+        redirect_host: "127.0.0.1",
+        redirect_port: 0,
+        authorize_url: "https://accounts.google.com/o/oauth2/v2/auth".to_string(),
+        client_id: client_id.clone(),
+        params: vec![
+            ("scope", google_scopes().join(" ")),
+            ("access_type", "offline".to_string()),
+            ("prompt", "consent".to_string()),
+            ("state", state.clone()),
+            ("code_challenge", oauth::pkce_challenge(&code_verifier)),
+            ("code_challenge_method", "S256".to_string()),
+        ],
+        state,
+        save: save_google_setting,
+    };
+    let token_request = move |client: &reqwest::blocking::Client, code: &str, redirect_uri: &str| {
         let mut form = vec![
             ("client_id", client_id.as_str()),
-            ("code", code.as_str()),
+            ("code", code),
             ("code_verifier", code_verifier.as_str()),
             ("grant_type", "authorization_code"),
-            ("redirect_uri", redirect_uri_for_thread.as_str()),
+            ("redirect_uri", redirect_uri),
         ];
-        if let Some(secret) = client_secret.as_deref().filter(|value| !value.is_empty()) {
-            form.push(("client_secret", secret));
-        }
-
-        let response = match client
-            .post("https://oauth2.googleapis.com/token")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .form(&form)
-            .send()
-        {
-            Ok(response) => response,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not exchange the Google authorization code for tokens.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Google token exchange failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let status = response.status();
-        let body = match response.text() {
-            Ok(body) => body,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not read the Google token response.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to read Google token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        if !status.is_success() {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "Google rejected the token exchange. GreenCube did not save any credentials.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!(
-                        "Google token exchange failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    current
-                })
-            });
-            return;
-        }
-
-        let value: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not parse the Google token response.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse Google token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let access_token = value["access_token"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let refresh_token = value["refresh_token"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let refresh_token = resolve_refresh_token(existing_refresh_token.clone(), refresh_token);
-        let expires_at = value["expires_in"]
-            .as_i64()
-            .map(|seconds| current_unix_seconds() + seconds.max(60) - 30);
-
-        let Some(access_token) = access_token else {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "Google did not return an access token to GreenCube.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Google token response did not include an access token".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
+        form.extend(client_secret.as_deref().map(|secret| ("client_secret", secret)));
+        client.post("https://oauth2.googleapis.com/token").form(&form)
+    };
+    begin_browser_sign_in(db_arc, app, sign_in, token_request, move |tokens, access_token| {
+        let expires_at = token_expires_at(tokens);
         let account_email = fetch_google_account_email(&access_token);
-        let connected_at = current_unix_seconds();
-        let db = match db_arc_thread.lock() {
-            Ok(db) => db,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube connected to Google but could not save the credentials locally.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("DB lock error: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        if let Err(error) =
-            persist_google_token(&db, GOOGLE_ACCESS_TOKEN_SETTING, Some(&access_token))
-                .and_then(|_| {
-                    persist_google_token(
-                        &db,
-                        GOOGLE_REFRESH_TOKEN_SETTING,
-                        refresh_token.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    // Which permissions the person granted: reading mail needs its own.
-                    persist_optional_setting(&db, GOOGLE_GRANTED_SCOPES_SETTING, value["scope"].as_str())
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        GOOGLE_ACCESS_TOKEN_EXPIRES_AT_SETTING,
-                        expires_at.map(|value| value.to_string()).as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        GOOGLE_ACCOUNT_EMAIL_SETTING,
-                        account_email.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        GOOGLE_CONNECTED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        GOOGLE_LAST_TOKEN_REFRESHED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-        {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "GreenCube finished Google sign-in but failed while storing the credentials.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(error);
-                    current
-                })
-            });
-            return;
+        let connected_at = Some(current_unix_seconds().to_string());
+        oauth::SignedIn {
+            connected_to: account_email.clone().unwrap_or_else(|| "Google".to_string()),
+            shown: vec![("account_email", account_email.clone())],
+            settings: vec![
+                (GOOGLE_ACCESS_TOKEN_SETTING, Some(access_token)),
+                (GOOGLE_REFRESH_TOKEN_SETTING, resolve_refresh_token(saved_refresh_token, oauth::text(&tokens["refresh_token"]))),
+                // Which permissions the person granted: reading mail needs its own.
+                (GOOGLE_GRANTED_SCOPES_SETTING, tokens["scope"].as_str().map(str::to_string)),
+                (GOOGLE_ACCESS_TOKEN_EXPIRES_AT_SETTING, expires_at),
+                (GOOGLE_ACCOUNT_EMAIL_SETTING, account_email),
+                (GOOGLE_CONNECTED_AT_SETTING, connected_at.clone()),
+                (GOOGLE_LAST_TOKEN_REFRESHED_AT_SETTING, connected_at),
+            ],
         }
-
-        let success_detail = if let Some(email) = account_email.as_deref() {
-            format!("GreenCube connected successfully to {email}.")
-        } else {
-            "GreenCube connected successfully to Google.".to_string()
-        };
-        write_oauth_browser_response(&mut stream, true, &success_detail);
-        update_google_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "completed".to_string();
-                current.account_email = account_email.clone();
-                current.error = None;
-                current
-            })
-        });
-    });
-
-    Ok(GoogleWorkspaceOAuthStartResult {
-        auth_url: auth_url_string,
-        redirect_uri,
-        expires_in_seconds: 300,
-        browser_opened,
-        browser_open_error,
     })
 }
 
@@ -28530,599 +26688,111 @@ fn microsoft_365_graph_base_url(path: &str) -> Result<reqwest::Url, String> {
         .map_err(|e| format!("Failed to build Microsoft Graph URL: {e}"))
 }
 
-fn begin_microsoft_365_oauth_connect_internal(
-    db_arc: &Arc<Mutex<db::Db>>,
-    app: &AppHandle,
-) -> Result<Microsoft365OAuthStartResult, String> {
+fn begin_microsoft_365_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
     let credentials = load_microsoft_365_credentials(db_arc)?;
-    let tenant_id = credentials
-        .tenant_id
-        .clone()
-        .unwrap_or_else(|| "common".to_string());
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
-    let client_secret = credentials.client_secret.clone();
-    let existing_refresh_token = credentials.refresh_token.clone();
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| format!("Failed to start Microsoft 365 OAuth callback listener: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Failed to read Microsoft 365 OAuth callback listener address: {e}"))?
-        .port();
-    // "localhost", not "127.0.0.1". Microsoft rejects a loopback redirect by IP
-    // with "the provided value for the input parameter 'redirect_uri' is not
-    // valid" (seen signing in, 2026-09-20), because Entra only waives the port
-    // match for a redirect registered as http://localhost. Google is the
-    // opposite and documents 127.0.0.1, so the two flows differ here on
-    // purpose. The app registration needs http://localhost/oauth2callback under
-    // "Mobile and desktop applications"; the port is then ignored.
-    let redirect_uri = format!("http://localhost:{port}/oauth2callback");
-    let code_verifier = generate_microsoft_365_pkce_verifier();
+    let tenant_id = credentials.tenant_id.unwrap_or_else(|| "common".to_string());
+    let client_id = credentials.client_id.ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
+    let client_secret = credentials.client_secret;
+    let saved_refresh_token = credentials.refresh_token;
+    let authority = microsoft_365_authority_base(Some(&tenant_id));
+    let code_verifier = oauth::random_verifier("ms");
     let state = uuid::Uuid::new_v4().to_string();
     let scopes = microsoft_365_scopes().join(" ");
-
-    let mut auth_url = reqwest::Url::parse(&format!(
-        "{}/authorize",
-        microsoft_365_authority_base(Some(&tenant_id))
-    ))
-    .map_err(|e| format!("Failed to build Microsoft 365 auth URL: {e}"))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("response_mode", "query")
-        .append_pair("scope", &scopes)
-        .append_pair("prompt", "select_account")
-        .append_pair("state", &state)
-        .append_pair("code_challenge", &oauth_pkce_challenge(&code_verifier))
-        .append_pair("code_challenge_method", "S256");
-    let auth_url_string = auth_url.to_string();
-    let started_at = current_unix_seconds();
-    let redirect_uri_for_thread = redirect_uri.clone();
-    let browser_open_error = open_url_in_system_browser(&auth_url_string).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_microsoft_365_oauth_flow_state(|_| {
-        Some(Microsoft365OAuthFlowState {
-            stage: "waiting-for-browser".to_string(),
-            auth_url: auth_url_string.clone(),
-            redirect_uri: redirect_uri.clone(),
-            started_at,
-            account_email: None,
-            error: None,
-        })
-    });
-
-    let db_arc_thread = db_arc.clone();
-    let app_for_thread = app.clone();
-    std::thread::spawn(move || {
-        struct AppFocusGuard {
-            app: AppHandle,
-        }
-
-        impl Drop for AppFocusGuard {
-            fn drop(&mut self) {
-                focus_primary_app_window(&self.app);
-            }
-        }
-
-        let _focus_guard = AppFocusGuard {
-            app: app_for_thread.clone(),
-        };
-
-        update_microsoft_365_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "pending".to_string();
-                current
-            })
-        });
-
-        let (mut stream, _) = match listener.accept() {
-            Ok(parts) => parts,
-            Err(error) => {
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Microsoft 365 OAuth callback listener failed: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let mut buffer = [0u8; 4096];
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(error) => {
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Failed to read Microsoft 365 OAuth callback: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-        let request_line = request.lines().next().unwrap_or("");
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-        let callback_url = match reqwest::Url::parse(&format!("http://127.0.0.1{path}")) {
-            Ok(url) => url,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not parse the Microsoft 365 sign-in callback.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Failed to parse Microsoft 365 OAuth callback URL: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let query_pairs = callback_url
-            .query_pairs()
-            .into_owned()
-            .collect::<HashMap<_, _>>();
-        if let Some(error) = query_pairs.get("error") {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "Microsoft returned an authorization error. GreenCube did not connect the account.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!("Microsoft 365 authorization error: {error}"));
-                    current
-                })
-            });
-            return;
-        }
-
-        if query_pairs.get("state").map(String::as_str) != Some(state.as_str()) {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "GreenCube rejected the callback because the OAuth state did not match.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some("Microsoft 365 OAuth state mismatch".to_string());
-                    current
-                })
-            });
-            return;
-        }
-
-        let Some(code) = query_pairs.get("code").cloned() else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "Microsoft did not return an authorization code to GreenCube.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Microsoft 365 OAuth callback did not include a code".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not create the HTTP client needed to finish sign-in.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(error);
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
+    let sign_in = oauth::BrowserSignIn {
+        account: &oauth::MICROSOFT_365,
+        company: "Microsoft",
+        connects: "account",
+        callback: "Microsoft 365 OAuth callback",
+        // "localhost", not "127.0.0.1". Microsoft rejects a loopback redirect by IP
+        // with "the provided value for the input parameter 'redirect_uri' is not
+        // valid" (seen signing in, 2026-09-20), because Entra only waives the port
+        // match for a redirect registered as http://localhost. Google is the
+        // opposite and documents 127.0.0.1, so the two flows differ here on
+        // purpose. The app registration needs http://localhost/oauth2callback under
+        // "Mobile and desktop applications"; the port is then ignored.
+        redirect_host: "localhost",
+        redirect_port: 0,
+        authorize_url: format!("{authority}/authorize"),
+        client_id: client_id.clone(),
+        params: vec![
+            ("response_mode", "query".to_string()),
+            ("scope", scopes.clone()),
+            ("prompt", "select_account".to_string()),
+            ("state", state.clone()),
+            ("code_challenge", oauth::pkce_challenge(&code_verifier)),
+            ("code_challenge_method", "S256".to_string()),
+        ],
+        state,
+        save: persist_optional_setting,
+    };
+    let (form_client_id, form_secret) = (client_id.clone(), client_secret.clone().filter(|secret| !secret.is_empty()));
+    let token_request = move |client: &reqwest::blocking::Client, code: &str, redirect_uri: &str| {
         let mut form = vec![
-            ("client_id", client_id.as_str()),
-            ("code", code.as_str()),
+            ("client_id", form_client_id.as_str()),
+            ("code", code),
             ("code_verifier", code_verifier.as_str()),
             ("grant_type", "authorization_code"),
-            ("redirect_uri", redirect_uri_for_thread.as_str()),
+            ("redirect_uri", redirect_uri),
             ("scope", scopes.as_str()),
         ];
-        if let Some(secret) = client_secret.as_deref().filter(|value| !value.is_empty()) {
-            form.push(("client_secret", secret));
-        }
-
-        let response = match client
-            .post(format!(
-                "{}/token",
-                microsoft_365_authority_base(Some(&tenant_id))
-            ))
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .form(&form)
-            .send()
-        {
-            Ok(response) => response,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not exchange the Microsoft 365 authorization code for tokens.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Microsoft 365 token exchange failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let status = response.status();
-        let body = match response.text() {
-            Ok(body) => body,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not read the Microsoft 365 token response.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Failed to read Microsoft 365 token response: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        if !status.is_success() {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "Microsoft rejected the token exchange. GreenCube did not save any credentials.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!(
-                        "Microsoft 365 token exchange failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    current
-                })
-            });
-            return;
-        }
-
-        let value: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not parse the Microsoft 365 token response.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Failed to parse Microsoft 365 token response: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let access_token = value["access_token"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let refresh_token = value["refresh_token"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let refresh_token = resolve_refresh_token(existing_refresh_token.clone(), refresh_token);
-        let expires_at = value["expires_in"]
-            .as_i64()
-            .map(|seconds| current_unix_seconds() + seconds.max(60) - 30);
-
-        let Some(access_token) = access_token else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "Microsoft did not return an access token to GreenCube.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(
-                        "Microsoft 365 token response did not include an access token".to_string(),
-                    );
-                    current
-                })
-            });
-            return;
-        };
-
+        form.extend(form_secret.as_deref().map(|secret| ("client_secret", secret)));
+        client.post(format!("{authority}/token")).form(&form)
+    };
+    begin_browser_sign_in(db_arc, app, sign_in, token_request, move |tokens, access_token| {
+        let expires_at = token_expires_at(tokens);
         let account_email = fetch_microsoft_365_account_email(&access_token);
-        let connected_at = current_unix_seconds();
-        let db = match db_arc_thread.lock() {
-            Ok(db) => db,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube connected to Microsoft 365 but could not save the credentials locally.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("DB lock error: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        if let Err(error) =
-            persist_optional_setting(&db, MICROSOFT_365_TENANT_ID_SETTING, Some(&tenant_id))
-                .and_then(|_| {
-                    persist_optional_setting(&db, MICROSOFT_365_CLIENT_ID_SETTING, Some(&client_id))
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_CLIENT_SECRET_SETTING,
-                        client_secret.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_ACCESS_TOKEN_SETTING,
-                        Some(&access_token),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_REFRESH_TOKEN_SETTING,
-                        refresh_token.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING,
-                        expires_at.map(|value| value.to_string()).as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_ACCOUNT_EMAIL_SETTING,
-                        account_email.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_CONNECTED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-        {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "GreenCube finished Microsoft 365 sign-in but failed while storing the credentials.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(error);
-                    current
-                })
-            });
-            return;
+        let connected_at = Some(current_unix_seconds().to_string());
+        oauth::SignedIn {
+            connected_to: account_email.clone().unwrap_or_else(|| "Microsoft 365".to_string()),
+            shown: vec![("account_email", account_email.clone())],
+            settings: vec![
+                (MICROSOFT_365_TENANT_ID_SETTING, Some(tenant_id)),
+                (MICROSOFT_365_CLIENT_ID_SETTING, Some(client_id)),
+                (MICROSOFT_365_CLIENT_SECRET_SETTING, client_secret),
+                (MICROSOFT_365_ACCESS_TOKEN_SETTING, Some(access_token)),
+                (MICROSOFT_365_REFRESH_TOKEN_SETTING, resolve_refresh_token(saved_refresh_token, oauth::text(&tokens["refresh_token"]))),
+                (MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING, expires_at),
+                (MICROSOFT_365_ACCOUNT_EMAIL_SETTING, account_email),
+                (MICROSOFT_365_CONNECTED_AT_SETTING, connected_at.clone()),
+                (MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING, connected_at),
+            ],
         }
-
-        let success_detail = if let Some(email) = account_email.as_deref() {
-            format!("GreenCube connected successfully to {email}.")
-        } else {
-            "GreenCube connected successfully to Microsoft 365.".to_string()
-        };
-        write_provider_oauth_browser_response(&mut stream, "Microsoft 365", true, &success_detail);
-        update_microsoft_365_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "completed".to_string();
-                current.account_email = account_email.clone();
-                current.error = None;
-                current
-            })
-        });
-    });
-
-    Ok(Microsoft365OAuthStartResult {
-        auth_url: auth_url_string,
-        redirect_uri,
-        expires_in_seconds: 300,
-        browser_opened,
-        browser_open_error,
     })
 }
 
 fn refresh_microsoft_365_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
     let credentials = load_microsoft_365_credentials(db_arc)?;
-    let tenant_id = credentials
-        .tenant_id
-        .clone()
-        .unwrap_or_else(|| "common".to_string());
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
-    let refresh_token = credentials
-        .refresh_token
-        .clone()
-        .ok_or_else(|| "Microsoft 365 refresh token is not configured".to_string())?;
-    let client = crate::browser::make_http_client(12)?;
+    let authority = microsoft_365_authority_base(credentials.tenant_id.as_deref());
+    let client_id = credentials.client_id.ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
+    let refresh_token =
+        credentials.refresh_token.ok_or_else(|| "Microsoft 365 refresh token is not configured".to_string())?;
+    let client_secret = trim_optional_nonempty_string(credentials.client_secret.as_deref());
     let scopes = microsoft_365_scopes().join(" ");
-
     let mut form = vec![
         ("client_id", client_id.as_str()),
         ("refresh_token", refresh_token.as_str()),
         ("grant_type", "refresh_token"),
         ("scope", scopes.as_str()),
     ];
-    if let Some(secret) = credentials
-        .client_secret
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        form.push(("client_secret", secret));
-    }
-
-    let response = client
-        .post(format!(
-            "{}/token",
-            microsoft_365_authority_base(Some(&tenant_id))
-        ))
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .form(&form)
-        .send()
-        .map_err(|e| format!("Microsoft 365 token refresh failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Microsoft 365 token response: {e}"))?;
-
-    if !status.is_success() {
-        return Err(format!(
-            "Microsoft 365 token refresh failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Microsoft 365 token response: {e}"))?;
-    let access_token = value["access_token"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Microsoft 365 token response did not include an access token".to_string())?
-        .to_string();
-    let next_refresh_token = value["refresh_token"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    let next_refresh_token =
-        resolve_refresh_token(credentials.refresh_token.clone(), next_refresh_token);
-    let expires_in = value["expires_in"].as_i64().unwrap_or(3600).max(60);
-    let expires_at = current_unix_seconds() + expires_in - 30;
+    form.extend(client_secret.as_deref().map(|secret| ("client_secret", secret)));
+    let request = crate::browser::make_http_client(12)?.post(format!("{authority}/token")).form(&form);
+    let value = oauth::json_reply(request, "Microsoft 365 token refresh", "Microsoft 365 token response")?;
+    let access_token = oauth::text(&value["access_token"])
+        .ok_or_else(|| "Microsoft 365 token response did not include an access token".to_string())?;
+    let next_refresh_token = resolve_refresh_token(Some(refresh_token), oauth::text(&value["refresh_token"]));
     let refreshed_at = current_unix_seconds();
-    let account_email = credentials
-        .account_email
-        .clone()
-        .or_else(|| fetch_microsoft_365_account_email(&access_token));
-
+    let expires_at = refreshed_at + value["expires_in"].as_i64().unwrap_or(3600).max(60) - 30;
+    let refreshed_at = refreshed_at.to_string();
+    let account_email = credentials.account_email.or_else(|| fetch_microsoft_365_account_email(&access_token));
     let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
     persist_optional_setting(&db, MICROSOFT_365_ACCESS_TOKEN_SETTING, Some(&access_token))?;
-    persist_optional_setting(
-        &db,
-        MICROSOFT_365_REFRESH_TOKEN_SETTING,
-        next_refresh_token.as_deref(),
-    )?;
-    persist_optional_setting(
-        &db,
-        MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING,
-        Some(&expires_at.to_string()),
-    )?;
-    persist_optional_setting(
-        &db,
-        MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING,
-        Some(&refreshed_at.to_string()),
-    )?;
-    persist_optional_setting(
-        &db,
-        MICROSOFT_365_ACCOUNT_EMAIL_SETTING,
-        account_email.as_deref(),
-    )?;
+    persist_optional_setting(&db, MICROSOFT_365_REFRESH_TOKEN_SETTING, next_refresh_token.as_deref())?;
+    persist_optional_setting(&db, MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING, Some(&expires_at.to_string()))?;
+    persist_optional_setting(&db, MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING, Some(&refreshed_at))?;
+    persist_optional_setting(&db, MICROSOFT_365_ACCOUNT_EMAIL_SETTING, account_email.as_deref())?;
     if credentials.connected_at.is_none() {
-        persist_optional_setting(
-            &db,
-            MICROSOFT_365_CONNECTED_AT_SETTING,
-            Some(&refreshed_at.to_string()),
-        )?;
+        persist_optional_setting(&db, MICROSOFT_365_CONNECTED_AT_SETTING, Some(&refreshed_at))?;
     }
-
     Ok(access_token)
 }
 
@@ -39650,202 +37320,6 @@ fn extract_leading_person_name(value: &str) -> Option<String> {
         None
     } else {
         Some(tokens.join(" "))
-    }
-}
-
-fn update_microsoft_365_oauth_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<Microsoft365OAuthFlowState>) -> Option<Microsoft365OAuthFlowState>,
-{
-    if let Ok(mut guard) = microsoft_365_oauth_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_microsoft_365_oauth_flow_status() -> Microsoft365OAuthFlowStatus {
-    let Ok(guard) = microsoft_365_oauth_flow().lock() else {
-        return Microsoft365OAuthFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            error: Some("Microsoft 365 OAuth flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        Microsoft365OAuthFlowStatus {
-            active: matches!(flow.stage.as_str(), "pending" | "waiting-for-browser"),
-            stage: flow.stage.clone(),
-            auth_url: Some(flow.auth_url.clone()),
-            redirect_uri: Some(flow.redirect_uri.clone()),
-            account_email: flow.account_email.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        Microsoft365OAuthFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
-fn update_notion_oauth_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<NotionOAuthFlowState>) -> Option<NotionOAuthFlowState>,
-{
-    if let Ok(mut guard) = notion_oauth_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_notion_oauth_flow_status() -> NotionOAuthFlowStatus {
-    let Ok(guard) = notion_oauth_flow().lock() else {
-        return NotionOAuthFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_name: None,
-            workspace_name: None,
-            error: Some("Notion OAuth flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        NotionOAuthFlowStatus {
-            active: matches!(flow.stage.as_str(), "pending" | "waiting-for-browser"),
-            stage: flow.stage.clone(),
-            auth_url: Some(flow.auth_url.clone()),
-            redirect_uri: Some(flow.redirect_uri.clone()),
-            account_name: flow.account_name.clone(),
-            workspace_name: flow.workspace_name.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        NotionOAuthFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_name: None,
-            workspace_name: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
-fn update_dropbox_oauth_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<DropboxOAuthFlowState>) -> Option<DropboxOAuthFlowState>,
-{
-    if let Ok(mut guard) = dropbox_oauth_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_dropbox_oauth_flow_status() -> DropboxOAuthFlowStatus {
-    let Ok(guard) = dropbox_oauth_flow().lock() else {
-        return DropboxOAuthFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            account_name: None,
-            error: Some("Dropbox OAuth flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        DropboxOAuthFlowStatus {
-            active: matches!(flow.stage.as_str(), "pending" | "waiting-for-browser"),
-            stage: flow.stage.clone(),
-            auth_url: Some(flow.auth_url.clone()),
-            redirect_uri: Some(flow.redirect_uri.clone()),
-            account_email: flow.account_email.clone(),
-            account_name: flow.account_name.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        DropboxOAuthFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            account_name: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
-fn update_github_device_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<GitHubDeviceFlowState>) -> Option<GitHubDeviceFlowState>,
-{
-    if let Ok(mut guard) = github_device_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_github_device_flow_status() -> GitHubDeviceFlowStatus {
-    let Ok(guard) = github_device_flow().lock() else {
-        return GitHubDeviceFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            verification_uri: None,
-            user_code: None,
-            auth_url: None,
-            account_login: None,
-            error: Some("GitHub device flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        GitHubDeviceFlowStatus {
-            active: matches!(
-                flow.stage.as_str(),
-                "pending" | "waiting-for-browser" | "waiting-for-approval" | "polling"
-            ),
-            stage: flow.stage.clone(),
-            verification_uri: Some(flow.verification_uri.clone()),
-            user_code: Some(flow.user_code.clone()),
-            auth_url: Some(flow.auth_url.clone()),
-            account_login: flow.account_login.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        GitHubDeviceFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            verification_uri: None,
-            user_code: None,
-            auth_url: None,
-            account_login: None,
-            error: None,
-            started_at: None,
-        }
     }
 }
 
@@ -55052,7 +52526,7 @@ pub fn clear_app_integration_owner_setup(
 pub fn begin_google_workspace_oauth_connect(
     state: State<AppState>,
     app: AppHandle,
-) -> Result<GoogleWorkspaceOAuthStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_google_workspace_oauth_connect_internal(&state.db, &app)
 }
 
@@ -55060,7 +52534,7 @@ pub fn begin_google_workspace_oauth_connect(
 pub fn begin_microsoft_365_oauth_connect(
     state: State<AppState>,
     app: AppHandle,
-) -> Result<Microsoft365OAuthStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_microsoft_365_oauth_connect_internal(&state.db, &app)
 }
 
@@ -55068,7 +52542,7 @@ pub fn begin_microsoft_365_oauth_connect(
 pub fn begin_notion_oauth_connect(
     state: State<AppState>,
     app: AppHandle,
-) -> Result<NotionOAuthStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_notion_oauth_connect_internal(&state.db, &app)
 }
 
@@ -55076,70 +52550,65 @@ pub fn begin_notion_oauth_connect(
 pub fn begin_dropbox_oauth_connect(
     state: State<AppState>,
     app: AppHandle,
-) -> Result<DropboxOAuthStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_dropbox_oauth_connect_internal(&state.db, &app)
 }
 
 #[tauri::command]
 pub fn begin_github_device_connect(
     state: State<AppState>,
-) -> Result<GitHubDeviceFlowStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_github_device_connect_internal(&state.db)
 }
 
 #[tauri::command]
-pub fn get_google_workspace_oauth_status() -> GoogleWorkspaceOAuthFlowStatus {
-    current_google_oauth_flow_status()
+pub fn get_google_workspace_oauth_status() -> oauth::Status {
+    oauth::status(&oauth::GOOGLE)
 }
 
 #[tauri::command]
-pub fn get_microsoft_365_oauth_status() -> Microsoft365OAuthFlowStatus {
-    current_microsoft_365_oauth_flow_status()
+pub fn get_microsoft_365_oauth_status() -> oauth::Status {
+    oauth::status(&oauth::MICROSOFT_365)
 }
 
 #[tauri::command]
-pub fn get_notion_oauth_status() -> NotionOAuthFlowStatus {
-    current_notion_oauth_flow_status()
+pub fn get_notion_oauth_status() -> oauth::Status {
+    oauth::status(&oauth::NOTION)
 }
 
 #[tauri::command]
-pub fn get_dropbox_oauth_status() -> DropboxOAuthFlowStatus {
-    current_dropbox_oauth_flow_status()
+pub fn get_dropbox_oauth_status() -> oauth::Status {
+    oauth::status(&oauth::DROPBOX)
 }
 
 #[tauri::command]
-pub fn get_github_device_flow_status() -> GitHubDeviceFlowStatus {
-    current_github_device_flow_status()
+pub fn get_github_device_flow_status() -> oauth::Status {
+    oauth::status(&oauth::GITHUB)
 }
 
 #[tauri::command]
-pub fn clear_google_workspace_oauth_status() -> GoogleWorkspaceOAuthFlowStatus {
-    update_google_oauth_flow_state(|_| None);
-    current_google_oauth_flow_status()
+pub fn clear_google_workspace_oauth_status() -> oauth::Status {
+    oauth::clear(&oauth::GOOGLE)
 }
 
 #[tauri::command]
-pub fn clear_microsoft_365_oauth_status() -> Microsoft365OAuthFlowStatus {
-    update_microsoft_365_oauth_flow_state(|_| None);
-    current_microsoft_365_oauth_flow_status()
+pub fn clear_microsoft_365_oauth_status() -> oauth::Status {
+    oauth::clear(&oauth::MICROSOFT_365)
 }
 
 #[tauri::command]
-pub fn clear_notion_oauth_status() -> NotionOAuthFlowStatus {
-    update_notion_oauth_flow_state(|_| None);
-    current_notion_oauth_flow_status()
+pub fn clear_notion_oauth_status() -> oauth::Status {
+    oauth::clear(&oauth::NOTION)
 }
 
 #[tauri::command]
-pub fn clear_dropbox_oauth_status() -> DropboxOAuthFlowStatus {
-    update_dropbox_oauth_flow_state(|_| None);
-    current_dropbox_oauth_flow_status()
+pub fn clear_dropbox_oauth_status() -> oauth::Status {
+    oauth::clear(&oauth::DROPBOX)
 }
 
 #[tauri::command]
-pub fn clear_github_device_flow_status() -> GitHubDeviceFlowStatus {
-    update_github_device_flow_state(|_| None);
-    current_github_device_flow_status()
+pub fn clear_github_device_flow_status() -> oauth::Status {
+    oauth::clear(&oauth::GITHUB)
 }
 
 #[tauri::command]
@@ -75113,7 +72582,6 @@ summarise my inbox"));
     use super::max_continue_rounds;
     use super::merge_artifact_update;
     use super::needs_model_reload;
-    use super::oauth_pkce_challenge;
     use super::on_demand_gate_text;
     use super::output_is_repetition_looping;
     use super::without_repeated_tail;
@@ -75176,7 +72644,7 @@ summarise my inbox"));
         extract_slack_channel_reference, extract_slack_message_body,
         fallback_email_subject_and_body_from_model_or_prompt,
         fetched_sources_have_sufficient_quality, firecrawl_failure_reason, format_usd_price,
-        generate_google_pkce_verifier, google_places_included_type_for_query,
+        google_places_included_type_for_query,
         google_token_error_code, independent_fetched_source_count, integration_owner_setting_key,
         is_clean_abstain_answer, live_lookup_requires_verified_answer,
         looks_like_auto_web_lookup_request, looks_like_calendar_create_request,
@@ -81869,7 +79337,7 @@ SpaceX scrubs first launch attempt of its Starship Version 3 rocket.
     #[test]
     fn the_pkce_challenge_hides_the_verifier() {
         let verifier = "gc-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
-        let challenge = oauth_pkce_challenge(verifier);
+        let challenge = crate::oauth::pkce_challenge(verifier);
 
         assert_ne!(challenge, verifier);
         assert!(!challenge.contains(verifier));
@@ -81878,15 +79346,15 @@ SpaceX scrubs first launch attempt of its Starship Version 3 rocket.
         assert_eq!(challenge.len(), 43);
         assert!(!challenge.contains('+') && !challenge.contains('/') && !challenge.contains('='));
         // Same verifier, same challenge — the provider recomputes it later.
-        assert_eq!(challenge, oauth_pkce_challenge(verifier));
-        assert_ne!(challenge, oauth_pkce_challenge("ms-a-different-verifier"));
+        assert_eq!(challenge, crate::oauth::pkce_challenge(verifier));
+        assert_ne!(challenge, crate::oauth::pkce_challenge("ms-a-different-verifier"));
     }
 
     /// The known-answer pair from RFC 7636, appendix B.
     #[test]
     fn the_pkce_challenge_matches_the_rfc_example() {
         assert_eq!(
-            oauth_pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            crate::oauth::pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
     }
@@ -85487,7 +82955,7 @@ summarise this");
 
     #[test]
     fn google_pkce_verifier_has_desktop_safe_length() {
-        let verifier = generate_google_pkce_verifier();
+        let verifier = crate::oauth::random_verifier("gc");
         assert!(verifier.len() >= 43);
         assert!(verifier.len() <= 128);
     }
