@@ -170,7 +170,8 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
         <span className="w-[90px]" />
       </div>
 
-      <div key={view} className="relative z-[2] flex min-h-0 flex-1 animate-fade-up items-center justify-center overflow-y-auto px-10 pb-[70px]">
+      {/* safe: a page taller than the window starts at its top, instead of losing its title above it. */}
+      <div key={view} className="relative z-[2] flex min-h-0 flex-1 animate-fade-up [align-items:safe_center] justify-center overflow-y-auto px-10 pb-[70px]">
         {!hardware || !engine || !best ? (
           <div className="flex flex-col items-center gap-3 text-[13.5px] text-ink-soft">
             <TurtleMood mood="calm" width={120} />

@@ -1978,7 +1978,7 @@ ${payload.notes}` : text);
 
   if (!projectFolder) {
     return (
-      <div className="no-scrollbar flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto bg-[var(--cream)] px-6 py-10">
+      <div className="no-scrollbar flex h-full min-h-0 flex-col items-center [justify-content:safe_center] overflow-y-auto bg-[var(--cream)] px-6 py-10">
         <div className="w-full max-w-[520px]">
           <h1 className="text-center text-[32px] text-ink" style={{ fontFamily: "var(--serif)", fontWeight: 400, letterSpacing: "-0.01em" }}>
             {t("Open a project")}
