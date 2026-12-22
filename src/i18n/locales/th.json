@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "เพิ่มโฟลเดอร์ของไฟล์ .gguf นั้นแล้ว โมเดลของคุณอยู่ในรายการด้านบน",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "เพิ่มไฟล์ .gguf นั้นไม่ได้ ไม่มีอะไรเปลี่ยนแปลง ลองอีกครั้ง",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "ค้นหาในโฟลเดอร์นั้นแล้ว โมเดล .gguf ที่ใช้ได้อยู่ในรายการของคุณแล้ว",
-  "Add a folder…": "เพิ่มโฟลเดอร์…"
+  "Add a folder…": "เพิ่มโฟลเดอร์…",
+  "Download interrupted. Your current model was kept.": "การดาวน์โหลดหยุดกลางคัน โมเดลปัจจุบันของคุณยังอยู่",
+  "{engine} suits this PC better": "{engine} เหมาะกับพีซีเครื่องนี้มากกว่า",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "ขนาดดาวน์โหลด {size} เมื่อพร้อมแล้ว {old} จะถูกลบเพื่อประหยัดพื้นที่",
+  "Keep {engine}": "ใช้ {engine} ต่อ",
+  "Switch": "เปลี่ยน",
+  "Upgrading to {engine}…": "กำลังเปลี่ยนเป็น {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "กำลังติดตั้งเอนจินที่เร็วและฉลาดกว่า ({size}) แชตต่อได้เลย เราจะเปลี่ยนให้อัตโนมัติและลบไฟล์เก่าหลังตรวจสอบเสร็จ",
+  "Upgraded to {engine}": "เปลี่ยนเป็น {engine} แล้ว",
+  "Your new engine is active and the old file was cleaned up to save space.": "เอนจินใหม่ทำงานแล้ว และลบไฟล์เก่าเพื่อประหยัดพื้นที่แล้ว",
+  "Model upgrade paused": "หยุดการอัปเกรดโมเดลชั่วคราว",
+  "Could not finish downloading. Your current engine is untouched.": "ดาวน์โหลดไม่สำเร็จ เอนจินปัจจุบันของคุณไม่เปลี่ยนแปลง",
+  "Right answer": "คำตอบที่ถูกต้อง",
+  "Right!": "ถูกต้อง!",
+  "Not quite.": "ยังไม่ถูกทั้งหมด",
+  "{right} of {total} right": "ถูก {right} จาก {total} ข้อ",
+  "{answered} of {total} answered": "ตอบแล้ว {answered} จาก {total} ข้อ"
 }

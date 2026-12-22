@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "Теку з цим файлом .gguf додано. Ваша модель тепер у списку вище.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "Не вдалося додати цей файл .gguf. Нічого не змінилося. Спробуйте ще раз.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Теку перевірено. Сумісні моделі .gguf тепер у вашому списку.",
-  "Add a folder…": "Додати теку…"
+  "Add a folder…": "Додати теку…",
+  "Download interrupted. Your current model was kept.": "Завантаження перервано. Поточну модель збережено.",
+  "{engine} suits this PC better": "{engine} краще підходить цьому ПК",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "Розмір завантаження: {size}. Коли все буде готово, {old} видалиться, щоб звільнити місце.",
+  "Keep {engine}": "Залишити {engine}",
+  "Switch": "Перейти",
+  "Upgrading to {engine}…": "Перехід на {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Встановлюється швидший і розумніший рушій ({size}). Продовжуйте спілкуватися: перемикання відбудеться саме, а старий файл видалиться після перевірки.",
+  "Upgraded to {engine}": "Тепер використовується {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "Новий рушій працює, а старий файл видалено, щоб звільнити місце.",
+  "Model upgrade paused": "Оновлення моделі призупинено",
+  "Could not finish downloading. Your current engine is untouched.": "Не вдалося завершити завантаження. Поточний рушій не змінено.",
+  "Right answer": "Правильна відповідь",
+  "Right!": "Правильно!",
+  "Not quite.": "Не зовсім.",
+  "{right} of {total} right": "Правильно: {right} з {total}",
+  "{answered} of {total} answered": "Відповіді: {answered} з {total}"
 }

@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "Папка с этим файлом .gguf добавлена. Ваша модель теперь в списке выше.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "Не удалось добавить этот файл .gguf. Ничего не изменилось. Попробуйте ещё раз.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Папка проверена. Подходящие модели .gguf теперь в вашем списке.",
-  "Add a folder…": "Добавить папку…"
+  "Add a folder…": "Добавить папку…",
+  "Download interrupted. Your current model was kept.": "Загрузка прервана. Текущая модель сохранена.",
+  "{engine} suits this PC better": "{engine} лучше подходит этому ПК",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "Размер загрузки: {size}. Когда всё будет готово, {old} удалится, чтобы освободить место.",
+  "Keep {engine}": "Оставить {engine}",
+  "Switch": "Перейти",
+  "Upgrading to {engine}…": "Переход на {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Устанавливается более быстрый и умный движок ({size}). Продолжайте общаться: переключение произойдёт само, а старый файл удалится после проверки.",
+  "Upgraded to {engine}": "Теперь используется {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "Новый движок работает, а старый файл удалён, чтобы освободить место.",
+  "Model upgrade paused": "Обновление модели приостановлено",
+  "Could not finish downloading. Your current engine is untouched.": "Не удалось завершить загрузку. Текущий движок не изменён.",
+  "Right answer": "Правильный ответ",
+  "Right!": "Верно!",
+  "Not quite.": "Не совсем.",
+  "{right} of {total} right": "Верно: {right} из {total}",
+  "{answered} of {total} answered": "Отвечено: {answered} из {total}"
 }

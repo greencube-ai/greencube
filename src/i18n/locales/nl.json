@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "De map van dat .gguf-bestand is toegevoegd. Je model staat nu in de lijst hierboven.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "Dat .gguf-bestand kon niet worden toegevoegd. Er is niets veranderd. Probeer het opnieuw.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Map doorzocht. Geschikte .gguf-modellen staan nu in je lijst.",
-  "Add a folder…": "Map toevoegen…"
+  "Add a folder…": "Map toevoegen…",
+  "Download interrupted. Your current model was kept.": "Download onderbroken. Je huidige model is behouden.",
+  "{engine} suits this PC better": "{engine} past beter bij deze pc",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "De download is {size}. Zodra het klaar is, wordt {old} verwijderd om ruimte te besparen.",
+  "Keep {engine}": "{engine} houden",
+  "Switch": "Overstappen",
+  "Upgrading to {engine}…": "Upgraden naar {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "De snellere, slimmere engine wordt geïnstalleerd ({size}). Chat gerust verder: we stappen vanzelf over en verwijderen het oude bestand na controle.",
+  "Upgraded to {engine}": "Geüpgraded naar {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "Je nieuwe engine is actief en het oude bestand is verwijderd om ruimte te besparen.",
+  "Model upgrade paused": "Modelupgrade gepauzeerd",
+  "Could not finish downloading. Your current engine is untouched.": "Het downloaden is niet gelukt. Je huidige engine is ongewijzigd.",
+  "Right answer": "Juiste antwoord",
+  "Right!": "Goed!",
+  "Not quite.": "Niet helemaal.",
+  "{right} of {total} right": "{right} van {total} goed",
+  "{answered} of {total} answered": "{answered} van {total} beantwoord"
 }

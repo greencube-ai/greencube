@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "Đã thêm thư mục của tệp .gguf đó. Mô hình của bạn đã có trong danh sách ở trên.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "Không thêm được tệp .gguf đó. Không có gì thay đổi. Hãy thử lại.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Đã tìm trong thư mục đó. Các mô hình .gguf phù hợp đã có trong danh sách của bạn.",
-  "Add a folder…": "Thêm thư mục…"
+  "Add a folder…": "Thêm thư mục…",
+  "Download interrupted. Your current model was kept.": "Tải xuống bị gián đoạn. Mô hình hiện tại vẫn được giữ.",
+  "{engine} suits this PC better": "{engine} hợp với máy này hơn",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "Dung lượng tải là {size}. Khi sẵn sàng, {old} sẽ bị xóa để tiết kiệm chỗ.",
+  "Keep {engine}": "Giữ {engine}",
+  "Switch": "Chuyển",
+  "Upgrading to {engine}…": "Đang chuyển sang {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Đang cài bộ máy nhanh và thông minh hơn ({size}). Cứ trò chuyện tiếp: chúng tôi sẽ tự chuyển và xóa tệp cũ sau khi kiểm tra xong.",
+  "Upgraded to {engine}": "Đã chuyển sang {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "Bộ máy mới đã hoạt động và tệp cũ đã được xóa để tiết kiệm chỗ.",
+  "Model upgrade paused": "Đã tạm dừng nâng cấp mô hình",
+  "Could not finish downloading. Your current engine is untouched.": "Không thể tải xong. Bộ máy hiện tại của bạn vẫn nguyên vẹn.",
+  "Right answer": "Đáp án đúng",
+  "Right!": "Đúng rồi!",
+  "Not quite.": "Chưa đúng lắm.",
+  "{right} of {total} right": "Đúng {right}/{total}",
+  "{answered} of {total} answered": "Đã trả lời {answered}/{total}"
 }

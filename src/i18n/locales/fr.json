@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "Le dossier de ce fichier .gguf est ajouté. Votre modèle est maintenant dans la liste ci-dessus.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "Impossible d'ajouter ce fichier .gguf. Rien n'a changé. Réessayez.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Dossier parcouru. Les modèles .gguf compatibles sont maintenant dans votre liste.",
-  "Add a folder…": "Ajouter un dossier…"
+  "Add a folder…": "Ajouter un dossier…",
+  "Download interrupted. Your current model was kept.": "Téléchargement interrompu. Votre modèle actuel a été conservé.",
+  "{engine} suits this PC better": "{engine} convient mieux à ce PC",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "Le téléchargement fait {size}. Une fois prêt, {old} est supprimé pour gagner de la place.",
+  "Keep {engine}": "Garder {engine}",
+  "Switch": "Changer",
+  "Upgrading to {engine}…": "Passage à {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Installation du moteur plus rapide et plus performant ({size}). Continuez à discuter : le changement est automatique et l'ancien fichier sera supprimé après vérification.",
+  "Upgraded to {engine}": "Passé à {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "Votre nouveau moteur est actif et l'ancien fichier a été supprimé pour gagner de la place.",
+  "Model upgrade paused": "Mise à niveau du modèle en pause",
+  "Could not finish downloading. Your current engine is untouched.": "Impossible de terminer le téléchargement. Votre moteur actuel est intact.",
+  "Right answer": "Bonne réponse",
+  "Right!": "Correct !",
+  "Not quite.": "Pas tout à fait.",
+  "{right} of {total} right": "{right} bonnes réponses sur {total}",
+  "{answered} of {total} answered": "{answered} réponses sur {total}"
 }

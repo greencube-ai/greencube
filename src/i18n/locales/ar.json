@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "أُضيف مجلد ملف ‎.gguf هذا. نموذجك الآن في القائمة أعلاه.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "تعذّرت إضافة ملف ‎.gguf هذا. لم يتغير شيء. حاول مجددًا.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "تم البحث في المجلد. نماذج ‎.gguf المتوافقة موجودة الآن في قائمتك.",
-  "Add a folder…": "إضافة مجلد…"
+  "Add a folder…": "إضافة مجلد…",
+  "Download interrupted. Your current model was kept.": "انقطع التنزيل. تم الاحتفاظ بنموذجك الحالي.",
+  "{engine} suits this PC better": "{engine} أنسب لهذا الكمبيوتر",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "حجم التنزيل {size}. عندما يصبح جاهزًا، يُحذف {old} لتوفير المساحة.",
+  "Keep {engine}": "الاحتفاظ بـ {engine}",
+  "Switch": "تبديل",
+  "Upgrading to {engine}…": "جارٍ الانتقال إلى {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "جارٍ تثبيت المحرك الأسرع والأذكى ({size}). تابع الدردشة: سننتقل تلقائيًا ونحذف الملف القديم بعد التحقق.",
+  "Upgraded to {engine}": "تم الانتقال إلى {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "محركك الجديد يعمل الآن، وحُذف الملف القديم لتوفير المساحة.",
+  "Model upgrade paused": "ترقية النموذج متوقفة مؤقتًا",
+  "Could not finish downloading. Your current engine is untouched.": "تعذّر إكمال التنزيل. محركك الحالي لم يتغير.",
+  "Right answer": "الإجابة الصحيحة",
+  "Right!": "صحيح!",
+  "Not quite.": "ليس تمامًا.",
+  "{right} of {total} right": "{right} من {total} صحيحة",
+  "{answered} of {total} answered": "تمت الإجابة عن {answered} من {total}"
 }

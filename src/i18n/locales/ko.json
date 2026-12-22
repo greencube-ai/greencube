@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "그 .gguf 파일의 폴더를 추가했습니다. 이제 위 목록에 모델이 있습니다.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "그 .gguf 파일을 추가하지 못했습니다. 바뀐 것은 없습니다. 다시 시도하세요.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "폴더를 검색했습니다. 사용할 수 있는 .gguf 모델이 이제 목록에 있습니다.",
-  "Add a folder…": "폴더 추가…"
+  "Add a folder…": "폴더 추가…",
+  "Download interrupted. Your current model was kept.": "다운로드가 중단되었습니다. 현재 모델은 그대로 유지됩니다.",
+  "{engine} suits this PC better": "이 PC에는 {engine} 모델이 더 잘 맞아요",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "다운로드 크기는 {size}입니다. 준비가 끝나면 공간을 아끼기 위해 {old} 모델은 삭제됩니다.",
+  "Keep {engine}": "{engine} 계속 사용",
+  "Switch": "바꾸기",
+  "Upgrading to {engine}…": "{engine} 모델로 바꾸는 중…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "더 빠르고 똑똑한 엔진을 설치하고 있습니다 ({size}). 계속 대화하세요. 확인이 끝나면 자동으로 바뀌고 이전 파일은 삭제됩니다.",
+  "Upgraded to {engine}": "{engine} 모델로 바꿨습니다",
+  "Your new engine is active and the old file was cleaned up to save space.": "새 엔진이 켜졌고, 공간을 아끼기 위해 이전 파일을 삭제했습니다.",
+  "Model upgrade paused": "모델 업그레이드 일시 중지됨",
+  "Could not finish downloading. Your current engine is untouched.": "다운로드를 끝내지 못했습니다. 현재 엔진은 그대로입니다.",
+  "Right answer": "정답",
+  "Right!": "맞았어요!",
+  "Not quite.": "아쉬워요.",
+  "{right} of {total} right": "{total}개 중 {right}개 정답",
+  "{answered} of {total} answered": "{total}개 중 {answered}개 답변함"
 }

@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "Dodano folder tego pliku .gguf. Twój model jest teraz na liście powyżej.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "Nie udało się dodać tego pliku .gguf. Nic się nie zmieniło. Spróbuj ponownie.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Folder przeszukany. Zgodne modele .gguf są teraz na twojej liście.",
-  "Add a folder…": "Dodaj folder…"
+  "Add a folder…": "Dodaj folder…",
+  "Download interrupted. Your current model was kept.": "Pobieranie przerwane. Obecny model został zachowany.",
+  "{engine} suits this PC better": "{engine} lepiej pasuje do tego komputera",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "Pobieranie zajmuje {size}. Gdy będzie gotowe, {old} zostanie usunięty, aby zaoszczędzić miejsce.",
+  "Keep {engine}": "Zostaw {engine}",
+  "Switch": "Zmień",
+  "Upgrading to {engine}…": "Przechodzenie na {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Instalowanie szybszego, mądrzejszego silnika ({size}). Możesz dalej rozmawiać: przełączymy się sami i usuniemy stary plik po sprawdzeniu.",
+  "Upgraded to {engine}": "Zmieniono na {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "Nowy silnik jest aktywny, a stary plik usunięto, aby zaoszczędzić miejsce.",
+  "Model upgrade paused": "Wstrzymano zmianę modelu",
+  "Could not finish downloading. Your current engine is untouched.": "Nie udało się dokończyć pobierania. Obecny silnik pozostał bez zmian.",
+  "Right answer": "Poprawna odpowiedź",
+  "Right!": "Dobrze!",
+  "Not quite.": "Nie do końca.",
+  "{right} of {total} right": "Poprawne: {right} z {total}",
+  "{answered} of {total} answered": "Odpowiedzi: {answered} z {total}"
 }

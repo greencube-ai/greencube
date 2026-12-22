@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "Der Ordner dieser .gguf-Datei ist hinzugefügt. Dein Modell steht jetzt oben in der Liste.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "Diese .gguf-Datei konnte nicht hinzugefügt werden. Es hat sich nichts geändert. Versuch es noch einmal.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Ordner durchsucht. Passende .gguf-Modelle stehen jetzt in deiner Liste.",
-  "Add a folder…": "Ordner hinzufügen…"
+  "Add a folder…": "Ordner hinzufügen…",
+  "Download interrupted. Your current model was kept.": "Download unterbrochen. Dein aktuelles Modell wurde behalten.",
+  "{engine} suits this PC better": "{engine} passt besser zu diesem PC",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "Der Download ist {size} groß. Sobald es bereit ist, wird {old} gelöscht, um Platz zu sparen.",
+  "Keep {engine}": "{engine} behalten",
+  "Switch": "Wechseln",
+  "Upgrading to {engine}…": "Upgrade auf {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Die schnellere, klügere Engine wird installiert ({size}). Chatte einfach weiter: Wir wechseln automatisch und entfernen die alte Datei nach der Prüfung.",
+  "Upgraded to {engine}": "Auf {engine} aktualisiert",
+  "Your new engine is active and the old file was cleaned up to save space.": "Deine neue Engine ist aktiv, die alte Datei wurde gelöscht, um Platz zu sparen.",
+  "Model upgrade paused": "Modell-Upgrade pausiert",
+  "Could not finish downloading. Your current engine is untouched.": "Der Download konnte nicht abgeschlossen werden. Deine aktuelle Engine ist unverändert.",
+  "Right answer": "Richtige Antwort",
+  "Right!": "Richtig!",
+  "Not quite.": "Nicht ganz.",
+  "{right} of {total} right": "{right} von {total} richtig",
+  "{answered} of {total} answered": "{answered} von {total} beantwortet"
 }

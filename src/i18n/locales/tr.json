@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "O .gguf dosyasının klasörü eklendi. Modelin artık yukarıdaki listede.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "O .gguf dosyası eklenemedi. Hiçbir şey değişmedi. Tekrar dene.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Klasör tarandı. Uyumlu .gguf modelleri artık listende.",
-  "Add a folder…": "Klasör ekle…"
+  "Add a folder…": "Klasör ekle…",
+  "Download interrupted. Your current model was kept.": "İndirme yarıda kaldı. Mevcut modelin korundu.",
+  "{engine} suits this PC better": "{engine} bu bilgisayara daha uygun",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "İndirme boyutu {size}. Hazır olunca yer açmak için {old} silinir.",
+  "Keep {engine}": "{engine} kalsın",
+  "Switch": "Değiştir",
+  "Upgrading to {engine}…": "{engine} modeline geçiliyor…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Daha hızlı ve akıllı motor kuruluyor ({size}). Sohbete devam et: geçiş kendiliğinden yapılır, eski dosya doğrulamadan sonra silinir.",
+  "Upgraded to {engine}": "{engine} modeline geçildi",
+  "Your new engine is active and the old file was cleaned up to save space.": "Yeni motorun etkin; yer açmak için eski dosya silindi.",
+  "Model upgrade paused": "Model yükseltmesi duraklatıldı",
+  "Could not finish downloading. Your current engine is untouched.": "İndirme tamamlanamadı. Mevcut motorun olduğu gibi duruyor.",
+  "Right answer": "Doğru cevap",
+  "Right!": "Doğru!",
+  "Not quite.": "Tam değil.",
+  "{right} of {total} right": "{total} sorudan {right} doğru",
+  "{answered} of {total} answered": "{total} sorudan {answered} yanıtlandı"
 }

@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "已加入該 .gguf 檔案所在的資料夾。你的模型已在上方清單中。",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "無法加入該 .gguf 檔案。沒有任何變更。請再試一次。",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "已搜尋該資料夾。相容的 .gguf 模型已在你的清單中。",
-  "Add a folder…": "加入資料夾…"
+  "Add a folder…": "加入資料夾…",
+  "Download interrupted. Your current model was kept.": "下載中斷，已保留你目前的模型。",
+  "{engine} suits this PC better": "{engine} 更適合這台電腦",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "下載大小為 {size}。準備好後會刪除 {old}，以節省空間。",
+  "Keep {engine}": "保留 {engine}",
+  "Switch": "切換",
+  "Upgrading to {engine}…": "正在升級到 {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "正在安裝更快、更聰明的引擎（{size}）。你可以繼續聊天：驗證完成後會自動切換並刪除舊檔案。",
+  "Upgraded to {engine}": "已升級到 {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "新引擎已啟用，舊檔案已刪除以節省空間。",
+  "Model upgrade paused": "模型升級已暫停",
+  "Could not finish downloading. Your current engine is untouched.": "下載未能完成。你目前的引擎沒有變動。",
+  "Right answer": "正確答案",
+  "Right!": "答對了！",
+  "Not quite.": "不太對。",
+  "{right} of {total} right": "答對 {right} / {total} 題",
+  "{answered} of {total} answered": "已答 {answered} / {total} 題"
 }

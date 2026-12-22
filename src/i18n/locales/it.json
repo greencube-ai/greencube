@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "Aggiunta la cartella di quel file .gguf. Il tuo modello è ora nell'elenco qui sopra.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "Impossibile aggiungere quel file .gguf. Non è cambiato nulla. Riprova.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Ricerca fatta in quella cartella. I modelli .gguf compatibili sono ora nel tuo elenco.",
-  "Add a folder…": "Aggiungi una cartella…"
+  "Add a folder…": "Aggiungi una cartella…",
+  "Download interrupted. Your current model was kept.": "Download interrotto. Il modello attuale è stato mantenuto.",
+  "{engine} suits this PC better": "{engine} è più adatto a questo PC",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "Il download è di {size}. Quando è pronto, {old} viene eliminato per risparmiare spazio.",
+  "Keep {engine}": "Tieni {engine}",
+  "Switch": "Cambia",
+  "Upgrading to {engine}…": "Passaggio a {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Installazione del motore più veloce e capace ({size}). Continua a chattare: il cambio è automatico e il vecchio file verrà rimosso dopo la verifica.",
+  "Upgraded to {engine}": "Aggiornato a {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "Il nuovo motore è attivo e il vecchio file è stato eliminato per risparmiare spazio.",
+  "Model upgrade paused": "Aggiornamento del modello in pausa",
+  "Could not finish downloading. Your current engine is untouched.": "Impossibile completare il download. Il motore attuale è intatto.",
+  "Right answer": "Risposta corretta",
+  "Right!": "Giusto!",
+  "Not quite.": "Non proprio.",
+  "{right} of {total} right": "{right} corrette su {total}",
+  "{answered} of {total} answered": "{answered} risposte su {total}"
 }

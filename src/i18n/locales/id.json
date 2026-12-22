@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "Folder file .gguf itu sudah ditambahkan. Modelmu sekarang ada di daftar di atas.",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "File .gguf itu tidak bisa ditambahkan. Tidak ada yang berubah. Coba lagi.",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "Folder itu sudah dipindai. Model .gguf yang cocok sekarang ada di daftarmu.",
-  "Add a folder…": "Tambah folder…"
+  "Add a folder…": "Tambah folder…",
+  "Download interrupted. Your current model was kept.": "Unduhan terputus. Model Anda saat ini tetap disimpan.",
+  "{engine} suits this PC better": "{engine} lebih cocok untuk PC ini",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "Ukuran unduhannya {size}. Setelah siap, {old} dihapus untuk menghemat ruang.",
+  "Keep {engine}": "Tetap pakai {engine}",
+  "Switch": "Ganti",
+  "Upgrading to {engine}…": "Beralih ke {engine}…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "Memasang mesin yang lebih cepat dan pintar ({size}). Lanjutkan mengobrol: kami beralih otomatis dan menghapus file lama setelah diperiksa.",
+  "Upgraded to {engine}": "Sudah beralih ke {engine}",
+  "Your new engine is active and the old file was cleaned up to save space.": "Mesin baru Anda aktif dan file lama dihapus untuk menghemat ruang.",
+  "Model upgrade paused": "Peningkatan model dijeda",
+  "Could not finish downloading. Your current engine is untouched.": "Unduhan tidak dapat diselesaikan. Mesin Anda saat ini tidak berubah.",
+  "Right answer": "Jawaban benar",
+  "Right!": "Benar!",
+  "Not quite.": "Kurang tepat.",
+  "{right} of {total} right": "{right} dari {total} benar",
+  "{answered} of {total} answered": "{answered} dari {total} dijawab"
 }

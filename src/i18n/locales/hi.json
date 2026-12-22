@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "उस .gguf फ़ाइल का फ़ोल्डर जोड़ दिया गया। आपका मॉडल अब ऊपर की सूची में है।",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "वह .gguf फ़ाइल जोड़ी नहीं जा सकी। कुछ नहीं बदला। फिर कोशिश करें।",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "उस फ़ोल्डर में खोज लिया गया। संगत .gguf मॉडल अब आपकी सूची में हैं।",
-  "Add a folder…": "फ़ोल्डर जोड़ें…"
+  "Add a folder…": "फ़ोल्डर जोड़ें…",
+  "Download interrupted. Your current model was kept.": "डाउनलोड बीच में रुक गया। आपका मौजूदा मॉडल वैसा ही है।",
+  "{engine} suits this PC better": "इस PC के लिए {engine} बेहतर है",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "डाउनलोड {size} का है। तैयार होने पर जगह बचाने के लिए {old} हटा दिया जाएगा।",
+  "Keep {engine}": "{engine} ही रखें",
+  "Switch": "बदलें",
+  "Upgrading to {engine}…": "{engine} पर बदला जा रहा है…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "ज़्यादा तेज़ और समझदार इंजन इंस्टॉल हो रहा है ({size})। चैट जारी रखें: जाँच के बाद हम अपने आप बदल देंगे और पुरानी फ़ाइल हटा देंगे।",
+  "Upgraded to {engine}": "{engine} पर बदल दिया गया",
+  "Your new engine is active and the old file was cleaned up to save space.": "आपका नया इंजन चालू है और जगह बचाने के लिए पुरानी फ़ाइल हटा दी गई है।",
+  "Model upgrade paused": "मॉडल अपग्रेड रुका हुआ है",
+  "Could not finish downloading. Your current engine is untouched.": "डाउनलोड पूरा नहीं हो सका। आपका मौजूदा इंजन वैसा ही है।",
+  "Right answer": "सही जवाब",
+  "Right!": "सही!",
+  "Not quite.": "पूरी तरह सही नहीं।",
+  "{right} of {total} right": "{total} में से {right} सही",
+  "{answered} of {total} answered": "{total} में से {answered} के जवाब दिए"
 }

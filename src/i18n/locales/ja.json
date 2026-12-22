@@ -1688,5 +1688,21 @@
   "Added that .gguf file's folder. Your model is now ready in the list above.": "その .gguf ファイルのフォルダーを追加しました。モデルは上の一覧に入っています。",
   "Couldn't add that .gguf file. Nothing changed. Try again.": "その .gguf ファイルを追加できませんでした。何も変わっていません。もう一度お試しください。",
   "Searched that folder. Any compatible .gguf models found are now in your list.": "フォルダーを検索しました。使える .gguf モデルは一覧に入っています。",
-  "Add a folder…": "フォルダーを追加…"
+  "Add a folder…": "フォルダーを追加…",
+  "Download interrupted. Your current model was kept.": "ダウンロードが中断されました。今のモデルはそのまま残っています。",
+  "{engine} suits this PC better": "この PC には {engine} のほうが合っています",
+  "It's a {size} download. Once it's ready, {old} is deleted to save space.": "ダウンロードは {size} です。準備ができたら、空き容量を増やすため {old} は削除されます。",
+  "Keep {engine}": "{engine} を使い続ける",
+  "Switch": "切り替える",
+  "Upgrading to {engine}…": "{engine} に切り替え中…",
+  "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.": "より速く賢いエンジンをインストールしています ({size})。そのままチャットを続けてください。確認が終わると自動で切り替わり、古いファイルは削除されます。",
+  "Upgraded to {engine}": "{engine} に切り替えました",
+  "Your new engine is active and the old file was cleaned up to save space.": "新しいエンジンが有効になり、空き容量を増やすため古いファイルを削除しました。",
+  "Model upgrade paused": "モデルの切り替えを一時停止しました",
+  "Could not finish downloading. Your current engine is untouched.": "ダウンロードを完了できませんでした。今のエンジンはそのままです。",
+  "Right answer": "正解",
+  "Right!": "正解です！",
+  "Not quite.": "惜しい。",
+  "{right} of {total} right": "{total} 問中 {right} 問正解",
+  "{answered} of {total} answered": "{total} 問中 {answered} 問回答済み"
 }
