@@ -2833,21 +2833,15 @@ fn build_sampler(model: &LlamaModel, artifact_grammar: Option<&str>, prompt: &st
         log::info!("Repeats penalised for this generation (a retry after a loop)");
     }
     let profile = SamplingProfile::for_model(model, anti_loop);
-    let mut plain_prefix = Vec::new();
-    if let Some(ban) = no_rethink_bias(model, prompt) {
-        plain_prefix.push(ban);
-    }
-    let enough_scores = profile.enough_scores(plain_prefix.len());
+    let (plain_prefix, banned) = bans(model, Some(prompt));
+    let enough_scores = profile.enough_scores(banned);
     let plain = profile.build_chain(model, plain_prefix);
 
     if let Some(grammar) = artifact_grammar.filter(|_| ARTIFACT_GRAMMAR_ENABLED.load(std::sync::atomic::Ordering::Relaxed)) {
         match LlamaSampler::grammar_lazy(model, grammar, "root", [ARTIFACT_GRAMMAR_TRIGGER], &[]) {
             Ok(g) => {
                 log::info!("Artifact grammar armed (lazy, trigger {ARTIFACT_GRAMMAR_TRIGGER:?})");
-                let mut gram_prefix = Vec::new();
-                if let Some(ban) = no_rethink_bias(model, prompt) {
-                    gram_prefix.push(ban);
-                }
+                let (mut gram_prefix, _) = bans(model, Some(prompt));
                 gram_prefix.push(g);
                 let with_grammar = profile.build_chain(model, gram_prefix);
                 return TokenPicker { plain, enough_scores, with_grammar: Some(with_grammar) };
@@ -2881,8 +2875,9 @@ fn client_sampler(model: &LlamaModel, turn: &ClientTurn) -> TokenPicker {
     if let Some(presence) = asked.presence_penalty.filter(|p| p.is_finite()) {
         profile.presence_penalty = presence.max(0.0);
     }
-    let enough_scores = profile.enough_scores(0);
-    let plain = profile.build_chain(model, Vec::new());
+    let (prefix, banned) = bans(model, None);
+    let enough_scores = profile.enough_scores(banned);
+    let plain = profile.build_chain(model, prefix);
     let Some(grammar) = turn.grammar.as_ref().filter(|g| !g.grammar.trim().is_empty()) else {
         return TokenPicker { plain, enough_scores, with_grammar: None };
     };
@@ -2892,7 +2887,11 @@ fn client_sampler(model: &LlamaModel, turn: &ClientTurn) -> TokenPicker {
         LlamaSampler::grammar(model, &grammar.grammar, "root")
     };
     match built {
-        Ok(g) => TokenPicker { plain, enough_scores, with_grammar: Some(profile.build_chain(model, vec![g])) },
+        Ok(g) => {
+            let (mut prefix, _) = bans(model, None);
+            prefix.push(g);
+            TokenPicker { plain, enough_scores, with_grammar: Some(profile.build_chain(model, prefix)) }
+        }
         Err(e) => {
             log::warn!("Client tool-call grammar failed to initialise ({e}); plain sampler");
             TokenPicker { plain, enough_scores, with_grammar: None }
@@ -2950,11 +2949,45 @@ impl TokenPicker {
     }
 }
 
-fn greedy_without_rethink(no_rethink: Option<LlamaSampler>) -> LlamaSampler {
-    match no_rethink {
-        Some(ban) => LlamaSampler::chain_simple([ban, LlamaSampler::greedy()]),
-        None => LlamaSampler::greedy(),
+fn greedy_after(bans: Vec<LlamaSampler>) -> LlamaSampler {
+    if bans.is_empty() {
+        return LlamaSampler::greedy();
     }
+    let mut chain = bans;
+    chain.push(LlamaSampler::greedy());
+    LlamaSampler::chain_simple(chain)
+}
+
+/// The bans every chain starts with, and how many tokens they cover (for
+/// `SamplingProfile::enough_scores`): the engine file's own, then, after a
+/// prompt that closed thinking, reopening it.
+fn bans(model: &LlamaModel, prompt: Option<&str>) -> (Vec<LlamaSampler>, usize) {
+    let mut chain = Vec::new();
+    let mut banned = 0;
+    if let Some((ban, n)) = file_bans(model) {
+        chain.push(ban);
+        banned += n;
+    }
+    if let Some(ban) = prompt.and_then(|prompt| no_rethink_bias(model, prompt)) {
+        chain.push(ban);
+        banned += 1;
+    }
+    (chain, banned)
+}
+
+/// The tokens the engine's own file says never to write
+/// (`tokenizer.ggml.suppress_tokens`), banned the way llama.cpp's own sampler
+/// bans them (common/sampling.cpp). Gemma 4 12B lists its end-of-image and
+/// end-of-audio markers there; without the ban one came out in the middle of a
+/// plain-text answer, 3 runs of 3 (T4, 2026-12-22). None when the file lists none.
+fn file_bans(model: &LlamaModel) -> Option<(LlamaSampler, usize)> {
+    let banned: Vec<llama_cpp_2::token::logit_bias::LlamaLogitBias> = model
+        .vocab()
+        .suppress_tokens()
+        .iter()
+        .map(|token| llama_cpp_2::token::logit_bias::LlamaLogitBias::new(*token, f32::NEG_INFINITY))
+        .collect();
+    (!banned.is_empty()).then(|| (LlamaSampler::logit_bias(model.n_vocab(), &banned), banned.len()))
 }
 
 /// Whether a prompt closed the engine's thinking before its answer: it ends
@@ -3454,7 +3487,7 @@ pub fn generate_with_cancel<F: Fn() -> bool>(
         pos = end;
     }
 
-    let mut sampler = greedy_without_rethink(no_rethink_bias(model, prompt));
+    let mut sampler = greedy_after(bans(model, Some(prompt)).0);
     let mut decoder = encoding_rs::UTF_8.new_decoder();
     let mut output = String::new();
     let mut n_cur = n_prompt;
