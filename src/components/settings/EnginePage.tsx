@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { t, tr } from "../../i18n";
 import type { HardwareProfile, ModelStatus } from "../../types";
+import { memoryNeededGb, runsOnThisPc } from "../../lib/modelFit";
+import { byPopularity } from "../../lib/modelPopularity";
 import ConfirmDialog from "../ConfirmDialog";
 import TurtleMood from "../brand/TurtleMood";
 import { Btn, Card, Chip, Fine, Lead, LinkBtn, PageTitle, Problem, Row, gb, rawError } from "./ui";
@@ -126,12 +128,12 @@ export default function EnginePage({
   const captioners = models.filter((m) => m.vision_captioner);
   const yours = [...installed, ...captioners.filter((m) => m.downloaded)];
   const hwRam = hardware?.total_ram_gb ?? 0;
-  const fits = (m: ModelStatus) => m.runs_here || hwRam === 0 || m.min_ram_gb <= hwRam;
+  const fits = (m: ModelStatus) => runsOnThisPc(m, hardware, models);
   const notHere = [
     ...chat.filter((m) => !m.downloaded),
     // A separate picture reader only matters when the engine has no eyes.
     ...(answering && !answering.native_vision ? captioners.filter((m) => !m.downloaded) : []),
-  ].sort((a, b) => a.size_bytes - b.size_bytes);
+  ].sort(byPopularity);
   const runnable = notHere.filter(fits);
   const tooBig = notHere.filter((m) => !fits(m));
 
@@ -326,7 +328,7 @@ export default function EnginePage({
                     {m.display_name}
                     <small className="block text-[12px] text-ink-faint">
                       {t(m.blurb)} ·{" "}
-                      {t("Needs about {ram} GB of memory. This PC has {have} GB.", { ram: m.min_ram_gb, have: hwRam })}
+                      {t("Needs about {ram} GB of memory. This PC has {have} GB.", { ram: memoryNeededGb(m), have: hwRam })}
                     </small>
                   </div>
                 ))}
