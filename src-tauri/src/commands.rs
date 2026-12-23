@@ -2779,22 +2779,13 @@ pub fn chat_turn_for_bench(
     // Without these steps the engine, handed "search the web for ...", said it
     // had searched (2026-10-11).
     if searched {
-        let honest_abstain_only = |answer: &str| {
-            is_clean_abstain_answer(answer)
-                && !asks_about_a_named_work(&asked)
-                && !live_lookup_requires_verified_answer(&asked)
-        };
         if let Some(answer) = resolve_live_search_answer(&asked, &history, None, context_size, backend, model, model_path)
-            .filter(|answer| !honest_abstain_only(answer))
+            .filter(|answer| !only_says_nothing_was_found(&asked, answer))
         {
             return (asked, true, "web", answer);
         }
-        if live_lookup_requires_verified_answer(&asked) {
-            let abstain = no_results_message_for_prompt(&asked);
-            return (asked, true, "abstain (web empty)", abstain);
-        }
-        if engine_does_not_know_the_name(backend, model, model_path, &asked, context_size) {
-            return (asked.clone(), true, "abstain (unknown name)", unknown_name_reply(&asked));
+        if let Some(abstain) = reply_instead_of_a_guess(backend, model, model_path, &asked, context_size) {
+            return (asked, true, "abstain", abstain);
         }
     }
     let message = if searched { build_live_search_model_fallback_prompt(&asked) } else { asked.clone() };
@@ -15251,8 +15242,8 @@ pub fn fallback_answer_for_bench(
     context_size: u32,
 ) -> String {
     let _online = RequestOnlineAccessGuard::set(true);
-    if engine_does_not_know_the_name(backend, model, model_path, prompt, context_size) {
-        return unknown_name_reply(prompt);
+    if let Some(abstain) = reply_instead_of_a_guess(backend, model, model_path, prompt, context_size) {
+        return abstain;
     }
     let chat = chat_prompt_for_bench_with_history(model, model_path, turns, &build_live_search_model_fallback_prompt(prompt), context_size);
     let mut raw = String::new();
@@ -40197,10 +40188,7 @@ fn build_live_search_model_fallback_notice(prompt: &str) -> String {
     } else {
         Unchecked::Other
     };
-    // The person's words decide, without the "search the web for" wrapper: a Catalan chain got the
-    // note in English (rerun, 20 Nov).
-    let own = prompt.trim_start_matches("search the web for ").replace("(follow-up:", " ").replace(';', " ");
-    crate::app_lang::live_fallback_note(crate::app_lang::of(&own), what)
+    crate::app_lang::live_fallback_note(language_asked_in(prompt), what)
 }
 
 /// Asked of the engine when a search found nothing, before it answers from
@@ -40283,6 +40271,29 @@ app or person.";
 /// tennis", and the reply became "I don't know it well enough to describe it"
 /// (2026-10-14).
 static SEARCH_FOUND_PAGES_FOR: Mutex<Option<String>> = Mutex::new(None);
+
+/// The whole reply after a search that verified nothing, where the engine would only guess.
+/// None: it may answer from what it knows, under the notice.
+fn reply_instead_of_a_guess(
+    backend: &LlamaBackend,
+    model: &LlamaModel,
+    model_path: &str,
+    prompt: &str,
+    context_size: u32,
+) -> Option<String> {
+    if live_lookup_requires_verified_answer(prompt) {
+        return Some(no_results_message_for_prompt(prompt));
+    }
+    // "I don't know it well enough to describe it" fits "who/what is X", not "cuando es la
+    // selectividad 2027" (fresh round-10 set, m21, 21 Nov): there, nothing was found.
+    engine_does_not_know_the_name(backend, model, model_path, prompt, context_size).then(|| {
+        if asks_who_someone_is(prompt) || asks_about_a_named_thing(prompt) {
+            unknown_name_reply(prompt)
+        } else {
+            no_results_message_for_prompt(prompt)
+        }
+    })
+}
 
 fn engine_does_not_know_the_name(
     backend: &LlamaBackend,
@@ -40777,8 +40788,7 @@ fn build_live_search_model_fallback_prompt(prompt: &str) -> String {
     // ("Bus schedules change frequently...", "The population of Valencia, Spain..."), read off
     // these English lines and the "search the web for" wrapper (robot, 19 Nov). Their own words
     // decide, without the wrapper.
-    let own = prompt.trim_start_matches("search the web for ").replace("(follow-up:", " ").replace(';', " ");
-    let language = crate::app_lang::name_of(crate::app_lang::of(&own));
+    let language = crate::app_lang::name_of(language_asked_in(prompt));
     format!(
         "{prompt}\n\n\
          [Live search fallback]\n\
@@ -55322,6 +55332,9 @@ pub fn take_web_evidence_for_bench() -> Vec<serde_json::Value> {
 }
 
 fn no_results_message_for_prompt(prompt: &str) -> String {
+    if let Some(what) = goes_stale(prompt) {
+        return crate::app_lang::not_guessed(language_asked_in(prompt), what);
+    }
     if reads_as_spanish(prompt) {
         return if looks_like_travel_fare_lookup(prompt) || looks_like_flight_lookup(prompt) {
             "No he podido comprobar en directo los precios ni los horarios de este viaje, así que no me los invento: cambian cada hora. Google Flights, Skyscanner o la web de la compañía te darán los reales para tus fechas."
@@ -55362,6 +55375,45 @@ fn no_results_message_for_prompt(prompt: &str) -> String {
     }
 }
 
+/// Who holds a position now, or what is happening lately: what the engine remembers is old by the
+/// time it is asked. After a search that found nothing it named the holder 8 times and was right
+/// once, and none of its news was news (Gemma E2B and Qwen 4B, 23 Dec). A question that names an
+/// earlier year asks about history, which it may know.
+fn goes_stale(prompt: &str) -> Option<crate::app_lang::Stale> {
+    use crate::app_lang::Stale;
+    use crate::embed_router::WebKind;
+    let this_year = local_now().year();
+    let names_an_earlier_year = crate::routing::normalize(prompt)
+        .split_whitespace()
+        .any(|word| word.len() == 4 && word.parse::<i32>().is_ok_and(|year| (1000..this_year).contains(&year)));
+    if names_an_earlier_year || !looks_like_auto_web_lookup_request(prompt) {
+        return None;
+    }
+    match question_kind(prompt)? {
+        WebKind::Office => Some(Stale::Officeholder),
+        WebKind::News => Some(Stale::News),
+        _ => None,
+    }
+}
+
+/// "I could not find a reliable answer" alone helps no one with a general question: a friend met
+/// it and nothing else (Hector, 2026-10-04). Then the engine answers from what it knows, under the
+/// notice that says so, or, where that would be stale, the reply says what to do instead. Kept as
+/// the whole reply where a guess is only invention: a named book or film no page knows, and live
+/// figures.
+fn only_says_nothing_was_found(prompt: &str, answer: &str) -> bool {
+    is_clean_abstain_answer(answer)
+        && !asks_about_a_named_work(prompt)
+        && (goes_stale(prompt).is_some() || !live_lookup_requires_verified_answer(prompt))
+}
+
+/// The language of the person's own words, without the "search the web for" wrapper: a Catalan
+/// chain got the note in English (rerun, 20 Nov).
+fn language_asked_in(prompt: &str) -> crate::app_lang::Lang {
+    let own = prompt.trim_start_matches("search the web for ").replace("(follow-up:", " ").replace(';', " ");
+    crate::app_lang::of(&own)
+}
+
 fn live_lookup_requires_verified_answer(prompt: &str) -> bool {
     // The rules say no search (a deck, which reads its own sources; the app's own business):
     // no search answer can be required. "6-slide deck on CRISPR, please look up real facts"
@@ -55377,6 +55429,9 @@ fn live_lookup_requires_verified_answer(prompt: &str) -> bool {
     // verified-or-nothing.
     if asks_for_a_checkable_fact(latest_part(prompt)) && !asks_about_now(prompt) {
         return false;
+    }
+    if goes_stale(prompt).is_some() {
+        return true;
     }
     !matches!(
         classify_auto_web_lookup_topic(prompt),
@@ -55469,6 +55524,7 @@ fn is_clean_abstain_answer(answer: &str) -> bool {
         || lower.starts_with("i could not retrieve enough reliable")
         || lower.starts_with("i wasn't able to retrieve live information")
         || lower.starts_with("no he podido")
+        || crate::app_lang::is_not_guessed(answer)
 }
 
 /// Did the model just say it cannot answer this from what it knows?
@@ -60555,17 +60611,6 @@ pub fn send_message_streaming(
                     }
                 }
                 if live_search_allowed_for_request(prompt_flavor, &prompt) {
-                    // "I could not find a reliable answer" alone helps no one
-                    // with a general question: a friend met it and nothing
-                    // else (Hector, 2026-10-04). Then the engine answers from
-                    // what it knows, under the notice that says so. Kept as
-                    // the whole reply where a guess is only invention: a named
-                    // book or film no page knows, and live figures.
-                    let honest_abstain_only = |answer: &str| {
-                        is_clean_abstain_answer(answer)
-                            && !asks_about_a_named_work(&prompt)
-                            && !live_lookup_requires_verified_answer(&prompt)
-                    };
                     if let Some(web_answer) = resolve_live_search_answer(
                         &prompt,
                         &history,
@@ -60575,7 +60620,7 @@ pub fn send_message_streaming(
                         &ls.inner.model,
                         &ls.path,
                     )
-                    .filter(|answer| !honest_abstain_only(answer))
+                    .filter(|answer| !only_says_nothing_was_found(&prompt, answer))
                     {
                         if !generation_is_current() {
                             return;
@@ -60596,18 +60641,10 @@ pub fn send_message_streaming(
                 // Live facts, and a name the engine does not know: no guess.
                 // Asked about a company nobody has heard of, it describes one
                 // (see `NAME_CHECK`).
-                let abstain = if online_lookups_active() && live_lookup_requires_verified_answer(&prompt) {
-                    Some(no_results_message_for_prompt(&prompt))
-                } else if online_lookups_active()
-                    && looks_like_auto_web_lookup_request(&prompt)
-                    && engine_does_not_know_the_name(&ls.inner.backend, &ls.inner.model, &ls.path, &prompt, ls.context_size)
-                {
-                    // "I don't know it well enough to describe it" fits "who/what is X", not "cuando es la
-                    // selectividad 2027" (fresh round-10 set, m21, 21 Nov): there, nothing was found.
-                    Some(if asks_who_someone_is(&prompt) || asks_about_a_named_thing(&prompt) { unknown_name_reply(&prompt) } else { no_results_message_for_prompt(&prompt) })
-                } else {
-                    None
-                };
+                let abstain = (online_lookups_active()
+                    && (live_lookup_requires_verified_answer(&prompt) || looks_like_auto_web_lookup_request(&prompt)))
+                .then(|| reply_instead_of_a_guess(&ls.inner.backend, &ls.inner.model, &ls.path, &prompt, ls.context_size))
+                .flatten();
                 if let Some(abstain) = abstain {
                     if !generation_is_current() {
                         return;
@@ -75228,6 +75265,29 @@ Sources: https://realmadrid.com/example";
         assert!(!live_lookup_requires_verified_answer(
             "what is photosynthesis"
         ));
+    }
+
+    /// Without the router (tests never load it) the word lists name the kind.
+    #[test]
+    fn what_goes_stale_is_not_answered_from_memory() {
+        use super::{goes_stale, only_says_nothing_was_found, reply_gave_up_on_a_lookup, RequestOnlineAccessGuard};
+        use crate::app_lang::{is_not_guessed, not_guessed, Lang, Stale};
+        let _online = RequestOnlineAccessGuard::set(true);
+        assert_eq!(goes_stale("who is the prime minister of Norway"), Some(Stale::Officeholder));
+        assert!(live_lookup_requires_verified_answer("who is the prime minister of Norway"));
+        // History, and what does not change, may come from what the engine knows.
+        assert_eq!(goes_stale("who was the prime minister of Norway in 1987"), None);
+        assert_eq!(goes_stale("what is photosynthesis"), None);
+        // The bare "nothing found" gives way to the reply that says what to do.
+        assert!(only_says_nothing_was_found("who is the prime minister of Norway", "I could not find a reliable answer from live search."));
+        assert!(is_not_guessed(&no_results_message_for_prompt("who is the prime minister of Norway")));
+        for lang in [Lang::En, Lang::Es, Lang::Ca, Lang::Fr, Lang::Pt, Lang::It, Lang::De, Lang::Nl] {
+            for what in [Stale::Officeholder, Stale::News] {
+                let reply = not_guessed(lang, what);
+                assert!(is_clean_abstain_answer(&reply), "{reply}");
+                assert!(reply_gave_up_on_a_lookup(&crate::text_safe::lower(&reply)), "{reply}");
+            }
+        }
     }
 
     #[test]
