@@ -4230,17 +4230,22 @@ where
             };
             let using_pld = !pld_draft.is_empty() && (fixed_depth || copied.preferred_to(&depth));
             if using_pld && !fixed_depth {
-                pld_draft.truncate(copied.next().max(1));
+                pld_draft.truncate(copied.next_copied());
             }
+            let mut silent_guess = None;
             let raw_draft = if using_pld {
                 pld_draft
             } else if rem_after > 0 {
                 let guesses = if fixed_depth { deepest } else { depth.next() };
+                if guesses == 0 && depth.wants_silent_guess() {
+                    let guess = mtp.draft(n_cur, next_token, &read_tokens, 1).unwrap_or_default();
+                    silent_guess = guess.first().copied();
+                }
                 mtp.draft(n_cur, next_token, &read_tokens, guesses.min(rem_after)).unwrap_or_default()
             } else {
                 Vec::new()
             };
-            let mtp_draft_pending = !using_pld && !raw_draft.is_empty();
+            let mtp_draft_pending = !using_pld && (!raw_draft.is_empty() || silent_guess.is_some());
             let max_step_draft = if using_pld { PROMPT_LOOKUP_DRAFT } else { deepest };
             let draft_len = raw_draft.len().min(rem_after).min(max_step_draft);
             let draft = &raw_draft[..draft_len];
@@ -4343,7 +4348,10 @@ where
                 Some(tok) => tok,
                 None => sampler.pick_ith(mtp.target_context(), draft.len() as i32),
             };
-            let seconds = (!first_step).then(|| step_started.elapsed().as_secs_f32());
+            let seconds = (!first_step && silent_guess.is_none()).then(|| step_started.elapsed().as_secs_f32());
+            if let Some(guess) = silent_guess {
+                depth.learn_silent(guess == next_token);
+            }
             if using_pld {
                 copied.learn(draft.len(), n_accepted as usize, seconds);
             } else {
