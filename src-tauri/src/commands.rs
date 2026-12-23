@@ -15467,9 +15467,6 @@ pub fn prime_chat_instructions(backend: &LlamaBackend, model: &LlamaModel, model
 /// for a message reads only this before answering it; the card rules would hold
 /// up a message that carries none of them.
 fn prime_everyday_instructions(backend: &LlamaBackend, model: &LlamaModel, model_path: &str, context_size: u32) -> usize {
-    // The spelling repair's word list comes from the engine's vocabulary: built
-    // here, after a load, not inside the first message (4.2 s, 2026-10-18).
-    crate::spelling::warm(model);
     prime_instructions_for(backend, model, model_path, context_size, PromptFlavor::General, false)
 }
 
@@ -31652,66 +31649,6 @@ fn format_currency_price(value: f64, currency: &str) -> String {
     }
 }
 
-const LIVE_SEARCH_CORRECTION_VOCAB: &[&str] = &[
-    "current",
-    "price",
-    "latest",
-    "today",
-    "right",
-    "weather",
-    "forecast",
-    "temperature",
-    "news",
-    "headline",
-    "headlines",
-    "stock",
-    "share",
-    "market",
-    "exchange",
-    "rate",
-    "convert",
-    "result",
-    "results",
-    "outcome",
-    "schedule",
-    "standings",
-    "fixture",
-    "fixtures",
-    "roster",
-    "squad",
-    "lineup",
-    "launch",
-    "mission",
-    "president",
-    "minister",
-    "governor",
-    "bitcoin",
-    "ethereum",
-    "solana",
-    "dogecoin",
-    "cardano",
-    "silver",
-    "gold",
-    "platinum",
-    "palladium",
-    "copper",
-    "crude",
-    "brent",
-    "natural",
-    "apple",
-    "microsoft",
-    "alphabet",
-    "amazon",
-    "tesla",
-    "meta",
-    "nvidia",
-    "netflix",
-    "palantir",
-    "intel",
-    "nasdaq",
-    "composite",
-];
-
 fn limited_levenshtein_distance(a: &str, b: &str, max_distance: usize) -> Option<usize> {
     let a_chars = a.chars().collect::<Vec<_>>();
     let b_chars = b.chars().collect::<Vec<_>>();
@@ -31740,94 +31677,8 @@ fn limited_levenshtein_distance(a: &str, b: &str, max_distance: usize) -> Option
     (distance <= max_distance).then_some(distance)
 }
 
-/// Names in the correction list: companies, coins, metals, indexes. A typo is
-/// corrected to one only in a question about prices or shares: "tell me about
-/// sivers semiconductors" became "silver semiconductors", two letters away,
-/// and the answer was read from bullion dealers' pages (2026-10-12), while
-/// "nvdias stock price" still needs "nvidia".
-const LIVE_SEARCH_CORRECTION_NAMES: &[&str] = &[
-    "bitcoin", "ethereum", "solana", "dogecoin", "cardano", "silver", "gold", "platinum", "palladium", "copper",
-    "crude", "brent", "natural", "apple", "microsoft", "alphabet", "amazon", "tesla", "meta", "nvidia", "netflix",
-    "palantir", "intel", "nasdaq", "composite",
-];
-
-/// A question about prices or shares, from its own words only (the price
-/// checks read corrected words, so they cannot be asked here).
-fn asks_about_markets_plainly(query: &str) -> bool {
-    const MARKET_WORDS: &[&str] = &[
-        "price", "prices", "stock", "stocks", "share", "shares", "quote", "ticker", "trading", "worth", "cost",
-        "value", "market", "crypto", "coin", "rate", "precio", "precios", "cotiza", "cotizacion", "accion",
-        "acciones", "vale", "bolsa",
-    ];
-    let lower = without_accents(&query.to_lowercase());
-    split_query_tokens_lower(&lower).iter().any(|token| MARKET_WORDS.contains(&token.as_str()))
-        || asks_for_earnings_outlook(query)
-}
-
-fn find_live_search_token_correction(token: &str, names_allowed: bool) -> Option<&'static str> {
-    if token.len() < 4 || token.chars().any(|ch| !ch.is_ascii_lowercase()) {
-        return None;
-    }
-    if LIVE_SEARCH_CORRECTION_VOCAB.contains(&token) {
-        return None;
-    }
-
-    let max_distance = if token.len() >= 6 { 2 } else { 1 };
-    let token_prefix_len = token.len().min(2);
-    let token_prefix = &token[..token_prefix_len];
-    let mut best: Option<(&'static str, usize)> = None;
-
-    for candidate in LIVE_SEARCH_CORRECTION_VOCAB {
-        if !names_allowed && LIVE_SEARCH_CORRECTION_NAMES.contains(candidate) {
-            continue;
-        }
-        if candidate.len().abs_diff(token.len()) > max_distance {
-            continue;
-        }
-        if !candidate.starts_with(token_prefix) {
-            continue;
-        }
-        let Some(distance) = limited_levenshtein_distance(token, candidate, max_distance) else {
-            continue;
-        };
-        let replace = best
-            .as_ref()
-            .map(|(_, best_distance)| distance < *best_distance)
-            .unwrap_or(true);
-        if replace {
-            best = Some((candidate, distance));
-        }
-    }
-
-    best.map(|(candidate, _)| candidate)
-}
-
-fn build_corrected_live_search_query(query: &str) -> Option<String> {
-    let tokens = split_query_tokens_lower(query);
-    if tokens.is_empty() {
-        return None;
-    }
-
-    let names_allowed = asks_about_markets_plainly(query);
-    let mut changed = false;
-    let corrected = tokens
-        .into_iter()
-        .map(|token| {
-            if let Some(replacement) = find_live_search_token_correction(&token, names_allowed) {
-                changed = true;
-                replacement.to_string()
-            } else {
-                token
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    changed.then_some(corrected)
-}
-
 fn extract_crypto_price_target(query: &str) -> Option<(&'static str, &'static str)> {
-    let lower = build_corrected_live_search_query(query).unwrap_or_else(|| query.to_lowercase());
+    let lower = query.to_lowercase();
     let tokens = lower
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -31878,10 +31729,8 @@ enum MarketQuoteKind {
 }
 
 fn extract_market_quote_target(query: &str) -> Option<(String, String, MarketQuoteKind)> {
-    let corrected =
-        build_corrected_live_search_query(query).unwrap_or_else(|| query.to_lowercase());
     // Accents off, so "petróleo" finds "petroleo".
-    let lower = without_accents(&corrected.to_lowercase());
+    let lower = without_accents(&query.to_lowercase());
     let tokens = split_query_tokens_lower(&lower);
 
     for (needle, symbol, label, kind) in [
@@ -37044,8 +36893,7 @@ fn contains_four_digit_year(text: &str) -> bool {
 
 fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
-    let corrected = build_corrected_live_search_query(&normalized);
-    let search_seed = corrected.as_deref().unwrap_or(&normalized);
+    let search_seed = normalized.as_str();
     let lower = crate::text_safe::lower(&search_seed);
     let mut queries = Vec::new();
     let mut seen = HashSet::new();
@@ -37486,9 +37334,6 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
         );
     }
 
-    if let Some(corrected_query) = corrected {
-        push_unique_operator_web_search_query(&mut queries, &mut seen, corrected_query);
-    }
     push_unique_operator_web_search_query(&mut queries, &mut seen, normalized.clone());
 
     // "What is CRISPR? 2026" finds this year's news, not what CRISPR is: the
@@ -37500,13 +37345,6 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
         || looks_like_current_event_outcome_lookup(&normalized);
     if about_now && !contains_four_digit_year(&normalized) {
         if let Some(year) = current_year {
-            if let Some(corrected_query) = build_corrected_live_search_query(&normalized) {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{corrected_query} {year}"),
-                );
-            }
             push_unique_operator_web_search_query(
                 &mut queries,
                 &mut seen,
@@ -38054,8 +37892,7 @@ fn search_item_keyword_hit_counts(
     item: &OperatorBrowserWebSearchItem,
     prompt: &str,
 ) -> (usize, usize) {
-    let effective_prompt = build_corrected_live_search_query(prompt)
-        .unwrap_or_else(|| normalize_auto_web_lookup_text(prompt));
+    let effective_prompt = normalize_auto_web_lookup_text(prompt);
     let title_lower = crate::text_safe::lower(&item.title);
     let snippet_lower = crate::text_safe::lower(&item.snippet);
     let url_lower = crate::text_safe::lower(&item.url);
@@ -38751,8 +38588,7 @@ fn score_operator_web_search_item_for_prompt(
     item: &OperatorBrowserWebSearchItem,
     prompt: &str,
 ) -> i32 {
-    let effective_prompt = build_corrected_live_search_query(prompt)
-        .unwrap_or_else(|| normalize_auto_web_lookup_text(prompt));
+    let effective_prompt = normalize_auto_web_lookup_text(prompt);
     let title_lower = crate::text_safe::lower(&item.title);
     let snippet_lower = crate::text_safe::lower(&item.snippet);
     let url_lower = crate::text_safe::lower(&item.url);
@@ -46319,7 +46155,7 @@ fn extract_price_subject_label(prompt: &str) -> Option<String> {
         return Some(label);
     }
 
-    let lower = build_corrected_live_search_query(prompt).unwrap_or_else(|| prompt.to_lowercase());
+    let lower = prompt.to_lowercase();
     for (needle, label) in [
         ("bitcoin", "Bitcoin"),
         ("btc", "Bitcoin"),
@@ -48470,21 +48306,7 @@ pub(crate) fn preload_model_on_startup(
                 // 2026-09-30). Still inside the preload, so a message sent at
                 // once simply waits for it, as it waited for the load.
                 if let Some(ls) = guard.as_ref() {
-                    let read_started = std::time::Instant::now();
                     prime_everyday_instructions(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
-                    // The first launch of a new install: the graphics driver prepares the
-                    // engine's work for the first time (instructions 23 s instead of 5), and
-                    // the spelling repair's own work came next, 23 s more inside the person's
-                    // first message (2026-11-05). An update in the same place does not pay
-                    // it. Done here, before anyone types, only when this read was that slow.
-                    if read_started.elapsed() > std::time::Duration::from_secs(12) {
-                        let warm_started = std::time::Instant::now();
-                        let _ = crate::spelling::repair_with(&ls.inner.backend, &ls.inner.model, &ls.path, "teh wether is nise todey", crate::spelling::Settings::default());
-                        log::info!("Spelling repair made ready for a first launch in {} ms", warm_started.elapsed().as_millis());
-                    }
-                    // Last, and not timed above: only the everyday read tells a first
-                    // launch. Timed with it, the card rules made a slower PC take every
-                    // launch for a first one (Qwen3.5 4B: 7.5-12 s + 7.9 s, review 21 Dec).
                     prime_card_rules(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
                 }
             }
@@ -52085,19 +51907,9 @@ mod question_pieces_tests {
 }
 
 #[cfg(test)]
-mod search_correction_tests {
-    use super::{build_corrected_live_search_query, search_page_rest};
+mod search_page_rest_tests {
+    use super::search_page_rest;
     use std::time::Duration;
-
-    /// Typos of question words are fixed anywhere; names only where prices
-    /// are asked (2026-10-12).
-    #[test]
-    fn names_only_in_price_questions() {
-        assert_eq!(build_corrected_live_search_query("tell me about sivers semiconductors"), None);
-        assert_eq!(build_corrected_live_search_query("tell me about nvdias stock price").as_deref(), Some("tell me about nvidia stock price"));
-        assert!(build_corrected_live_search_query("wether in madrid tomorrow").is_some_and(|q| q.contains("weather")));
-        assert!(build_corrected_live_search_query("what is expected for nvdias next quarter").is_some_and(|q| q.contains("nvidia")));
-    }
 
     /// One failure rests a search page a minute, two in a row five.
     #[test]
@@ -60629,11 +60441,7 @@ pub fn send_message_streaming(
             } else {
                 &obsidian_notes
             };
-            // What the person meant, typing mistakes repaired: what code reads
-            // to decide what to build. "can u grpah y = 2x + 3" was repaired
-            // for the engine, but the graph check read "grpah" and nothing was
-            // drawn (robot, 2026-10-30). What they typed is still what is
-            // shown and saved.
+            // What code reads to decide what to build.
             // The person's own words only: an attached file's text is the engine's to read,
             // not code's to take as the request. A PDF of meeting minutes ("Present:
             // Helen...", "meeting") made "how many meetings did Ben miss?" a slide deck, and
@@ -60645,27 +60453,7 @@ pub fn send_message_streaming(
             } else if isolate_live_lookup {
                 build_isolated_live_web_lookup_prompt(&prompt, &prompt_with_live_context)
             } else if prompt_with_live_context == prompt {
-                // Typing mistakes repaired for the engine only: what they typed
-                // stays on screen and in the chat (see spelling.rs). Counts in
-                // the log, never their words.
-                let repair_started = std::time::Instant::now();
-                let repaired = crate::spelling::repair_with(
-                    ls.inner.backend,
-                    &ls.inner.model,
-                    &ls.path,
-                    &prompt,
-                    crate::spelling::Settings::default(),
-                );
-                if repaired.suspects > 0 {
-                    log::info!(
-                        "Spelling: {} of {} unknown words repaired in {} ms",
-                        repaired.changes.len(),
-                        repaired.suspects,
-                        repair_started.elapsed().as_millis()
-                    );
-                }
-                understood = attachment_free_classification_text(&repaired.text);
-                repaired.text
+                prompt.clone()
             } else {
                 prompt_with_live_context.clone()
             };
@@ -62189,12 +61977,6 @@ pub fn send_message_streaming(
                     has_unclosed_webpage_block(&full_response)
                 );
             }
-            // The engine's own words are real words: the spelling repair stops
-            // checking them before later answers (see spelling.rs).
-            if result.is_ok() {
-                crate::spelling::remember_words_in(&full_response[prefix_len.min(full_response.len())..], &prompt);
-            }
-
             match result {
                 Ok(_) => {
                     // The user has moved on: another message was sent while this
@@ -77977,7 +77759,7 @@ summarise this");
             ))
         );
         assert_eq!(
-            extract_market_quote_target("what is the current sivers price"),
+            extract_market_quote_target("what is the current silver price"),
             Some((
                 "SI=F".to_string(),
                 "Silver".to_string(),
@@ -78140,7 +77922,7 @@ summarise this");
         let bundle = AutoWebLookupContextBundle {
             context: String::new(),
             search_result: OperatorBrowserWebSearchResult {
-                query: "what is the current sivers price".to_string(),
+                query: "what is the current silver price".to_string(),
                 search_url: "https://example.com/search".to_string(),
                 final_url: "https://example.com/search".to_string(),
                 result_count: 1,
@@ -78161,21 +77943,34 @@ summarise this");
         };
 
         assert_eq!(
-            extract_direct_price_answer("what is the current sivers price", &bundle).as_deref(),
+            extract_direct_price_answer("what is the current silver price", &bundle).as_deref(),
             Some("Silver is trading at about $75.09 right now.")
         );
     }
 
     #[test]
-    fn build_operator_web_answer_query_candidates_adds_corrected_price_query() {
+    fn build_operator_web_answer_query_candidates_adds_price_query() {
         let queries =
-            build_operator_web_answer_query_candidates("what is the current sivers price");
+            build_operator_web_answer_query_candidates("what is the current silver price");
         assert!(queries
             .iter()
             .any(|query| query.eq_ignore_ascii_case("silver price")));
         assert!(queries
             .iter()
             .any(|query| query == "what is the current silver price"));
+    }
+
+    /// Words are searched as typed: a near word was once put in their place ("prime" read as "price").
+    #[test]
+    fn a_search_keeps_the_words_as_typed() {
+        for (asked, typed, never) in [
+            ("is 91 a prime number", "prime", "price"),
+            ("quien es el presidente de Peru", "presidente", "president de"),
+        ] {
+            let queries = build_operator_web_answer_query_candidates(asked);
+            assert!(queries.iter().any(|query| query.contains(typed)), "{queries:?}");
+            assert!(!queries.iter().any(|query| query.contains(never)), "{queries:?}");
+        }
     }
 
     #[test]
@@ -79278,7 +79073,7 @@ summarise this");
     }
 
     #[test]
-    fn search_result_scoring_prefers_corrected_silver_result_over_ticker_noise() {
+    fn search_result_scoring_prefers_silver_result_over_ticker_noise() {
         let silver = OperatorBrowserWebSearchItem {
             title: "Live Silver Price".to_string(),
             url: "https://silverprice.org/live-silver-price.html".to_string(),
@@ -79291,10 +79086,10 @@ summarise this");
         };
 
         assert!(
-            score_operator_web_search_item_for_prompt(&silver, "what is the current sivers price")
+            score_operator_web_search_item_for_prompt(&silver, "what is the current silver price")
                 > score_operator_web_search_item_for_prompt(
                     &ticker_noise,
-                    "what is the current sivers price"
+                    "what is the current silver price"
                 )
         );
     }
@@ -80546,11 +80341,6 @@ mod backup_source_tests {
     }
 }
 
-
-/// The message the engine reads after spelling repair. For probes.
-pub fn repaired_spelling_for_bench(backend: &LlamaBackend, model: &LlamaModel, model_path: &str, text: &str) -> String {
-    crate::spelling::repair(backend, model, model_path, text)
-}
 
 #[cfg(test)]
 mod knows_what_it_can_do {

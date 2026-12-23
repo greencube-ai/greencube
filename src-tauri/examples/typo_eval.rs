@@ -3,9 +3,8 @@
 //! line per answer. Graded by scripts/bench/grade-typos.cjs.
 //!
 //! cargo run --release --example typo_eval -- <engine.gguf> <typos-generated.json> <out.jsonl> <modes> [half]
-//!   modes: comma list of clean, typo, hard (mistakes on the key words), fixed
-//!   and hardfixed (those after the app's own spelling repair). half: dev,
-//!   held or all (default dev).
+//!   modes: comma list of clean, typo, hard (mistakes on the key words).
+//!   half: dev, held or all (default dev).
 
 use std::io::Write;
 use std::time::Instant;
@@ -35,15 +34,8 @@ fn main() {
             let message = match mode.as_str() {
                 "clean" => item["clean"].as_str().unwrap().to_string(),
                 "typo" | "hard" => item[mode.as_str()].as_str().unwrap().to_string(),
-                "fixed" | "hardfixed" => app_lib::commands::repaired_spelling_for_bench(
-                    loaded.backend,
-                    &loaded.model,
-                    &model_path,
-                    item[if mode == "fixed" { "typo" } else { "hard" }].as_str().unwrap(),
-                ),
                 other => panic!("unknown mode {other}"),
             };
-            let repair_ms = started.elapsed().as_millis();
             app_lib::commands::prime_for_bench_message(loaded.backend, &loaded.model, &model_path, &message, 4_096);
             let prompt = app_lib::commands::chat_prompt_for_bench(&loaded.model, &model_path, &message, 4_096);
             let mut answer = String::new();
@@ -61,7 +53,7 @@ fn main() {
             );
             let line = serde_json::json!({
                 "engine": engine, "id": item["id"], "half": item["half"], "lang": item["lang"], "mode": mode,
-                "asked": message, "answer": answer.trim(), "secs": started.elapsed().as_secs_f64(), "repair_ms": repair_ms,
+                "asked": message, "answer": answer.trim(), "secs": started.elapsed().as_secs_f64(),
             });
             writeln!(out, "{line}").unwrap();
             out.flush().ok();
