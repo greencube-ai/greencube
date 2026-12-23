@@ -1237,6 +1237,8 @@ fn save_disk_chat(ctx: &LlamaContext, model: &LlamaModel, quantized_kv: bool, to
 
 /// Most words Prompt Lookup guesses in one step.
 const PROMPT_LOOKUP_DRAFT: usize = 6;
+/// The most words the helper model may guess in one step.
+const DEEPEST_DRAFT: i32 = 10;
 
 /// Words a context must be able to take back after a wrong guess. Only models that keep
 /// a running state (Qwen3.5, LFM2, Nemotron-H...) need it asked for, and llama.cpp
@@ -3953,22 +3955,13 @@ where
                     };
                     match static_draft.new_context_with_ctx_other(backend, draft_params, &ctx) {
                         Ok(draft_ctx) => {
-                            // Hardware-adaptive MTP draft depth (11 Dec paired sweep on Intel iGPU):
-                            // Integrated GPUs & CPU are memory-bandwidth bound, so n_max=2 avoids wasted
-                            // draft verification work and wins on both Cube 2B (21.74 vs 20.60 tok/s)
-                            // and Cube 4B (12.30 vs 10.68 tok/s, 172s vs 190s). Discrete GPUs with fast
-                            // dedicated VRAM may go to 4. This is the limit: `DraftDepth` finds the best
-                            // depth below it while writing.
-                            let default_n_max = if graphics_is_integrated() || is_processor_only_context() || !draft_on_gpu {
-                                2
-                            } else {
-                                4
-                            };
+                            // Only the ceiling, the same for every computer: `DraftDepth`
+                            // finds the best depth below it while writing.
                             let n_max = std::env::var("GREENCUBE_MTP_N_MAX")
                                 .ok()
                                 .and_then(|v| v.trim().parse::<i32>().ok())
                                 .filter(|&n| (1..=16).contains(&n))
-                                .unwrap_or(default_n_max);
+                                .unwrap_or(DEEPEST_DRAFT);
                             let mtp_params = llama_cpp_2::speculative::MtpSpeculativeParams {
                                 n_max,
                                 n_min: 0,
@@ -4179,16 +4172,17 @@ where
         let mtp = handle.mtp_mut().expect("checked above");
         let _ = mtp.begin(&tokens);
         let mut next_token = sampler.pick_ith(mtp.target_context(), -1);
-        let mut verify_batch = LlamaBatch::new(10, 1);
-        let mut accepted_batch = LlamaBatch::new(10, 1);
+        let deepest = mtp.n_max();
+        let mut verify_batch = LlamaBatch::new(deepest.max(PROMPT_LOOKUP_DRAFT) + 1, 1);
+        let mut accepted_batch = LlamaBatch::new(PROMPT_LOOKUP_DRAFT + 1, 1);
         let mut drafted_total = 0usize;
         let mut accepted_total = 0usize;
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
-        let deepest = mtp.n_max();
         let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
         let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
         let mut depth = learned.filter(|depth| depth.deepest() == deepest).unwrap_or_else(|| DraftDepth::new(deepest));
+        depth.begin_answer();
         // The first step of an answer can include one-off work of the graphics driver.
         let mut first_step = true;
 
@@ -4238,7 +4232,7 @@ where
                 Vec::new()
             };
             let mtp_draft_pending = !using_pld && !raw_draft.is_empty();
-            let max_step_draft = if using_pld { PROMPT_LOOKUP_DRAFT } else { 4 };
+            let max_step_draft = if using_pld { PROMPT_LOOKUP_DRAFT } else { deepest };
             let draft_len = raw_draft.len().min(rem_after).min(max_step_draft);
             let draft = &raw_draft[..draft_len];
             if using_pld {
@@ -4346,13 +4340,14 @@ where
             }
             first_step = false;
         };
+        let best_depth = depth.best();
         if let Ok(mut learned) = DRAFT_DEPTH.lock() {
             *learned = Some(depth);
         }
 
         if drafted_total > 0 {
             log::info!(
-                "MTP speculative stats: accepted {accepted_total}/{drafted_total} drafts ({:.0}%)",
+                "MTP speculative stats: accepted {accepted_total}/{drafted_total} drafts ({:.0}%), best depth now {best_depth}",
                 (accepted_total as f64 / drafted_total as f64) * 100.0
             );
         }

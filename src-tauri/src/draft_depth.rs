@@ -1,61 +1,103 @@
 //! How many words ahead the helper model should guess, learned while it writes.
 //!
 //! One more guess costs time on every step and pays only when it is right. How
-//! much time, and how often, depends on the engine, the graphics card and the
+//! much time depends on the engine and the computer: a big graphics card hardly
+//! notices ten, a laptop's processor feels the second. How often depends on the
 //! text: chat rarely lets a fourth guess through, a code edit nearly always
-//! does. So both are measured on this computer and the fastest depth is used.
+//! does. So the times are kept from one answer to the next, the hits are counted
+//! afresh for each answer, and nobody has to say what kind of computer this is.
 
-/// Steps at each depth before any is preferred.
+/// Steps at a depth before its time is trusted.
 const FIRST_LOOKS: u32 = 2;
 /// Afterwards, one step in this many tries the depth next to the best one.
 const LOOK_AGAIN: u32 = 12;
+/// Timed before anything is preferred. Deeper ones only when they promise more.
+const FIRST_DEPTHS: usize = 2;
+/// What an answer starts from, worth this many guesses already seen.
+const USUAL_CHANCE: f32 = 0.6;
+const USUAL_WEIGHT: f32 = 4.0;
+/// The least a new guess counts, so a change inside an answer is noticed.
+const SLOWEST_LEARNING: f32 = 0.06;
 
 #[derive(Debug, Clone)]
 pub struct DraftDepth {
     /// How often a guess is right when every guess before it was. One number for
     /// all depths: measured, it hardly changes from one guess to the next.
     chance: f32,
+    /// Guesses put to the test in this answer.
+    tested: u32,
     /// At `[n]`: seconds for a step with `n` guesses, and how many were timed.
     seconds: Vec<(f32, u32)>,
     steps: u32,
+    /// The last look past the best depth went well: look once more right away.
+    promising: bool,
 }
 
 impl DraftDepth {
     pub fn new(deepest: usize) -> Self {
-        Self { chance: 0.6, seconds: vec![(0.0, 0); deepest + 1], steps: 0 }
+        Self { chance: USUAL_CHANCE, tested: 0, seconds: vec![(0.0, 0); deepest + 1], steps: 0, promising: false }
     }
 
     pub fn deepest(&self) -> usize {
         self.seconds.len() - 1
     }
 
+    /// A new answer is a new text; the computer is still the same.
+    pub fn begin_answer(&mut self) {
+        self.chance = USUAL_CHANCE;
+        self.tested = 0;
+        self.promising = false;
+    }
+
     /// The number of guesses for the next step.
     pub fn next(&mut self) -> usize {
-        // The middle is the likely winner, so start from there.
-        let middle = self.deepest().div_ceil(2);
-        let unknown = (0..self.seconds.len())
+        // One guess is the likely winner on most computers, so start there.
+        let first = FIRST_DEPTHS.min(self.deepest());
+        let unknown = (0..=first)
             .filter(|&depth| self.seconds[depth].1 < FIRST_LOOKS)
-            .min_by_key(|&depth| (self.seconds[depth].1, depth.abs_diff(middle)));
+            .min_by_key(|&depth| (self.seconds[depth].1, depth.abs_diff(1)));
         if let Some(depth) = unknown {
             return depth;
         }
-        self.steps += 1;
         let best = self.best();
+        let deeper = (best + 1).min(self.deepest());
+        if best == self.known() && deeper > best && self.words(deeper) / self.expected_seconds(deeper) > self.speed(best) {
+            return deeper;
+        }
+        self.steps += 1;
+        if self.promising {
+            return deeper;
+        }
         if self.steps % LOOK_AGAIN != 0 {
             return best;
         }
-        let deeper = self.steps / LOOK_AGAIN % 2 == 0;
-        if best == 0 || (deeper && best < self.deepest()) { (best + 1).min(self.deepest()) } else { best - 1 }
+        if best == 0 || self.steps / LOOK_AGAIN % 2 == 0 { deeper } else { best - 1 }
+    }
+
+    /// The deepest depth whose time, and that of all before it, is trusted.
+    fn known(&self) -> usize {
+        self.seconds.iter().take_while(|(_, timed)| *timed >= FIRST_LOOKS).count().saturating_sub(1)
+    }
+
+    /// Words a step brings: the one the engine writes itself, and each guess that gets through.
+    fn words(&self, depth: usize) -> f32 {
+        (0..=depth as i32).map(|guess| self.chance.powi(guess)).sum()
+    }
+
+    fn speed(&self, depth: usize) -> f32 {
+        self.words(depth) / self.seconds[depth].0.max(1e-6)
+    }
+
+    /// The time of a depth not tried yet: one more guess costs what the others did.
+    fn expected_seconds(&self, depth: usize) -> f32 {
+        let known = self.known().max(1);
+        let each = ((self.seconds[known].0 - self.seconds[0].0) / known as f32).max(0.0);
+        (self.seconds[known].0 + each * depth.saturating_sub(known) as f32).max(1e-6)
     }
 
     /// The depth that writes the most words per second.
-    fn best(&self) -> usize {
-        let speed = |depth: usize| {
-            // The word the engine writes itself, and each guess that gets through.
-            let words: f32 = (0..=depth as i32).map(|guess| self.chance.powi(guess)).sum();
-            words / self.seconds[depth].0.max(1e-6)
-        };
-        (0..self.seconds.len()).max_by(|&a, &b| speed(a).total_cmp(&speed(b))).unwrap_or(0)
+    pub fn best(&self) -> usize {
+        (0..=self.known()).max_by(|&a, &b| self.speed(a).total_cmp(&self.speed(b))).unwrap_or(0)
     }
 
     /// What a finished step showed: `guessed` words, the first `right` of them
@@ -65,7 +107,9 @@ impl DraftDepth {
         // Guesses after the first wrong one were never put to the test.
         for guess in 0..guessed.min(right + 1) {
             let outcome = if guess < right { 1.0 } else { 0.0 };
-            self.chance += 0.06 * (outcome - self.chance);
+            self.tested += 1;
+            let counts = (1.0 / (self.tested as f32 + USUAL_WEIGHT)).max(SLOWEST_LEARNING);
+            self.chance += counts * (outcome - self.chance);
         }
         if let Some(took) = seconds {
             let (usual, timed) = &mut self.seconds[guessed];
@@ -77,6 +121,7 @@ impl DraftDepth {
             };
             *timed = timed.saturating_add(1);
         }
+        self.promising = guessed > self.best() && right >= guessed;
     }
 }
 
@@ -135,5 +180,46 @@ mod tests {
     fn a_hiccup_does_not_rule_a_depth_out() {
         let (depth, _) = settle(&mut DraftDepth::new(2), 600, 0.9, |n, step| if step % 37 == 0 { 3.0 } else { 0.040 + 0.003 * n as f32 });
         assert_eq!(depth, 2);
+    }
+
+    #[test]
+    fn a_big_card_goes_as_deep_as_the_text_allows() {
+        let card = |n: usize, _| 0.010 + 0.0003 * n as f32;
+        let mut depth = DraftDepth::new(10);
+        assert!(settle(&mut depth, 400, 0.97, card).0 >= 9);
+        depth.begin_answer();
+        assert!((1..=5).contains(&settle(&mut depth, 400, 0.5, card).0));
+    }
+
+    #[test]
+    fn a_processor_never_pays_for_the_deep_ones() {
+        // Steps measured on a laptop: 80 ms alone, about 31 ms more for each guess.
+        let mut depth = DraftDepth::new(10);
+        let mut deepest = 0;
+        for _ in 0..300 {
+            let guessed = depth.next();
+            deepest = deepest.max(guessed);
+            depth.learn(guessed, 0, Some(0.080 + 0.031 * guessed as f32));
+        }
+        assert_eq!(depth.best(), 0);
+        assert!(deepest <= 2, "{deepest}");
+    }
+
+    #[test]
+    fn a_new_answer_forgets_the_text_but_not_the_computer() {
+        let time = |n: usize, _| 0.080 + 0.031 * n as f32;
+        let mut depth = DraftDepth::new(10);
+        settle(&mut depth, 200, 0.2, time);
+        assert_eq!(depth.best(), 0);
+        let timed = depth.seconds.clone();
+        depth.begin_answer();
+        assert_eq!(depth.seconds, timed);
+        assert!(settle(&mut depth, 60, 0.97, time).0 >= 3);
+    }
+
+    #[test]
+    fn a_ceiling_of_one_or_none_is_fine() {
+        assert!(settle(&mut DraftDepth::new(1), 50, 0.9, |_, _| 0.05).0 <= 1);
+        assert_eq!(settle(&mut DraftDepth::new(0), 50, 0.9, |_, _| 0.05).0, 0);
     }
 }
