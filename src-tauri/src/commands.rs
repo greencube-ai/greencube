@@ -37733,7 +37733,7 @@ fn without_earlier_years_sentences(text: &str, this_year: i32) -> String {
 /// day's articles and live blogs (2026-10-12). The search the engine wrote
 /// when there is one, else the question; in the question's language.
 fn dated_news_query(prompt: &str, written: Option<&str>) -> Option<String> {
-    if !(looks_like_news_lookup(prompt) || asked_for_news(prompt)) {
+    if !is_about_news(prompt) {
         return None;
     }
     let (year, month, day) = current_operator_web_lookup_date()?;
@@ -37844,9 +37844,23 @@ fn prompt_focus_keywords(prompt: &str) -> Vec<String> {
 }
 
 fn answer_covers_prompt_focus(prompt: &str, answer: &str) -> bool {
+    prompt_focus_in(prompt, answer) == Focus::Covered
+}
+
+/// How much of what the question is about an answer names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    Covered,
+    /// Something of it. A right answer often says the rest in other words ("the CEO" for "who
+    /// runs"), so this is a doubt to check, not a reason to throw the answer away.
+    Partly,
+    Missing,
+}
+
+fn prompt_focus_in(prompt: &str, answer: &str) -> Focus {
     let focus_keywords = prompt_focus_keywords(prompt);
     if focus_keywords.len() <= 1 {
-        return true;
+        return Focus::Covered;
     }
 
     let answer_lower = crate::text_safe::lower(&answer);
@@ -37860,19 +37874,26 @@ fn answer_covers_prompt_focus(prompt: &str, answer: &str) -> bool {
             bare.chars().next().is_some_and(char::is_uppercase) && without_accents(&bare.to_lowercase()) == place
         })
     };
-    if places_asked_about(prompt).iter().any(|place| named_in_prompt(place) && !answer_plain.contains(place.as_str())) {
-        return false;
-    }
+    let place_not_said =
+        places_asked_about(prompt).iter().any(|place| named_in_prompt(place) && !answer_plain.contains(place.as_str()));
     let short_forms = short_forms_in(answer);
     let hits = focus_keywords
         .iter()
-        .filter(|keyword| answer_lower.contains(&focus_stem(keyword)) || names_its_short_form(keyword, &short_forms))
+        .filter(|keyword| {
+            answer_plain.contains(&focus_stem(&without_accents(keyword))) || names_its_short_form(keyword, &short_forms)
+        })
         .count();
 
     // At least half of what the question is about, up to two words, as for
     // search results (`search_result_is_off_topic`). Two of two threw away
     // "Jannik Sinner is world number one" for not saying "tennis".
-    hits >= focus_keywords.len().div_ceil(2).min(2)
+    if hits >= focus_keywords.len().div_ceil(2).min(2) && !place_not_said {
+        Focus::Covered
+    } else if hits > 0 {
+        Focus::Partly
+    } else {
+        Focus::Missing
+    }
 }
 
 /// The short forms a text writes a name in: "U.S." as "us", and the first
@@ -38365,6 +38386,10 @@ fn looks_like_pope_lookup(prompt: &str) -> bool {
 /// News asked for: the kind classifier says so, or the Spanish words do
 /// (Seed has no classifier). Not used by the word lists that decide the kind,
 /// which this reads.
+fn is_about_news(prompt: &str) -> bool {
+    looks_like_news_lookup(prompt) || asked_for_news(prompt)
+}
+
 fn asked_for_news(prompt: &str) -> bool {
     let lower = without_accents(&prompt.to_lowercase());
     crate::embed_router::web_kind(prompt) == Some(crate::embed_router::WebKind::News)
@@ -47179,7 +47204,7 @@ fn build_auto_web_lookup_context_from(
 ) -> Option<AutoWebLookupContextBundle> {
     let prompt = query;
     // The latest news is not a summary that only speaks of earlier years.
-    if looks_like_news_lookup(query) || asked_for_news(query) {
+    if is_about_news(query) {
         if let Some(year) = current_operator_web_lookup_year() {
             let before = search_result.results.len();
             search_result.results.retain(|item| !only_about_earlier_years(&format!("{} {}", item.title, item.snippet), year));
@@ -52311,6 +52336,51 @@ World War I (1914-1918) was not caused by a single event but by a complex web of
         assert!(!answer_covers_prompt_focus("huelga de renfe esta semana", "Iberia anuncia nuevas rutas a Asia para el invierno."));
     }
 
+    /// Named in part is a doubt for the engine's check; named not at all is another subject.
+    #[test]
+    fn a_right_answer_in_its_own_words_is_a_doubt_not_a_refusal() {
+        use super::{prompt_focus_in, Focus};
+        let asked = "whos in charge over at Siemens nowadays";
+        assert_eq!(prompt_focus_in(asked, "**Roland Busch** is the chief executive of Siemens."), Focus::Partly);
+        assert_eq!(prompt_focus_in(asked, "The weather in Madrid is sunny."), Focus::Missing);
+        // With or without its accents.
+        assert_eq!(prompt_focus_in("latest results from Citroen group", "**Citroën** Group results rose 3%."), Focus::Covered);
+        // The place left out is a doubt too: the pages found have to be about it.
+        let asked = "how many public holidays are there in Austria";
+        assert_eq!(prompt_focus_in(asked, "There are 13 public holidays a year."), Focus::Partly);
+    }
+
+    #[test]
+    fn few_sources_are_answered_with_a_note_and_prices_are_not() {
+        use super::{evidence_backing, AutoWebLookupContextBundle, Backing, OperatorBrowserWebSearchItem, OperatorBrowserWebSearchResult};
+        let bundle = |title: &str, url: &str, snippet: &str| AutoWebLookupContextBundle {
+            context: String::new(),
+            search_result: OperatorBrowserWebSearchResult {
+                query: String::new(),
+                search_url: String::new(),
+                final_url: String::new(),
+                result_count: 1,
+                results: vec![OperatorBrowserWebSearchItem { title: title.into(), url: url.into(), snippet: snippet.into() }],
+                note: "1 result".into(),
+                trace: Vec::new(),
+            },
+            fetched_sources: Vec::new(),
+            progressive_direct_answer: None,
+        };
+        let bridge = bundle("How long is the Vasco da Gama bridge", "https://bridges.example/vasco", "The Vasco da Gama bridge is 12.3 km long.");
+        assert_eq!(evidence_backing("how long is the Vasco da Gama bridge", &bridge), Backing::Few);
+        assert_eq!(evidence_backing("who painted the Night Watch", &bridge), Backing::Nothing);
+        // A similar name is another subject.
+        let similar = bundle("Vascona Robotics profile", "https://firms.example/vascona", "Vascona Robotics is a company that makes welding arms.");
+        assert_eq!(evidence_backing("what does the company vascolide robotics make", &similar), Backing::Nothing);
+        assert_eq!(evidence_backing("what does the company vascona robotics make", &similar), Backing::Few);
+        assert_eq!(evidence_backing("latest news about the Vasco da Gama bridge", &bridge), Backing::Nothing);
+        let price = bundle("Platinum price", "https://metals.example/platinum", "Platinum price today: $900");
+        assert_eq!(evidence_backing("what is the current platinum price", &price), Backing::Nothing);
+        let said = super::append_sources_and_note("how long is the Vasco da Gama bridge", "It is **12.3 km** long.".into(), &bridge, Some("Check it."));
+        assert!(said.contains("\n\nCheck it.\n\nSources: 1. "), "{said}");
+    }
+
     /// "Latest news on USA vs Iraq": Reuters was read and the answer thrown
     /// away for not saying "USA" (2026-10-13). A short form is the name.
     #[test]
@@ -53557,6 +53627,16 @@ fn append_live_search_sources(
     answer: String,
     bundle: &AutoWebLookupContextBundle,
 ) -> String {
+    append_sources_and_note(prompt, answer, bundle, None)
+}
+
+/// The answer, a line to say under it when there is one, and its sources.
+fn append_sources_and_note(
+    prompt: &str,
+    answer: String,
+    bundle: &AutoWebLookupContextBundle,
+    note: Option<&str>,
+) -> String {
     if answer.trim().is_empty() || is_clean_abstain_answer(&answer) {
         return answer;
     }
@@ -53641,8 +53721,9 @@ fn append_live_search_sources(
         }
     }
 
+    let note = note.map(|line| format!("\n\n{line}")).unwrap_or_default();
     if links.is_empty() {
-        answer
+        format!("{answer}{note}")
     } else {
         let inline_citations = links
             .iter()
@@ -53656,7 +53737,7 @@ fn append_live_search_sources(
             .map(|(index, (title, url))| format!("{}. [{title}]({url})", index + 1))
             .collect::<Vec<_>>()
             .join(" · ");
-        format!("{answer} {inline_citations}\n\nSources: {source_list}")
+        format!("{answer} {inline_citations}{note}\n\nSources: {source_list}")
     }
 }
 
@@ -54387,6 +54468,83 @@ fn words_naming_the_subject(prompt: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the pages and results found can carry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backing {
+    /// A trusted site, or several that agree.
+    Enough,
+    /// Something on the subject from too few sites. Refusing it left the engine to answer from
+    /// memory, which is worse: it is answered, the engine's own check has to pass it, and the
+    /// answer says it rests on few sources.
+    Few,
+    Nothing,
+}
+
+/// What the pages and results say, without the search query the context opens with.
+fn words_found(bundle: &AutoWebLookupContextBundle) -> String {
+    bundle
+        .fetched_sources
+        .iter()
+        .map(|source| format!("{} {} ", source.title, source.preview))
+        .chain(bundle.search_result.results.iter().map(|item| format!("{} {} ", item.title, item.snippet)))
+        .collect()
+}
+
+/// A long word of the question that nothing found contains is most likely the name asked about,
+/// and what was found is about a similar one ("Trellis" for "Trelluvia"). The engine's own check
+/// lets similar names through, so this is told by the words.
+fn asks_about_a_word_not_found(prompt: &str, bundle: &AutoWebLookupContextBundle) -> bool {
+    let found = without_accents(&words_found(bundle).to_lowercase());
+    // A place asked about too: an answer may leave it out, the pages may not.
+    if places_asked_about(prompt).iter().any(|place| !found.contains(place.as_str())) {
+        return true;
+    }
+    prompt_focus_keywords(&without_accents(&prompt.to_lowercase()))
+        .iter()
+        .any(|word| word.chars().count() >= 7 && !found.contains(&focus_stem(word)))
+}
+
+fn evidence_backing(prompt: &str, bundle: &AutoWebLookupContextBundle) -> Backing {
+    if bundle_has_sufficient_evidence(prompt, bundle) {
+        return Backing::Enough;
+    }
+    // One old page gives a wrong price, forecast, fixture, result or piece of news: those still
+    // need more.
+    if !matches!(
+        classify_auto_web_lookup_topic(prompt),
+        AutoWebLookupTopic::Generic | AutoWebLookupTopic::PublicFigureCurrent
+    ) || is_about_news(prompt)
+        || asks_about_a_word_not_found(prompt, bundle)
+    {
+        return Backing::Nothing;
+    }
+    let read = bundle.fetched_sources.iter().map(|source| OperatorBrowserWebSearchItem {
+        title: source.title.clone(),
+        url: source.url.clone(),
+        snippet: source.preview.clone(),
+    });
+    if read.chain(bundle.search_result.results.iter().cloned()).any(|item| !search_result_is_off_topic(&item, prompt)) {
+        Backing::Few
+    } else {
+        Backing::Nothing
+    }
+}
+
+/// Said under an answer that rests on few sources (`Backing::Few`).
+fn few_sources_note(prompt: &str) -> &'static str {
+    use crate::app_lang::Lang;
+    match crate::app_lang::of(prompt) {
+        Lang::En => "This rests on few sources, so check it if it matters.",
+        Lang::Es => "Se basa en pocas fuentes: compruébalo si es importante.",
+        Lang::Ca => "Es basa en poques fonts: comprova-ho si és important.",
+        Lang::Fr => "Cela repose sur peu de sources : à vérifier si c'est important.",
+        Lang::Pt => "Baseia-se em poucas fontes: confirme se for importante.",
+        Lang::It => "Si basa su poche fonti: verifica se è importante.",
+        Lang::De => "Das stützt sich auf wenige Quellen: Prüfe es nach, wenn es wichtig ist.",
+        Lang::Nl => "Dit steunt op weinig bronnen: controleer het als het belangrijk is.",
+    }
+}
+
 /// Search results from different sites the app trusts for the question (AP,
 /// Reuters, the BBC… for news). Their own summaries are evidence when their
 /// pages cannot be read: asked the latest news on the Trump administration,
@@ -54553,10 +54711,15 @@ fn validate_auto_web_lookup_answer(
         };
     }
 
-    if !answer_covers_prompt_focus(prompt, answer) {
+    let focus = prompt_focus_in(prompt, answer);
+    // News gets no benefit of the doubt: a page about the company, not its news, passes the
+    // engine's check (a list of car models for "what's going on with" the maker).
+    if focus == Focus::Missing
+        || (focus == Focus::Partly && (is_about_news(prompt) || asks_about_a_word_not_found(prompt, bundle)))
+    {
         return AutoWebLookupValidation {
             valid: false,
-            reason: "answer does not cover the main terms in the question".to_string(),
+            reason: "answer is about something else than the question".to_string(),
         };
     }
 
@@ -54599,7 +54762,8 @@ fn validate_auto_web_lookup_answer(
 
     let trust_score = highest_trusted_source_score(prompt, bundle);
     let independent_sources = independent_fetched_source_count(&bundle.fetched_sources);
-    if !bundle_has_sufficient_evidence(prompt, bundle) {
+    let backing = evidence_backing(prompt, bundle);
+    if backing == Backing::Nothing {
         return AutoWebLookupValidation {
             valid: false,
             reason: format!(
@@ -54621,7 +54785,8 @@ fn validate_auto_web_lookup_answer(
         || looks_like_roster_lookup(prompt)
         || looks_like_broad_current_events_lookup(prompt)
         || !compound_parts.is_empty();
-    if (trust_score >= 8 || independent_sources >= 2) && !is_hard_query_category {
+    let in_doubt = focus == Focus::Partly || backing == Backing::Few;
+    if (trust_score >= 8 || independent_sources >= 2) && !is_hard_query_category && !in_doubt {
         return AutoWebLookupValidation {
             valid: true,
             reason: format!(
@@ -54631,15 +54796,16 @@ fn validate_auto_web_lookup_answer(
     }
 
     let Some(valid) = model_verdict(backend, model, model_path, prompt, answer, &bundle.context, context_size) else {
-        let must_fail_closed = !matches!(
-            classify_auto_web_lookup_topic(prompt),
-            AutoWebLookupTopic::Generic
-        );
+        let must_fail_closed = in_doubt
+            || !matches!(
+                classify_auto_web_lookup_topic(prompt),
+                AutoWebLookupTopic::Generic
+            );
         return AutoWebLookupValidation {
             valid: !must_fail_closed,
             reason: if must_fail_closed {
                 format!(
-                    "time-sensitive answer rejected because the validator was unavailable (best_trust={trust_score})"
+                    "time-sensitive or doubtful answer rejected because the validator was unavailable (best_trust={trust_score})"
                 )
             } else {
                 format!(
@@ -54788,12 +54954,7 @@ fn try_generate_auto_web_lookup_answer(
         let named = crate::routing::normalize(&title);
         // What the pages and results say, not the context, which opens with
         // the search query and so always contains the title.
-        let found: String = bundle
-            .fetched_sources
-            .iter()
-            .map(|source| format!("{} {} ", source.title, source.preview))
-            .chain(bundle.search_result.results.iter().map(|r| format!("{} {} ", r.title, r.snippet)))
-            .collect();
+        let found = words_found(&bundle);
         if !named.is_empty() && !crate::routing::normalize(&found).contains(&named) {
             log::info!("[answer] \"{title}\" is on none of the pages read; not answering from them");
             return None;
@@ -54859,7 +55020,8 @@ fn try_generate_auto_web_lookup_answer(
     // check), so the engine spent 60-95 s on a CPU writing it to be thrown away
     // (a friend's session replayed, 2026-10-12). Fares are the exception: an
     // answer naming where to check is kept before validation.
-    if fares_note.is_empty() && !bundle_has_sufficient_evidence(prompt, &bundle) {
+    let backing = evidence_backing(prompt, &bundle);
+    if fares_note.is_empty() && backing == Backing::Nothing {
         log::info!("[answer] not written: the evidence cannot carry an answer");
         note_rejected_answer("evidence lacked an authoritative source or independent corroboration", "(not written)");
         return None;
@@ -54993,8 +55155,9 @@ fn try_generate_auto_web_lookup_answer(
             context_size,
         );
         if validation.valid {
-            log::info!("[answer] validation passed: {}", validation.reason);
-            Some(append_live_search_sources(prompt, answer, &bundle))
+            log::info!("[answer] validation passed ({backing:?} evidence): {}", validation.reason);
+            let note = (backing == Backing::Few).then(|| few_sources_note(prompt));
+            Some(append_sources_and_note(prompt, answer, &bundle, note))
         } else {
             log::info!("[answer] validation failed: {}", validation.reason);
             note_rejected_answer(&validation.reason, &answer);
