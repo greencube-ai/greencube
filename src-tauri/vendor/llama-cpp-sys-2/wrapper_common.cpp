@@ -159,7 +159,7 @@ extern "C" void llama_rs_memory_breakdown_print(const struct llama_context * ctx
 extern "C" size_t llama_rs_context_bytes(const struct llama_context * ctx) {
     size_t bytes = 0;
     for (const auto & entry : llama_get_memory_breakdown(ctx)) {
-        bytes += entry.second.context;
+        bytes += entry.second.context + entry.second.compute;
     }
     return bytes;
 }
