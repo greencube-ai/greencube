@@ -409,6 +409,14 @@ fn is_hidden(e: &DirEntry) -> bool {
         .unwrap_or_default()
 }
 
+/// `<LLVM>/lib/libomp.lib`, found from `<LLVM>/lib/clang/<version>`. Forward slashes, for CMake.
+fn llvm_openmp(clang_cl: &str) -> Option<String> {
+    let output = Command::new(clang_cl).arg("-print-resource-dir").output().ok()?;
+    let resources = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+    let library = resources.parent()?.parent()?.join("libomp.lib");
+    library.is_file().then(|| library.display().to_string().replace('\\', "/"))
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
@@ -1032,6 +1040,12 @@ fn main() {
     println!("cargo:rerun-if-env-changed=LLAMA_CMAKE_CXX_COMPILER");
     if let Ok(c_compiler) = env::var("LLAMA_CMAKE_C_COMPILER") {
         if !c_compiler.trim().is_empty() {
+            // Visual Studio has a libomp.lib of its own, for a DLL that may not be
+            // shipped with an app. Name LLVM's, so the engine asks for LLVM's
+            // libomp.dll, which may (Apache 2.0 with the LLVM exception).
+            if let Some(libomp) = llvm_openmp(c_compiler.trim()).filter(|_| target_triple.contains("msvc")) {
+                config.define("OpenMP_libomp_LIBRARY", libomp);
+            }
             config.define("CMAKE_C_COMPILER", c_compiler);
         }
     }
