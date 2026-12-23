@@ -303,10 +303,10 @@ function PickView({
         <h1 className="m-0 text-[32px] leading-[1.15]" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
           {showTwoChoices
             ? tr("What will you use GreenCube for {most}?", {
-                most: <em className="text-[var(--m-sage-deep)]">{t("most")}</em>,
+                most: <span className="text-[var(--m-sage-deep)]">{t("most")}</span>,
               })
             : tr("This PC gets {engine}", {
-                engine: <em className="text-[var(--m-sage-deep)]">{engine.display_name}</em>,
+                engine: <span className="text-[var(--m-sage-deep)]">{engine.display_name}</span>,
               })}
         </h1>
         <p className="mt-2.5 text-[14.5px] leading-relaxed text-ink-soft">{lede}</p>

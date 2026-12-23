@@ -159,7 +159,7 @@ export default function EnginePage({
               <>
                 <h3 className="m-0 text-[21px] text-ink" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
                   {tr("Answering you: {engine}", {
-                    engine: <em className="italic text-[var(--m-sage-deep)]">{answering.display_name}</em>,
+                    engine: <span className="text-[var(--m-sage-deep)]">{answering.display_name}</span>,
                   })}
                 </h3>
                 <div className="mt-1.5">
