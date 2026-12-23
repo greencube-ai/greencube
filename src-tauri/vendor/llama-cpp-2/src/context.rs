@@ -671,8 +671,8 @@ impl<'model> LlamaContext<'model> {
         }
     }
 
-    /// Bytes this context holds for the conversation itself (caches and running
-    /// states), on every device, without its work buffers.
+    /// Bytes this context holds on every device: caches, running states and work
+    /// buffers, as llama.cpp allocated them. The model's weights are not in it.
     #[cfg(feature = "common")]
     #[must_use]
     pub fn context_bytes(&self) -> usize {

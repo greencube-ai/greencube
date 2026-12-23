@@ -1990,10 +1990,15 @@ fn process_private_bytes() -> Option<u64> {
 
 /// How much memory a window costs beside this engine, measured with the answers' own
 /// settings (`inference::context_params_at`): two short-lived conversations, 4,096
-/// and 16,384 tokens, and how much this process's memory grew for each. It counts
-/// whatever llama.cpp really allocates for this engine (sliding-window layers, layers
-/// that share a cache, work buffers, the cache type), so it holds for any engine a
-/// person brings.
+/// and 16,384 tokens, and what llama.cpp says it allocated for each. It counts
+/// whatever this engine really needs (sliding-window layers, layers that share a cache,
+/// work buffers, the cache type), so it holds for any engine a person brings.
+///
+/// The cost per token used to come from how much this process grew. That is not steady:
+/// memory freed a moment earlier is used again without growing, and Granite 4 1B came out
+/// at 16 KB a token for a real 28 (23 Dec). The growth still counts for the fixed part
+/// when it is larger: the graphics driver and llama.cpp's bookkeeping take 50 to 300 MB
+/// that no buffer shows.
 ///
 /// llama.cpp's own fitter could not be used for this on the processor: it weighs
 /// against the PC's total memory as if nothing else ran, and it leaves out the
@@ -2009,14 +2014,14 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
     let available = crate::hardware::available_memory_bytes(&sys);
     // The cache the answers will use, decided the same way they decide it.
     let q8 = crate::inference::should_use_quantized_kv(model);
-    let probe = |window: u32| -> Option<u64> {
+    // (what llama.cpp says it allocated, how much this process grew)
+    let probe = |window: u32| -> Option<(u64, u64)> {
         let before = process_private_bytes()?;
         let context = model.new_context(backend, crate::inference::context_params_at(window, q8)).ok()?;
         let after = process_private_bytes()?;
-        drop(context);
-        Some(after.saturating_sub(before))
+        Some((context.context_bytes() as u64, after.saturating_sub(before)))
     };
-    let (Some(small), Some(large)) = (probe(SMALL), probe(LARGE)) else {
+    let (Some((small, small_grew)), Some((large, _))) = (probe(SMALL), probe(LARGE)) else {
         log::info!("Window cost in memory not measured; memory bands decide the window");
         return;
     };
@@ -2025,7 +2030,7 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
         return;
     }
     let per_token = (large - small) / u64::from(LARGE - SMALL);
-    let fixed = small.saturating_sub(per_token * u64::from(SMALL));
+    let fixed = small.max(small_grew).saturating_sub(per_token * u64::from(SMALL));
     // Weights the engine reads from its file as it answers: the file, less what loading
     // copied into this process (the processor's repacked weights and the rest), less the
     // file pages already read in (free memory has those out already; on Cube 4B all were).

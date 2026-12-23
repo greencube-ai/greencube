@@ -1259,7 +1259,8 @@ pub(crate) fn decide_step_back_room(backend: &LlamaBackend, model: &LlamaModel) 
             .with_n_batch(32)
             .with_n_ubatch(32)
             .with_n_rs_seq(room);
-        model.new_context(backend, params).ok().map(|context| context.context_bytes() as u64)
+        // llama.cpp gives no room to a model that cannot step back whatever it is asked.
+        model.new_context(backend, params).ok().filter(|context| context.n_rs_seq() == room).map(|context| context.context_bytes() as u64)
     };
     let wanted = PROMPT_LOOKUP_DRAFT as u32;
     let room = if !prompt_lookup_enabled() || can_rewind(model) {
