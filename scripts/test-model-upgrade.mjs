@@ -25,4 +25,7 @@ assert.equal(upgradeFor([suggested(), model("mine", { downloaded: true, path: "D
 // Already on the suggested one: only a newer file of it counts.
 assert.equal(upgradeFor([suggested({ downloaded: true }), mine], "mine"), null);
 assert.equal(upgradeFor([suggested({ downloaded: true, upgrade_available: true })], "suggested").sameModel, true);
+assert.equal(upgradeFor([suggested({ downloaded: true, upgrade_available: true })], null).sameModel, true);
+// Working on another model: an old file of the suggested one must not move them to it.
+assert.equal(upgradeFor([suggested({ downloaded: true, upgrade_available: true }), mine], "mine"), null);
 console.log("model upgrade: OK");

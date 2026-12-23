@@ -727,6 +727,21 @@ pub fn extra_split_parts(model: &ModelEntry) -> &'static [(&'static str, &'stati
     }
 }
 
+/// The picture file that goes away with `old` when `new` replaces it: none if `new` or
+/// another installed model reads pictures with the same file.
+pub fn mmproj_only_for(
+    old: &ModelEntry,
+    new: &ModelEntry,
+    is_installed: impl Fn(&ModelEntry) -> bool,
+) -> Option<&'static str> {
+    let file = old.mmproj_filename?;
+    let still_needed = new.mmproj_filename == Some(file)
+        || MODELS
+            .iter()
+            .any(|m| m.id != old.id && m.mmproj_filename == Some(file) && is_installed(m));
+    (!still_needed).then_some(file)
+}
+
 /// Companion MTP speculative decoding helper (local filename, public ungated HF URL, exact bytes).
 /// Auto-downloaded silently alongside Gemma 4 models (R2 CDN first, then public HF fallback)
 /// for +34% to +68% faster writing speed with zero quality loss.
@@ -2347,6 +2362,22 @@ mod tests {
     }
 
     /// A model added for people to try never becomes anybody's recommendation.
+    #[test]
+    fn a_picture_file_another_installed_model_needs_is_kept() {
+        let shared = MODELS
+            .iter()
+            .filter_map(|m| m.mmproj_filename)
+            .find(|file| MODELS.iter().filter(|m| m.mmproj_filename == Some(*file)).count() > 1)
+            .expect("two models share a picture file");
+        let both: Vec<_> = MODELS.iter().filter(|m| m.mmproj_filename == Some(shared)).collect();
+        let without = MODELS.iter().find(|m| m.mmproj_filename.is_none()).unwrap();
+        assert_eq!(mmproj_only_for(both[0], without, |m| m.id == both[1].id), None);
+        assert_eq!(mmproj_only_for(both[0], both[1], |_| false), None);
+        // The one being replaced is still installed at that moment and does not count.
+        assert_eq!(mmproj_only_for(both[0], without, |m| m.id == both[0].id), Some(shared));
+        assert_eq!(mmproj_only_for(without, both[0], |_| false), None);
+    }
+
     #[test]
     fn a_model_only_to_try_is_never_recommended() {
         assert!(MODELS.iter().any(only_to_try));

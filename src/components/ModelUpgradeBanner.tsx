@@ -5,12 +5,9 @@ import type { ModelStatus } from "../types";
 import { t } from "../i18n";
 import { upgradeDismissKey, upgradeFor, type UpgradeOffer } from "../lib/modelUpgrade";
 import TurtleMood from "./brand/TurtleMood";
+import { gb } from "./settings/ui";
 
 type Phase = "idle" | "offer" | "downloading" | "done" | "error";
-
-function formatGb(bytes: number): string {
-  return `${(bytes / (1024 ** 3)).toFixed(1)} GB`;
-}
 
 // Two kinds of upgrade after an app update. A newer file of the SAME model is
 // fetched and checked in the background while the current one stays usable, then
@@ -122,7 +119,8 @@ export default function ModelUpgradeBanner() {
   if (phase === "idle" || !offer) return null;
 
   function dismiss() {
-    if (offer) localStorage.setItem(upgradeDismissKey(offer.newModel), "1");
+    // "Later" on a newer file of the same model means the next start, not never.
+    if (offer && !offer.sameModel) localStorage.setItem(upgradeDismissKey(offer.newModel), "1");
     setPhase("idle");
   }
 
@@ -135,7 +133,7 @@ export default function ModelUpgradeBanner() {
           </div>
           <p className="mt-1 text-[12px] leading-snug text-ink-soft">
             {t("It's a {size} download. Once it's ready, {old} is deleted to save space.", {
-              size: formatGb(offer.newModel.size_bytes),
+              size: gb(offer.newModel.size_bytes),
               old: offer.oldModel.display_name,
             })}
           </p>
@@ -179,7 +177,7 @@ export default function ModelUpgradeBanner() {
             <p className="mt-2 text-[11.5px] leading-snug text-ink-soft">
               {t(
                 "Installing the faster, smarter engine ({size}). Keep chatting — we'll switch automatically and remove the old file once it's verified.",
-                { size: formatGb(offer.newModel.size_bytes) },
+                { size: gb(offer.newModel.size_bytes) },
               )}
             </p>
           </div>

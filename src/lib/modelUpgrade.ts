@@ -26,6 +26,8 @@ export function upgradeFor(models: ModelStatus[], active: string | null): Upgrad
   const recommended = chat.find((m) => m.recommended);
   if (!recommended) return null;
   if (recommended.downloaded) {
+    // Someone working on another model is not moved off it by an old file of this one.
+    if (active && active !== recommended.id) return null;
     return recommended.upgrade_available && inOwnFolder(recommended.path)
       ? { newModel: recommended, oldModel: recommended, sameModel: true }
       : null;

@@ -72638,13 +72638,11 @@ pub fn replace_model(
                             old_files_to_remove.push(part);
                         }
                     }
-                    // Only remove the old mmproj if the new model doesn't share the same one.
-                    if let Some(old_mm) = old_model.mmproj_filename {
-                        if new_model.mmproj_filename != Some(old_mm) {
-                            let mm = own_dir.join(old_mm);
-                            if mm.exists() {
-                                old_files_to_remove.push(mm);
-                            }
+                    let installed = |m: &models::ModelEntry| models::installed_path(m).is_some();
+                    if let Some(old_mm) = models::mmproj_only_for(old_model, new_model, installed) {
+                        let mm = own_dir.join(old_mm);
+                        if mm.exists() {
+                            old_files_to_remove.push(mm);
                         }
                     }
                 }
@@ -72685,6 +72683,7 @@ pub fn replace_model(
     let dev_override_arc = state.dev_model_override.clone();
     let db_arc = state.db.clone();
     let mid = new_model_id.clone();
+    let picked_before = state.dev_model_override.lock().ok().and_then(|g| g.clone());
 
     std::thread::spawn(move || {
         let _download_guard = download_gate()
@@ -72730,11 +72729,18 @@ pub fn replace_model(
                         log::info!("Replaced and deleted old model file: {}", old_path.display());
                     }
                 }
-                if let Ok(mut ov) = dev_override_arc.lock() {
-                    *ov = Some(mid.clone());
-                }
-                if let Ok(db) = db_arc.lock() {
-                    let _ = db.set_app_setting_value(SELECTED_MODEL_SETTING, Some(&mid));
+                // Another model picked while this one downloaded is the newer wish: keep it.
+                let switch = dev_override_arc.lock().is_ok_and(|mut ov| {
+                    let same = *ov == picked_before;
+                    if same {
+                        *ov = Some(mid.clone());
+                    }
+                    same
+                });
+                if switch {
+                    if let Ok(db) = db_arc.lock() {
+                        let _ = db.set_app_setting_value(SELECTED_MODEL_SETTING, Some(&mid));
+                    }
                 }
                 models::rescan_external_models();
                 app.emit(
