@@ -144,6 +144,8 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
   const deepModel = byTier.deep && byTier.deep.id !== byTier.strong?.id ? byTier.deep : undefined;
   const deepShown = !!hardware && hardware.gpu_vram_gb >= DEEP_SHOWN_FROM_VRAM_GB && !!deepModel;
   const deepFits = !!hardware && deepShown && fits(deepModel, "deep", hardware);
+  // Deep comes along only with our own pick, never with one chosen from the catalog.
+  const extra = withDeep && deepFits && !customEngine ? deepModel : undefined;
 
   function startDownload(override?: ModelStatus) {
     const target = override ?? engine;
@@ -200,6 +202,7 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
             models={models}
             recommendedIds={[everydayEngine?.id, codingEngine?.id].filter((id): id is string => !!id)}
             engine={engine}
+            extra={extra}
             onChoose={setCustomPickId}
             onDownload={() => startDownload()}
             onOwn={() => setView("own")}
@@ -222,7 +225,7 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
           <DownloadView
             hw={hardware}
             engine={engine}
-            deep={withDeep && deepFits && !customEngine ? deepModel : undefined}
+            deep={extra}
             dlProgress={dlProgress}
             onDownloadStarted={onDownloadStarted}
             onReady={() => setReady(true)}
@@ -449,6 +452,7 @@ function CatalogView({
   models,
   recommendedIds,
   engine,
+  extra,
   onChoose,
   onDownload,
   onOwn,
@@ -458,6 +462,7 @@ function CatalogView({
   models: ModelStatus[];
   recommendedIds: string[];
   engine: ModelStatus;
+  extra?: ModelStatus;
   onChoose: (modelId: string) => void;
   onDownload: () => void;
   onOwn: () => void;
@@ -478,8 +483,8 @@ function CatalogView({
           <LinkButton onClick={onOwn}>{t("Bring my own (.gguf)")}</LinkButton>
         </div>
         <div className="flex items-center gap-4">
-          <span className="text-[14px] font-semibold text-ink">{engine.display_name}</span>
-          <DownloadButton engine={engine} onClick={onDownload} />
+          <span className="text-[14px] font-semibold text-ink">{[engine, extra].map((m) => m?.display_name).filter(Boolean).join(" + ")}</span>
+          <DownloadButton engine={engine} extra={extra} onClick={onDownload} />
         </div>
       </div>
     </div>
