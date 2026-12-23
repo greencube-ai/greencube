@@ -32393,6 +32393,9 @@ fn normalize_currency_aliases(query: &str) -> String {
         ("libras esterlinas", " gbp "),
         ("libra esterlina", " gbp "),
         ("libras", " gbp "),
+        ("lliures esterlines", " gbp "),
+        ("lliures", " gbp "),
+        ("francs suissos", " chf "),
         ("yenes", " jpy "),
         ("francos suizos", " chf "),
         ("franco suizo", " chf "),
@@ -32435,19 +32438,22 @@ fn is_currency_code(token: &str) -> bool {
 
 fn extract_exchange_rate_target(query: &str) -> Option<(String, String, f64)> {
     let lower = crate::text_safe::lower(&query);
-    if !["exchange rate", "convert", " to ", " in ", " en ", "cambio", "convierte", "/"]
-        .iter()
-        .any(|joint| lower.contains(joint))
+    let tokens = currency_question_words(query);
+    // "francos suizos a euros": "a" joins them only right between two currencies.
+    let joined_by_a = tokens.windows(3).any(|w| is_currency_code(&w[0]) && w[1] == "a" && is_currency_code(&w[2]));
+    // "75 pounds, how many yen": an amount of one, asked in the other.
+    let asked_in = tokens.windows(2).find_map(|w| {
+        (["many", "much", "cuantos", "cuantas", "quants", "quantes"].contains(&w[0].as_str()) && is_currency_code(&w[1])).then(|| w[1].clone())
+    });
+    let how_many = asked_in.is_some() && amount_before_a_currency(&tokens).is_some();
+    if !joined_by_a
+        && !how_many
+        && !["exchange rate", "convert", " to ", " in ", " en ", "cambio", "convierte", "/"]
+            .iter()
+            .any(|joint| lower.contains(joint))
     {
         return None;
     }
-
-    let normalized = normalize_currency_aliases(query);
-    let tokens = normalized
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.')
-        .filter(|token| !token.is_empty())
-        .map(|token| token.to_lowercase())
-        .collect::<Vec<_>>();
 
     let mut codes = Vec::new();
     for token in &tokens {
@@ -32458,13 +32464,57 @@ fn extract_exchange_rate_target(query: &str) -> Option<(String, String, f64)> {
     if codes.len() < 2 {
         return None;
     }
+    // "How many euros are 250 pounds": the amount's own currency is the one changed, and the one
+    // asked "how many" of is what it is changed into, whichever is written first.
+    let from = amount_before_a_currency(&tokens).map(|(_, currency)| currency);
+    if from.as_ref() == Some(&codes[1]) || (from.is_none() && asked_in.as_ref() == Some(&codes[0])) {
+        codes.swap(0, 1);
+    }
 
-    let amount = tokens
-        .iter()
-        .find_map(|token| token.parse::<f64>().ok())
+    let amount = amount_before_a_currency(&tokens)
+        .map(|(amount, _)| amount)
+        .or_else(|| {
+            // Anywhere else in the question, but never a year: "pounds to euros December 2026"
+            // was answered for 2,026 pounds.
+            tokens.iter().filter_map(|token| written_number(token)).find(|n| !(1900.0..2100.0).contains(n))
+        })
         .unwrap_or(1.0);
 
     Some((codes[0].to_uppercase(), codes[1].to_uppercase(), amount))
+}
+
+fn asks_to_convert_an_amount(query: &str) -> bool {
+    extract_exchange_rate_target(query).is_some() && amount_before_a_currency(&currency_question_words(query)).is_some()
+}
+
+/// The words of a currency question, currencies as their codes, a number with its separators whole.
+fn currency_question_words(query: &str) -> Vec<String> {
+    normalize_currency_aliases(query)
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.' && ch != ',')
+        .map(|token| token.trim_matches(['.', ',']).to_lowercase())
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+/// "250 pounds": the number right before a currency is the amount asked, of that currency.
+fn amount_before_a_currency(tokens: &[String]) -> Option<(f64, String)> {
+    tokens
+        .windows(2)
+        .find_map(|pair| is_currency_code(&pair[1]).then(|| written_number(&pair[0])).flatten().map(|amount| (amount, pair[1].clone())))
+}
+
+/// A number as people write it: "1,000", "1.000", "1.250,50", "12,5". Groups of three after a
+/// separator are thousands.
+fn written_number(token: &str) -> Option<f64> {
+    if !token.starts_with(|c: char| c.is_ascii_digit()) || !token.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',') {
+        return None;
+    }
+    let Some(last) = token.rfind(['.', ',']) else { return token.parse().ok() };
+    let (whole, end) = (&token[..last], &token[last + 1..]);
+    let separator = &token[last..=last];
+    let digits: String = whole.chars().filter(char::is_ascii_digit).collect();
+    let thousands = end.len() == 3 && digits != "0" && whole.split(separator).next().is_some_and(|first| first.len() <= 3);
+    if thousands { format!("{digits}{end}").parse().ok() } else { format!("{digits}.{end}").parse().ok() }
 }
 
 /// One fact from a backup source, in the shape every source hands over. The
@@ -36156,6 +36206,11 @@ fn try_structured_public_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
     if std::env::var_os("GREENCUBE_ROBOT_LOG_QUERY").is_some() {
         log::info!("[search] robot query: {query}");
     }
+    if asks_to_convert_an_amount(query) {
+        if let Some(rate) = try_frankfurter_exchange_rate_lookup(query).or_else(|| try_open_er_api_exchange_rate_lookup(query)) {
+            return Some(rate);
+        }
+    }
     // A question the words say is about the weather gets the weather data whatever the router's
     // kind: "quin temps farà demà a girona? plourà?" was read as Web and answered from pages about
     // Girona FC and "no information" (fresh round-10 set, Cube 4B, m23, 21 Nov).
@@ -39515,7 +39570,10 @@ fn asked_of_a_data_source(prompt: &str) -> bool {
     use crate::embed_router::WebKind;
     extract_public_http_urls(prompt).is_empty()
         && question_pieces(prompt).is_empty()
-        && (asks_for_earnings_outlook(prompt)
+        // An amount of one currency in another, whatever the router makes of it: written again as
+        // a search, the question lost its amount.
+        && (asks_to_convert_an_amount(prompt)
+            || asks_for_earnings_outlook(prompt)
             || question_kind(prompt)
                 .is_some_and(|kind| matches!(kind, WebKind::Sports | WebKind::Market | WebKind::Weather | WebKind::Office)))
 }
@@ -41634,7 +41692,7 @@ fn looks_like_auto_web_lookup_request(prompt: &str) -> bool {
     // Isabel II "died in 1901", Mendizabal was "Mexican", Bohemian Rhapsody "19 weeks at number 1"
     // (round-1 set, m16, 20 Nov). Hector chose checked over fast (20 Nov): about 40-60 s instead
     // of 20 s. Explanations ("why", "how does", "what is photosynthesis") stay with the engine.
-    if asks_for_a_checkable_fact(prompt) {
+    if asks_for_a_checkable_fact(prompt) || asks_to_convert_an_amount(prompt) {
         return true;
     }
     let router_answer = if ROUTER_BYPASSED.with(Cell::get) {
@@ -77787,6 +77845,26 @@ summarise this");
         assert_eq!(pair("canadian dollar to euro"), Some(("CAD".into(), "EUR".into(), 1.0)));
         assert_eq!(pair("100 australian dollars in us dollars"), Some(("AUD".into(), "USD".into(), 100.0)));
         assert_eq!(pair("EUR/GBP"), Some(("EUR".into(), "GBP".into(), 1.0)));
+        // A year is not an amount, and a number is read as people write it.
+        assert_eq!(pair("swiss francs to yen rate March 2025"), Some(("CHF".into(), "JPY".into(), 1.0)));
+        assert_eq!(pair("2000 yen to euros in 2025"), Some(("JPY".into(), "EUR".into(), 2000.0)));
+        assert_eq!(pair("1,500 dollars in yen"), Some(("USD".into(), "JPY".into(), 1500.0)));
+        assert_eq!(pair("1.500 dólares en euros"), Some(("USD".into(), "EUR".into(), 1500.0)));
+        assert_eq!(pair("12,5 francos suizos a euros"), Some(("CHF".into(), "EUR".into(), 12.5)));
+        assert_eq!(pair("1,250.75 usd to cad"), Some(("USD".into(), "CAD".into(), 1250.75)));
+        assert_eq!(pair("0.125 usd to jpy"), Some(("USD".into(), "JPY".into(), 0.125)));
+        assert_eq!(pair("tengo 5 euros a mano y 3 dólares"), None);
+        assert_eq!(pair("got 30 swiss francs how many dollars"), Some(("CHF".into(), "USD".into(), 30.0)));
+        assert_eq!(pair("si cambio 60 dólares cuántos yenes son"), Some(("USD".into(), "JPY".into(), 60.0)));
+        assert_eq!(pair("it cost 5 euros and 3 dollars more"), None);
+        // Changed from the amount's currency, whichever comes first.
+        assert_eq!(pair("cuántos dólares son 80 euros"), Some(("EUR".into(), "USD".into(), 80.0)));
+        assert_eq!(pair("how many yen in 20 dollars"), Some(("USD".into(), "JPY".into(), 20.0)));
+        assert_eq!(pair("how many yen in a dollar"), Some(("USD".into(), "JPY".into(), 1.0)));
+        assert_eq!(pair("quantes lliures són 90 dòlars"), Some(("USD".into(), "GBP".into(), 90.0)));
+        assert_eq!(pair("80 euros en dólares"), Some(("EUR".into(), "USD".into(), 80.0)));
+        assert!(super::asks_to_convert_an_amount("40 yen in euros"));
+        assert!(!super::asks_to_convert_an_amount("is the euro in better shape than the dollar"));
         assert_eq!(pair("cuánto cuesta un café en Madrid"), None);
         assert_eq!(pair("price of bitcoin in dollars"), None);
     }
