@@ -9,12 +9,16 @@
 
 /// Steps at a depth before its time is trusted.
 const FIRST_LOOKS: u32 = 2;
-/// Afterwards, one step in this many tries the depth next to the best one.
+/// Afterwards, one step in this many tries the depth next to the best one. Twice as
+/// rarely after each look that brought nothing, up to `RAREST_LOOK`.
 const LOOK_AGAIN: u32 = 12;
+const RAREST_LOOK: u32 = 48;
 /// Timed before anything is preferred. Deeper ones only when they promise more.
 const FIRST_DEPTHS: usize = 2;
 /// What an answer starts from, worth this many guesses already seen.
 const USUAL_CHANCE: f32 = 0.6;
+/// The same for words copied from the text so far: they follow a long exact match.
+const USUAL_CHANCE_COPIED: f32 = 0.8;
 const USUAL_WEIGHT: f32 = 4.0;
 /// The least a new guess counts, so a change inside an answer is noticed.
 const SLOWEST_LEARNING: f32 = 0.06;
@@ -24,18 +28,45 @@ pub struct DraftDepth {
     /// How often a guess is right when every guess before it was. One number for
     /// all depths: measured, it hardly changes from one guess to the next.
     chance: f32,
+    usual_chance: f32,
     /// Guesses put to the test in this answer.
     tested: u32,
     /// At `[n]`: seconds for a step with `n` guesses, and how many were timed.
     seconds: Vec<(f32, u32)>,
-    steps: u32,
+    /// Steps since the last look beside the best depth, and how many to wait for the next.
+    since_look: u32,
+    wait: u32,
+    looking: bool,
+    look_deeper: bool,
+    /// Times in a row the other way of guessing was faster.
+    passed_over: u32,
     /// The last look past the best depth went well: look once more right away.
     promising: bool,
 }
 
 impl DraftDepth {
     pub fn new(deepest: usize) -> Self {
-        Self { chance: USUAL_CHANCE, tested: 0, seconds: vec![(0.0, 0); deepest + 1], steps: 0, promising: false }
+        Self::starting_from(USUAL_CHANCE, deepest)
+    }
+
+    /// For guesses copied from the text so far instead of the helper's.
+    pub fn copied(deepest: usize) -> Self {
+        Self::starting_from(USUAL_CHANCE_COPIED, deepest)
+    }
+
+    fn starting_from(usual_chance: f32, deepest: usize) -> Self {
+        Self {
+            chance: usual_chance,
+            usual_chance,
+            tested: 0,
+            seconds: vec![(0.0, 0); deepest + 1],
+            since_look: 0,
+            wait: LOOK_AGAIN,
+            looking: false,
+            look_deeper: false,
+            passed_over: 0,
+            promising: false,
+        }
     }
 
     pub fn deepest(&self) -> usize {
@@ -44,8 +75,11 @@ impl DraftDepth {
 
     /// A new answer is a new text; the computer is still the same.
     pub fn begin_answer(&mut self) {
-        self.chance = USUAL_CHANCE;
+        self.chance = self.usual_chance;
         self.tested = 0;
+        self.since_look = 0;
+        self.wait = LOOK_AGAIN;
+        self.looking = false;
         self.promising = false;
     }
 
@@ -64,14 +98,25 @@ impl DraftDepth {
         if best == self.known() && deeper > best && self.words(deeper) / self.expected_seconds(deeper) > self.speed(best) {
             return deeper;
         }
-        self.steps += 1;
         if self.promising {
             return deeper;
         }
-        if self.steps % LOOK_AGAIN != 0 {
+        self.since_look += 1;
+        if self.since_look < self.wait {
             return best;
         }
-        if best == 0 || self.steps / LOOK_AGAIN % 2 == 0 { deeper } else { best - 1 }
+        self.since_look = 0;
+        self.looking = true;
+        self.look_deeper = best == 0 || !self.look_deeper;
+        if self.look_deeper { deeper } else { best - 1 }
+    }
+
+    /// Whether to guess this way now rather than the other: the faster one of the two,
+    /// with a try now and then for the slower one.
+    pub fn preferred_to(&mut self, other: &DraftDepth) -> bool {
+        let slower = self.known() > 0 && other.known() > 0 && self.speed(self.best()) < other.speed(other.best());
+        self.passed_over = if slower { self.passed_over + 1 } else { 0 };
+        !slower || self.passed_over % LOOK_AGAIN == 0
     }
 
     /// The deepest depth whose time, and that of all before it, is trusted.
@@ -121,7 +166,17 @@ impl DraftDepth {
             };
             *timed = timed.saturating_add(1);
         }
-        self.promising = guessed > self.best() && right >= guessed;
+        let best = self.best();
+        self.promising = guessed > best && right >= guessed;
+        if self.looking {
+            self.looking = false;
+            self.wait = if self.promising || guessed == best { LOOK_AGAIN } else { (self.wait * 2).min(RAREST_LOOK) };
+        }
+    }
+
+    /// Milliseconds a step takes with 0, 1, 2... guesses, for the log.
+    pub fn milliseconds(&self) -> Vec<u32> {
+        self.seconds.iter().take_while(|(_, timed)| *timed > 0).map(|(took, _)| (took * 1000.0).round() as u32).collect()
     }
 }
 
@@ -237,5 +292,32 @@ mod tests {
         for chance in [0.2, 0.5, 0.9] {
             assert_eq!(settle(&mut DraftDepth::new(10), 400, chance, time).0, settle(&mut DraftDepth::new(32), 400, chance, time).0);
         }
+    }
+
+    #[test]
+    fn chat_on_a_slow_computer_is_left_alone() {
+        let mut depth = DraftDepth::new(32);
+        settle(&mut depth, 60, 0.5, |n, _| 0.080 + 0.031 * n as f32);
+        depth.begin_answer();
+        let mut guesses = 0;
+        for _ in 0..200 {
+            let guessed = depth.next();
+            guesses += guessed;
+            depth.learn(guessed, 0, Some(0.080 + 0.031 * guessed as f32));
+        }
+        assert!(guesses <= 10, "{guesses}");
+    }
+
+    #[test]
+    fn the_better_way_of_guessing_goes_first() {
+        let mut helper = DraftDepth::new(32);
+        let mut copied = DraftDepth::copied(6);
+        assert!(copied.preferred_to(&helper));
+        settle(&mut helper, 100, 0.95, |n, _| 0.080 + 0.031 * n as f32);
+        settle(&mut copied, 100, 0.5, |n, _| 0.080 + 0.025 * n as f32);
+        let chosen = (0..120).filter(|_| copied.preferred_to(&helper)).count();
+        assert_eq!(chosen, 10);
+        settle(&mut copied, 100, 0.98, |n, _| 0.080 + 0.025 * n as f32);
+        assert!((0..120).all(|_| copied.preferred_to(&helper)));
     }
 }

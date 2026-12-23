@@ -286,8 +286,9 @@ pub(crate) fn clear_mtp_draft_model() {
 }
 
 /// What the loaded engine and its helper have taught `DraftDepth` so far, kept
-/// from one answer to the next.
-static DRAFT_DEPTH: Mutex<Option<DraftDepth>> = Mutex::new(None);
+/// from one answer to the next: for the helper's guesses, and for the words copied
+/// from the text so far.
+static DRAFT_DEPTH: Mutex<Option<(DraftDepth, DraftDepth)>> = Mutex::new(None);
 
 /// Where to place the companion MTP speculative drafter relative to the target model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4182,8 +4183,11 @@ where
         let mut pld_accepted_total = 0usize;
         let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
         let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
-        let mut depth = learned.filter(|depth| depth.deepest() == deepest).unwrap_or_else(|| DraftDepth::new(deepest));
+        let (mut depth, mut copied) = learned
+            .filter(|(depth, _)| depth.deepest() == deepest)
+            .unwrap_or_else(|| (DraftDepth::new(deepest), DraftDepth::copied(PROMPT_LOOKUP_DRAFT)));
         depth.begin_answer();
+        copied.begin_answer();
         // The first step of an answer can include one-off work of the graphics driver.
         let mut first_step = true;
 
@@ -4216,14 +4220,18 @@ where
 
             // Hybrid Prompt Lookup + MTP: when the model is quoting, summarizing, or
             // editing text already in the prompt/chat (exact 5-gram+ match, avoiding
-            // accidental 4-gram matches on general Q&A), verify up to 6 tokens in one
-            // pass without running the MTP drafter; otherwise fall back seamlessly to MTP.
-            let pld_draft = if pld_on && rem_after > 0 {
+            // accidental 4-gram matches on general Q&A), copy the words that followed
+            // there instead of running the MTP drafter, as long as that is the faster
+            // of the two for this text.
+            let mut pld_draft = if pld_on && rem_after > 0 {
                 prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(PROMPT_LOOKUP_DRAFT))
             } else {
                 Vec::new()
             };
-            let using_pld = !pld_draft.is_empty();
+            let using_pld = !pld_draft.is_empty() && (fixed_depth || copied.preferred_to(&depth));
+            if using_pld && !fixed_depth {
+                pld_draft.truncate(copied.next().max(1));
+            }
             let raw_draft = if using_pld {
                 pld_draft
             } else if rem_after > 0 {
@@ -4335,20 +4343,25 @@ where
                 Some(tok) => tok,
                 None => sampler.pick_ith(mtp.target_context(), draft.len() as i32),
             };
-            if !using_pld {
-                let seconds = (!first_step).then(|| step_started.elapsed().as_secs_f32());
+            let seconds = (!first_step).then(|| step_started.elapsed().as_secs_f32());
+            if using_pld {
+                copied.learn(draft.len(), n_accepted as usize, seconds);
+            } else {
                 depth.learn(draft.len(), n_accepted as usize, seconds);
+                if draft.is_empty() {
+                    copied.learn(0, 0, seconds);
+                }
             }
             first_step = false;
         };
-        let best_depth = depth.best();
+        let (best_depth, step_ms) = (depth.best(), depth.milliseconds());
         if let Ok(mut learned) = DRAFT_DEPTH.lock() {
-            *learned = Some(depth);
+            *learned = Some((depth, copied));
         }
 
         if drafted_total > 0 {
             log::info!(
-                "MTP speculative stats: accepted {accepted_total}/{drafted_total} drafts ({:.0}%), best depth now {best_depth}",
+                "MTP speculative stats: accepted {accepted_total}/{drafted_total} drafts ({:.0}%), best depth now {best_depth}, step ms by guesses {step_ms:?}",
                 (accepted_total as f64 / drafted_total as f64) * 100.0
             );
         }
