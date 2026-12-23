@@ -727,6 +727,15 @@ pub fn extra_split_parts(model: &ModelEntry) -> &'static [(&'static str, &'stati
     }
 }
 
+/// What happens once `new` is ready to replace `old`: (use the new one, delete the old one).
+/// A model `picked` during the download is the newer wish, so it stays, and its file with it.
+pub fn after_replacing(picked: Option<&str>, old: Option<&str>, new: &str) -> (bool, bool) {
+    match picked {
+        Some(id) if id != new => (false, Some(id) != old),
+        _ => (true, true),
+    }
+}
+
 /// The picture file that goes away with `old` when `new` replaces it: none if `new` or
 /// another installed model reads pictures with the same file.
 pub fn mmproj_only_for(
@@ -2362,6 +2371,19 @@ mod tests {
     }
 
     /// A model added for people to try never becomes anybody's recommendation.
+    #[test]
+    fn a_model_picked_during_a_replacement_stays() {
+        let after = |picked| after_replacing(picked, Some("old"), "new");
+        assert_eq!(after(None), (true, true));
+        assert_eq!(after(Some("new")), (true, true));
+        assert_eq!(after(Some("third")), (false, true));
+        // Back to the one being replaced: its file must still be there.
+        assert_eq!(after(Some("old")), (false, false));
+        // A newer file of the same model: the old file goes either way.
+        assert_eq!(after_replacing(Some("same"), Some("same"), "same"), (true, true));
+        assert_eq!(after_replacing(Some("third"), None, "same"), (false, true));
+    }
+
     #[test]
     fn a_picture_file_another_installed_model_needs_is_kept() {
         let shared = MODELS

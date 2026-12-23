@@ -86,12 +86,13 @@ export default function ModelUpgradeBanner() {
         : 0;
       setPct(p);
     });
-    const unlistenReplaced = listen<{ model_id: string; freed_bytes: number }>(
+    const unlistenReplaced = listen<{ model_id: string; freed_bytes: number; active: boolean }>(
       "model-replaced",
       (ev) => {
         if (ev.payload.model_id !== targetId) return;
         setPct(100);
-        setPhase("done");
+        // They picked another model meanwhile: "your new engine is active" would not be true.
+        setPhase(ev.payload.active ? "done" : "idle");
         window.dispatchEvent(new Event("gc-model-changed"));
       },
     );

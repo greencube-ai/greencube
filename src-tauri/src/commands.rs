@@ -53457,6 +53457,9 @@ pub fn get_hardware_profile() -> HardwareProfile {
 /// The model the user chose in the composer's picker. Absent = automatic.
 const SELECTED_MODEL_SETTING: &str = "selected_model_id";
 
+/// Counts the person's picks, so a long download can tell whether they chose a model meanwhile.
+static MODEL_PICKS: AtomicU64 = AtomicU64::new(0);
+
 /// Folders the person asked GreenCube to look in for engines they already
 /// have, as a JSON list of paths.
 const MODEL_FOLDERS_SETTING: &str = "models.extra_folders";
@@ -53590,10 +53593,14 @@ pub fn set_active_model(
     // mostly a statement about how you want to work — someone who switches to
     // the quick engine wants the quick engine, not to re-pick it every time they
     // start a chat. Existing chats are untouched: each already carries its own.
-    *state
-        .dev_model_override
-        .lock()
-        .map_err(|e| format!("Lock error: {e}"))? = model_id.clone();
+    {
+        let mut picked = state
+            .dev_model_override
+            .lock()
+            .map_err(|e| format!("Lock error: {e}"))?;
+        *picked = model_id.clone();
+        MODEL_PICKS.fetch_add(1, Ordering::SeqCst);
+    }
 
     // None removes the row entirely, so "automatic" is the absence of a choice
     // rather than a magic empty string.
@@ -72683,7 +72690,7 @@ pub fn replace_model(
     let dev_override_arc = state.dev_model_override.clone();
     let db_arc = state.db.clone();
     let mid = new_model_id.clone();
-    let picked_before = state.dev_model_override.lock().ok().and_then(|g| g.clone());
+    let picks_before = MODEL_PICKS.load(Ordering::SeqCst);
 
     std::thread::spawn(move || {
         let _download_guard = download_gate()
@@ -72708,6 +72715,24 @@ pub fn replace_model(
             mtp_ref,
         ) {
             Ok(()) => {
+                let (switch, delete_old) = match dev_override_arc.lock() {
+                    Ok(mut picked) => {
+                        let during = MODEL_PICKS.load(Ordering::SeqCst) != picks_before;
+                        let after = models::after_replacing(
+                            picked.as_deref().filter(|_| during),
+                            old_model_id.as_deref(),
+                            &mid,
+                        );
+                        if after.0 {
+                            *picked = Some(mid.clone());
+                        }
+                        after
+                    }
+                    Err(_) => (false, false),
+                };
+                if !delete_old {
+                    old_files_to_remove.clear();
+                }
                 // Release resident engine if it currently holds one of the old files open.
                 if let Ok(mut guard) = loaded_arc.lock() {
                     let holds_old = guard.as_ref().is_some_and(|st| {
@@ -72729,14 +72754,6 @@ pub fn replace_model(
                         log::info!("Replaced and deleted old model file: {}", old_path.display());
                     }
                 }
-                // Another model picked while this one downloaded is the newer wish: keep it.
-                let switch = dev_override_arc.lock().is_ok_and(|mut ov| {
-                    let same = *ov == picked_before;
-                    if same {
-                        *ov = Some(mid.clone());
-                    }
-                    same
-                });
                 if switch {
                     if let Ok(db) = db_arc.lock() {
                         let _ = db.set_app_setting_value(SELECTED_MODEL_SETTING, Some(&mid));
@@ -72748,6 +72765,7 @@ pub fn replace_model(
                     serde_json::json!({
                         "model_id": mid,
                         "freed_bytes": freed_bytes,
+                        "active": switch,
                     }),
                 )
                 .ok();
