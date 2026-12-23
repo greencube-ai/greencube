@@ -222,4 +222,20 @@ mod tests {
         assert!(settle(&mut DraftDepth::new(1), 50, 0.9, |_, _| 0.05).0 <= 1);
         assert_eq!(settle(&mut DraftDepth::new(0), 50, 0.9, |_, _| 0.05).0, 0);
     }
+
+    #[test]
+    fn the_fastest_computers_are_not_held_back() {
+        let time = |n: usize, _| 0.010 + 0.0001 * n as f32;
+        assert!(settle(&mut DraftDepth::new(32), 1500, 0.99, time).0 > 10);
+        // The same computer writing chat gains nothing from going that deep.
+        assert!(settle(&mut DraftDepth::new(32), 1500, 0.4, time).0 <= 6);
+    }
+
+    #[test]
+    fn room_for_more_changes_nothing_on_a_slow_computer() {
+        let time = |n: usize, _| 0.080 + 0.031 * n as f32;
+        for chance in [0.2, 0.5, 0.9] {
+            assert_eq!(settle(&mut DraftDepth::new(10), 400, chance, time).0, settle(&mut DraftDepth::new(32), 400, chance, time).0);
+        }
+    }
 }

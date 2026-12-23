@@ -1237,8 +1237,9 @@ fn save_disk_chat(ctx: &LlamaContext, model: &LlamaModel, quantized_kv: bool, to
 
 /// Most words Prompt Lookup guesses in one step.
 const PROMPT_LOOKUP_DRAFT: usize = 6;
-/// The most words the helper model may guess in one step.
-const DEEPEST_DRAFT: i32 = 10;
+/// Room for the helper model's guesses in one step, not a target: `DraftDepth` goes one
+/// deeper only while that is faster on this computer, so slow ones never get near it.
+const DEEPEST_DRAFT: i32 = 32;
 
 /// Words a context must be able to take back after a wrong guess. Only models that keep
 /// a running state (Qwen3.5, LFM2, Nemotron-H...) need it asked for, and llama.cpp
@@ -3960,7 +3961,7 @@ where
                             let n_max = std::env::var("GREENCUBE_MTP_N_MAX")
                                 .ok()
                                 .and_then(|v| v.trim().parse::<i32>().ok())
-                                .filter(|&n| (1..=16).contains(&n))
+                                .filter(|n| (1..=DEEPEST_DRAFT).contains(n))
                                 .unwrap_or(DEEPEST_DRAFT);
                             let mtp_params = llama_cpp_2::speculative::MtpSpeculativeParams {
                                 n_max,
