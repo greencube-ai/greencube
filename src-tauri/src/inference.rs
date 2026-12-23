@@ -306,27 +306,17 @@ enum MtpPlacement {
     Skip,
 }
 
-fn mtp_explicitly_requested() -> bool {
-    std::env::var("GREENCUBE_MTP")
-        .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
-}
-
 fn decide_mtp_placement(
     target_on_gpu: bool,
     ladder_allows_gpu_mtp: bool,
-    explicit_cpu_mtp: bool,
 ) -> MtpPlacement {
-    match (target_on_gpu, ladder_allows_gpu_mtp, explicit_cpu_mtp) {
-        (true, true, _) => MtpPlacement::Gpu,
-        (true, false, _) => MtpPlacement::Skip,
-        // On CPU, batch verification is compute-bound rather than memory-bandwidth
-        // free: 3-run medians on Core Ultra 5 125U (Clang-cl AVX-VNNI, 19 Dec)
-        // measured n_max=2 at -11.1% on Cube 4B (11.00 vs 12.38 tok/s) and -8.5%
-        // on Cube 2B (20.51 vs 22.41 tok/s), n_max=3 break-even (1.003x), and
-        // n_max=5 at -25.2%. Skip MTP on CPU by default to save RAM, load time,
-        // and decode speed; keep GREENCUBE_MTP=1 for manual experiments.
-        (false, _, true) => MtpPlacement::Cpu,
-        (false, _, false) => MtpPlacement::Skip,
+    match (target_on_gpu, ladder_allows_gpu_mtp) {
+        (true, true) => MtpPlacement::Gpu,
+        (true, false) => MtpPlacement::Skip,
+        // A fixed number of guesses made processors slower in chat, so the helper used
+        // to stay off there. `DraftDepth` rests when guessing does not pay (Gemma E4B on
+        // a Core Ultra 5 125U, 23 Dec 2026: chat -3 to +1%, corrections and JSON +80%).
+        (false, _) => MtpPlacement::Cpu,
     }
 }
 
@@ -348,7 +338,6 @@ pub fn load_mtp_companion(
     let placement = decide_mtp_placement(
         use_gpu,
         crate::runtime::gpu_mtp_allowed(),
-        mtp_explicitly_requested(),
     );
     let loaded: Option<(LlamaModel, bool)> = match placement {
         MtpPlacement::Skip => {
@@ -4362,7 +4351,7 @@ where
             }
             first_step = false;
         };
-        let (best_depth, step_ms) = (depth.best(), depth.milliseconds());
+        let (best_depth, step_ms, copy_ms) = (depth.best(), depth.milliseconds(), copied.milliseconds());
         if let Ok(mut learned) = DRAFT_DEPTH.lock() {
             *learned = Some((depth, copied));
         }
@@ -4375,7 +4364,7 @@ where
         }
         if pld_drafted_total > 0 {
             log::info!(
-                "Prompt Lookup stats (hybrid): accepted {pld_accepted_total}/{pld_drafted_total} drafts ({:.0}%)",
+                "Prompt Lookup stats (hybrid): accepted {pld_accepted_total}/{pld_drafted_total} drafts ({:.0}%), step ms by words {copy_ms:?}",
                 (pld_accepted_total as f64 / pld_drafted_total as f64) * 100.0
             );
         }
@@ -5010,13 +4999,12 @@ mod tests {
         // An NVIDIA card keeps the long window, whichever engine it runs on.
         assert!(decide_quantized_kv(None, true, false, FitKvMode::Auto, false, false, Some(131_072), 40));
         // MTP placement gate honours the ladder's gpu_mtp_allowed decision,
-        // skips cross-device CPU MTP when target is on GPU, and skips CPU MTP
-        // by default unless explicitly opted in via GREENCUBE_MTP=1.
-        assert_eq!(decide_mtp_placement(true, true, false), MtpPlacement::Gpu);
-        assert_eq!(decide_mtp_placement(true, false, false), MtpPlacement::Skip);
-        assert_eq!(decide_mtp_placement(false, true, false), MtpPlacement::Skip);
-        assert_eq!(decide_mtp_placement(false, false, false), MtpPlacement::Skip);
-        assert_eq!(decide_mtp_placement(false, false, true), MtpPlacement::Cpu);
+        // skips cross-device CPU MTP when target is on GPU, and keeps the helper
+        // beside an engine that runs on the processor.
+        assert_eq!(decide_mtp_placement(true, true), MtpPlacement::Gpu);
+        assert_eq!(decide_mtp_placement(true, false), MtpPlacement::Skip);
+        assert_eq!(decide_mtp_placement(false, true), MtpPlacement::Cpu);
+        assert_eq!(decide_mtp_placement(false, false), MtpPlacement::Cpu);
     }
 
     #[test]

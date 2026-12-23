@@ -23,12 +23,13 @@ const SILENT_EVERY: u32 = 8;
 /// Timed before anything is preferred. Deeper ones only when they promise more.
 const FIRST_DEPTHS: usize = 2;
 /// Before any guess was timed: what one costs, as a share of a step without.
-const UNTRIED_COST: f32 = 0.2;
+const UNTRIED_COST: f32 = 0.05;
 /// What an answer starts from, worth `USUAL_WEIGHT` guesses already seen.
 const USUAL_CHANCE: f32 = 0.6;
 /// The same for words copied from the text so far: they follow a long exact match.
-const USUAL_CHANCE_COPIED: f32 = 0.8;
+const USUAL_CHANCE_COPIED: f32 = 0.9;
 const USUAL_WEIGHT: f32 = 4.0;
+const USUAL_WEIGHT_COPIED: f32 = 16.0;
 /// Guessing must promise this much more than not guessing, or a lucky streak in a chat
 /// would start it.
 const WORTH_IT: f32 = 1.05;
@@ -41,6 +42,7 @@ pub struct DraftDepth {
     /// all depths: measured, it hardly changes from one guess to the next.
     chance: f32,
     usual_chance: f32,
+    usual_weight: f32,
     /// Guesses put to the test in this answer.
     tested: u32,
     /// At `[n]`: seconds for a step with `n` guesses, and how many were timed.
@@ -60,18 +62,19 @@ pub struct DraftDepth {
 
 impl DraftDepth {
     pub fn new(deepest: usize) -> Self {
-        Self::starting_from(USUAL_CHANCE, deepest)
+        Self::starting_from(USUAL_CHANCE, USUAL_WEIGHT, deepest)
     }
 
     /// For guesses copied from the text so far instead of the helper's.
     pub fn copied(deepest: usize) -> Self {
-        Self::starting_from(USUAL_CHANCE_COPIED, deepest)
+        Self::starting_from(USUAL_CHANCE_COPIED, USUAL_WEIGHT_COPIED, deepest)
     }
 
-    fn starting_from(usual_chance: f32, deepest: usize) -> Self {
+    fn starting_from(usual_chance: f32, usual_weight: f32, deepest: usize) -> Self {
         Self {
             chance: usual_chance,
             usual_chance,
+            usual_weight,
             tested: 0,
             seconds: vec![(0.0, 0); deepest + 1],
             since_look: 0,
@@ -145,7 +148,7 @@ impl DraftDepth {
 
     fn count(&mut self, right: bool) {
         self.tested += 1;
-        let counts = (1.0 / (self.tested as f32 + USUAL_WEIGHT)).max(SLOWEST_LEARNING);
+        let counts = (1.0 / (self.tested as f32 + self.usual_weight)).max(SLOWEST_LEARNING);
         self.chance += counts * (if right { 1.0 } else { 0.0 } - self.chance);
     }
 
@@ -240,9 +243,10 @@ impl DraftDepth {
         }
     }
 
-    /// Milliseconds a step takes with 0, 1, 2... guesses, for the log.
+    /// Milliseconds a step takes with 0, 1, 2... guesses (0: not tried), for the log.
     pub fn milliseconds(&self) -> Vec<u32> {
-        self.seconds.iter().take_while(|(_, timed)| *timed > 0).map(|(took, _)| (took * 1000.0).round() as u32).collect()
+        let tried = self.seconds.iter().rposition(|(_, timed)| *timed > 0).map_or(0, |last| last + 1);
+        self.seconds[..tried].iter().map(|(took, _)| (took * 1000.0).round() as u32).collect()
     }
 }
 
