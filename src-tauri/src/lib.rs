@@ -109,6 +109,7 @@ pub mod capture {
     }
 }
 
+mod chip_reader;
 pub mod commands;
 pub mod db;
 pub mod first_run;

@@ -679,6 +679,14 @@ impl<'model> LlamaContext<'model> {
         unsafe { llama_cpp_sys_2::llama_rs_context_bytes(self.context.as_ptr()) }
     }
 
+    /// Bytes this context and its model take on graphics devices, weights included. Also
+    /// answers for a model loaded with `no_alloc`: what it would take.
+    #[cfg(feature = "common")]
+    #[must_use]
+    pub fn card_bytes(&self) -> usize {
+        unsafe { llama_cpp_sys_2::llama_rs_card_bytes(self.context.as_ptr()) }
+    }
+
     /// Print a breakdown of per-device memory use to the default logger.
     #[cfg(feature = "common")]
     pub fn print_memory_breakdown(&self) {

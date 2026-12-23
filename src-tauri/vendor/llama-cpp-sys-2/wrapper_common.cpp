@@ -276,6 +276,16 @@ extern "C" size_t llama_rs_context_bytes(const struct llama_context * ctx) {
     return bytes;
 }
 
+extern "C" size_t llama_rs_card_bytes(const struct llama_context * ctx) {
+    size_t bytes = 0;
+    for (const auto & entry : llama_get_memory_breakdown(ctx)) {
+        if (!ggml_backend_buft_is_host(entry.first)) {
+            bytes += entry.second.model + entry.second.context + entry.second.compute;
+        }
+    }
+    return bytes;
+}
+
 struct llama_rs_mtp_speculative {
     common_params_speculative params;
     common_speculative * spec = nullptr;

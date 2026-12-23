@@ -4,6 +4,7 @@ use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context, Result};
 
+use crate::chip_reader::{self, ChipReader};
 use crate::draft_depth::DraftDepth;
 use crate::routing::Route;
 use llama_cpp_2::{
@@ -4140,6 +4141,13 @@ where
     }
     let near_end = (use_way_points && n_tokens - reused >= LONG_READ).then(|| n_tokens - MIN_PREFIX_REUSE);
     let mut pos = reused;
+    // A long text beside a processor-only engine: built-in graphics may read it faster.
+    let mut chip = (use_resident && want_cpu && !is_force_processor_only())
+        .then(|| ChipReader::open(backend, model, handle.target_ctx(), actual_qkv, reused, n_tokens))
+        .flatten();
+    let mut hand_over_at = n_tokens - chip_reader::LAST_WORDS.min(n_tokens - reused);
+    let mut processor_secs = 0.0;
+    let mut processor_tokens = 0;
     while pos < n_tokens {
         if let Some(check) = keep_going {
             if !check() {
@@ -4148,7 +4156,12 @@ where
         }
         let end = (pos + prefill_chunk).min(n_tokens);
         // Stop the batch exactly at the checkpoint, so the state there can be kept.
-        let end = [checkpoint_at, near_end].into_iter().flatten().filter(|&at| pos < at && at < end).min().unwrap_or(end);
+        let end = [checkpoint_at, near_end, chip.is_some().then_some(hand_over_at)]
+            .into_iter()
+            .flatten()
+            .filter(|&at| pos < at && at < end)
+            .min()
+            .unwrap_or(end);
         let last_point = way_points.last().map_or(0, |point| point.at);
         let keep_point = use_way_points
             && end < n_tokens
@@ -4159,12 +4172,24 @@ where
             let actual_pos = pos + i;
             // Request logits at both the final prompt token AND any intermediate
             // checkpoint boundary so Gemma 4 never skips upper layers on snapshot.
-            let is_last = actual_pos == n_tokens - 1 || checkpoint_at == Some(actual_pos + 1);
+            let is_last = actual_pos == n_tokens - 1
+                || checkpoint_at == Some(actual_pos + 1)
+                || (chip.is_some() && actual_pos + 1 == end);
             batch
                 .add(token, actual_pos as i32, &[0], is_last)
                 .context("Failed to add token to batch")?;
         }
-        if let Err(error) = handle.target_ctx_mut().decode(&mut batch) {
+        let started = std::time::Instant::now();
+        if let Some(reader) = chip.as_mut() {
+            if let Err(error) = reader.read(&mut batch) {
+                log::warn!("The graphics chip failed while reading ({error}); the processor reads it again");
+                chip_reader::refuse(model_key);
+                chip = None;
+                way_points.retain(|point| point.at <= reused);
+                pos = reused;
+                continue;
+            }
+        } else if let Err(error) = handle.target_ctx_mut().decode(&mut batch) {
             // Say WHICH failure it was. "Failed to run prefill batch" on its own
             // sent a real user round in circles (2026-09-20): the cause —
             // the engine having no room left for this batch — never reached
@@ -4176,16 +4201,36 @@ where
             // was restarted, which is exactly what that user saw.
             return Err(pass_failed("prefill batch", error));
         }
-        if let Some(mtp) = handle.mtp_mut() {
-            let _ = mtp.process(&batch);
+        if chip.is_none() {
+            processor_secs += started.elapsed().as_secs_f64();
+            processor_tokens += end - pos;
+            if let Some(mtp) = handle.mtp_mut() {
+                let _ = mtp.process(&batch);
+            }
         }
+        let reading = chip.as_ref().map_or_else(|| handle.target_ctx(), |reader| reader.ctx());
         if checkpoint_at == Some(end) {
-            remember_checkpoint(handle.target_ctx(), model_key, ctx_window, tokens[..end].to_vec());
+            remember_checkpoint(reading, model_key, ctx_window, tokens[..end].to_vec());
         }
         if keep_point {
-            keep_way_point(handle.target_ctx(), &mut way_points, end);
+            keep_way_point(reading, &mut way_points, end);
         }
         pos = end;
+        if chip.as_ref().is_some_and(ChipReader::falls_behind) {
+            hand_over_at = end;
+        }
+        if end >= hand_over_at {
+            if let Some(Err(error)) = chip.take().map(|reader| reader.hand_over(handle.target_ctx_mut())) {
+                log::warn!("What the graphics chip read could not be used ({error}); the processor reads it all");
+                chip_reader::refuse(model_key);
+                handle.target_ctx_mut().clear_kv_cache();
+                way_points.clear();
+                pos = 0;
+            }
+        }
+    }
+    if want_cpu {
+        chip_reader::processor_read(model_key, processor_tokens, processor_secs);
     }
 
     let mut sampler = build_sampler(model, artifact_grammar, prompt, client);

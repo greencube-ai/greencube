@@ -72,6 +72,7 @@ extern "C" {
 }
 extern "C" {
     pub fn llama_rs_context_bytes(ctx: *const llama_context) -> usize;
+    pub fn llama_rs_card_bytes(ctx: *const llama_context) -> usize;
 }
 extern "C" {
     pub fn llama_rs_mtp_speculative_init(

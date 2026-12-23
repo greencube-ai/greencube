@@ -1984,6 +1984,47 @@ fn process_memory() -> Option<(u64, u64)> {
     sys.process(pid).map(|process| (process.memory(), process.virtual_memory()))
 }
 
+/// Whether built-in graphics can take `bytes` more for a moment and still leave the
+/// person's other apps their room.
+pub(crate) fn room_for_a_moment(bytes: u64) -> bool {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let free = crate::hardware::available_memory_bytes(&sys);
+    let fits = free >= bytes + ram_margin(sys.total_memory()) && !fills_shared_graphics(bytes, crate::hardware::shared_graphics_bytes());
+    if !fits {
+        log::info!("No room on built-in graphics for {} MB more: {} MB free", bytes >> 20, free >> 20);
+    }
+    fits
+}
+
+/// Let Windows have back the pages of the engine's file that loading went through. They
+/// stay cached and return when read, but until then they no longer count as memory in use
+/// (2.5 GB for Gemma E4B on the processor, 23 Dec). Other systems count them right already.
+pub(crate) fn give_back_file_pages() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Memory::{VirtualQuery, VirtualUnlock, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_MAPPED};
+        /// Smaller mappings are not engines.
+        const ENGINE_SIZED: usize = 16 << 20;
+        let mut at = 0usize;
+        let mut region = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY: walks this process's own address space. Unlocking pages that were never
+        // locked only takes them out of the working set; it always "fails" with that note.
+        unsafe {
+            while VirtualQuery(Some(at as *const _), &mut region, std::mem::size_of_val(&region)) != 0 {
+                if region.Type == MEM_MAPPED && region.State == MEM_COMMIT && region.RegionSize >= ENGINE_SIZED {
+                    let _ = VirtualUnlock(region.BaseAddress, region.RegionSize);
+                }
+                let next = region.BaseAddress as usize + region.RegionSize;
+                if next <= at {
+                    break;
+                }
+                at = next;
+            }
+        }
+    }
+}
+
 fn process_private_bytes() -> Option<u64> {
     process_memory().map(|(_, private)| private)
 }
@@ -2087,7 +2128,13 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
     // with_no_host(true) skips Vulkan host buffers (CPU_REPACK stays active; historical
     // E4B 88 vs 17 tok/s shared-memory case only applied before op-offload turned off 10 Dec).
     let plain_memory = cpu_plain_memory(cpu_op_offload_enabled(), fills_shared);
-    let cpu_params = LlamaModelParams::default().with_n_gpu_layers(0).with_no_host(plain_memory);
+    // Map the file instead of copying it: beside a built-in graphics chip llama.cpp's automatic
+    // choice is a full copy, for the chip's sake, even with every layer on the processor. The
+    // tables that are not repacked (1.9 GB of Gemma E4B) then stay in memory for nothing.
+    let cpu_params = LlamaModelParams::default()
+        .with_n_gpu_layers(0)
+        .with_no_host(plain_memory)
+        .with_use_mmap(true);
     match LlamaModel::load_from_file(&backend, path, &cpu_params) {
         Ok(model) => {
             log::info!("Loaded model on CPU (no_host={plain_memory})");
@@ -2095,7 +2142,9 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
                 reset_fit_state(false);
                 remember_gpu_layers((0, model.n_layer()));
                 crate::inference::decide_step_back_room(backend, &model);
+                give_back_file_pages();
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
+                crate::chip_reader::engine_on_processor(&model, path);
             }
             Ok(LoadedLlama {
                 _resident_guard: ResidentDropGuard(model.identity_key()),

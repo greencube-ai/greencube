@@ -72,6 +72,9 @@ void llama_rs_memory_breakdown_print(const struct llama_context * ctx);
 // as llama.cpp allocated them. The model's weights are not in it.
 size_t llama_rs_context_bytes(const struct llama_context * ctx);
 
+// Bytes this context and its model take on graphics devices, weights included.
+size_t llama_rs_card_bytes(const struct llama_context * ctx);
+
 struct llama_rs_mtp_speculative * llama_rs_mtp_speculative_init(
     struct llama_context * ctx_tgt,
     struct llama_context * ctx_dft,
