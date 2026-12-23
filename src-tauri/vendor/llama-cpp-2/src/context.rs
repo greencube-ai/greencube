@@ -671,6 +671,14 @@ impl<'model> LlamaContext<'model> {
         }
     }
 
+    /// Bytes this context holds for the conversation itself (caches and running
+    /// states), on every device, without its work buffers.
+    #[cfg(feature = "common")]
+    #[must_use]
+    pub fn context_bytes(&self) -> usize {
+        unsafe { llama_cpp_sys_2::llama_rs_context_bytes(self.context.as_ptr()) }
+    }
+
     /// Print a breakdown of per-device memory use to the default logger.
     #[cfg(feature = "common")]
     pub fn print_memory_breakdown(&self) {
