@@ -1860,9 +1860,9 @@ pub(crate) struct RamCost {
     /// The most the device allows beside the engine: on built-in graphics, what llama.cpp
     /// fitted into the chip's share of memory. `u32::MAX` on the processor.
     cap: u32,
-    /// Kept free for the engine's own saved states (`snapshot_room`); zero for an engine
-    /// that can rewind.
-    snapshots: u64,
+    /// Whether the engine can step back in a conversation. One that cannot needs memory
+    /// kept free for its saved states (`saved_state_tokens`).
+    rewinds: bool,
 }
 
 /// An engine that cannot rewind (a hybrid such as Qwen3.5) picks a conversation up only
@@ -1871,13 +1871,27 @@ pub(crate) struct RamCost {
 /// byte free, Qwen3.5 4B left 500-800 MB, turned down every state, and a coding agent's
 /// turns read the whole ~10,700-token prompt again, ~160 s each (night of 17 Dec). Room
 /// for four states of an agent-sized prompt (16,384 tokens) keeps one.
-const SNAPSHOT_ROOM_TOKENS: u64 = 4 * 16_384;
+/// A window smaller than that prompt never saves a longer state than itself, so its room
+/// shrinks with it. Kept at 65,536 tokens' worth for every engine, Nemotron 3 Nano 4B
+/// (106 KB a token) had 6.8 GB set aside and only 4,096 tokens left to chat in, with
+/// 5 to 7 GB free (23 Dec).
+const SAVED_STATES: u64 = 4;
+const SAVED_STATE_TOKENS: u64 = 16_384;
 
-fn snapshot_room(can_rewind: bool, per_token: u64) -> u64 {
-    if can_rewind {
-        0
+/// Tokens' worth of memory kept free beside a window of `window` tokens.
+fn saved_state_tokens(rewinds: bool, window: u64) -> u64 {
+    if rewinds { 0 } else { SAVED_STATES * window.min(SAVED_STATE_TOKENS) }
+}
+
+/// The largest window that fits in `tokens` tokens' worth of memory together with the
+/// room for its own saved states.
+fn window_beside_saved_states(rewinds: bool, tokens: u64) -> u64 {
+    if rewinds {
+        tokens
+    } else if tokens >= (SAVED_STATES + 1) * SAVED_STATE_TOKENS {
+        tokens - SAVED_STATES * SAVED_STATE_TOKENS
     } else {
-        SNAPSHOT_ROOM_TOKENS * per_token
+        tokens / (SAVED_STATES + 1)
     }
 }
 
@@ -1914,8 +1928,8 @@ fn ram_window_ceiling(total: u64) -> u32 {
 /// over the measured cost per token, bounded by `ram_window_ceiling(total)` and `cost.cap`.
 /// Never under `MIN_FIT_CONTEXT`: below it the context's own step-down decides, as before.
 fn window_from_cost(cost: &RamCost, available: u64, total: u64) -> u32 {
-    let budget = available.saturating_sub(ram_margin(total) + cost.fixed + cost.mapped + cost.snapshots);
-    let window = budget / cost.per_token.max(1);
+    let budget = available.saturating_sub(ram_margin(total) + cost.fixed + cost.mapped);
+    let window = window_beside_saved_states(cost.rewinds, budget / cost.per_token.max(1));
     let ceiling = cost.cap.min(ram_window_ceiling(total));
     let window = u32::try_from(window).unwrap_or(u32::MAX).min(ceiling) / 256 * 256;
     window.max(MIN_FIT_CONTEXT)
@@ -2040,8 +2054,8 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
         _ => (0, 0),
     };
     let mapped = file.saturating_sub(copied).saturating_sub(read_in);
-    let snapshots = snapshot_room(crate::inference::can_rewind(model), per_token);
-    let mut cost = RamCost { path: path.to_string(), fixed, per_token, q8, mapped, window: 0, cap, snapshots };
+    let rewinds = crate::inference::can_rewind(model);
+    let mut cost = RamCost { path: path.to_string(), fixed, per_token, q8, mapped, window: 0, cap, rewinds };
     let window = window_from_cost(&cost, available, sys.total_memory());
     cost.window = window;
     log::info!(
@@ -2050,7 +2064,7 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
         if q8 { "Q8_0" } else { "16-bit" },
         fixed / MB,
         cost.mapped / MB,
-        snapshots / MB,
+        saved_state_tokens(rewinds, u64::from(window)) * per_token / MB,
         window,
         available / MB
     );
@@ -2892,7 +2906,7 @@ mod tests {
         const GB: u64 = 1 << 30;
         // Cube 4B on a 16 GB laptop (17 Dec): 29 KB a token (8-bit, sliding layers at full size),
         // 640 MB of work buffers, 1.7 GB of weights still to read in.
-        let mut cost = RamCost { path: "e4b".into(), fixed: 640 << 20, per_token: 29 * 1024, q8: true, mapped: 1_700 << 20, window: 0, cap: u32::MAX, snapshots: 0 };
+        let mut cost = RamCost { path: "e4b".into(), fixed: 640 << 20, per_token: 29 * 1024, q8: true, mapped: 1_700 << 20, window: 0, cap: u32::MAX, rewinds: true };
         let window = window_from_cost(&cost, 6 * GB, 16 * GB);
         let used = u64::from(window) * cost.per_token + cost.fixed + cost.mapped;
         assert!(6 * GB - used >= ram_margin(16 * GB), "the margin stays free");
@@ -2917,7 +2931,7 @@ mod tests {
         const GB: u64 = 1 << 30;
         const MB: u64 = 1 << 20;
         // Cube 2B on built-in graphics, 16 GB laptop (18 Dec): 18 KB a token, 678 MB fixed.
-        let cost = RamCost { path: "e2b".into(), fixed: 678 * MB, per_token: 18 * 1024, q8: true, mapped: 0, window: 0, cap: u32::MAX, snapshots: 0 };
+        let cost = RamCost { path: "e2b".into(), fixed: 678 * MB, per_token: 18 * 1024, q8: true, mapped: 0, window: 0, cap: u32::MAX, rewinds: true };
         // Generous ceilings preserve long-chat memory (32K on 8 GB, 64K on 16 GB, 128K on 24+ GB)
         // while preventing 120K-token RAM spikes on 8-16 GB laptops.
         assert_eq!(window_from_cost(&cost, 4_439 * MB, 16 * GB), 65_536);
@@ -2936,25 +2950,36 @@ mod tests {
     fn an_engine_that_cannot_rewind_keeps_room_for_its_saved_states() {
         const GB: u64 = 1 << 30;
         const MB: u64 = 1 << 20;
-        assert_eq!(snapshot_room(true, 14 * 1024), 0, "an engine that rewinds needs none");
+        assert_eq!(saved_state_tokens(true, 65_536), 0, "an engine that rewinds needs none");
         // Qwen3.5 4B on built-in graphics, 16 GB laptop (17 Dec): 14 KB a token, 897 MB fixed, 5.68 GB free.
         let per_token = 14 * 1024;
         let hybrid = RamCost {
             path: "qwen".into(), fixed: 897 * MB, per_token, q8: true, mapped: 0, window: 0, cap: u32::MAX,
-            snapshots: snapshot_room(false, per_token),
+            rewinds: false,
         };
         let available = 5_680 * MB;
         let window = window_from_cost(&hybrid, available, 16 * GB);
         let used = u64::from(window) * per_token + hybrid.fixed;
         // Free after the window: the margin plus the room, so one agent-sized state passes the quarter rule.
         let free_after = available - used;
-        assert!(free_after >= ram_margin(16 * GB) + hybrid.snapshots - 256 * per_token);
+        assert!(free_after >= ram_margin(16 * GB) + saved_state_tokens(false, u64::from(window)) * per_token - 256 * per_token);
         assert!(free_after / 4 >= 16_384 * per_token, "a 16,384-token state can be kept: {} MB free", free_after / MB);
-        let without = RamCost { snapshots: 0, ..hybrid.clone() };
+        let without = RamCost { rewinds: true, ..hybrid.clone() };
         // At 5.68 GB free both hit the 64K RAM ceiling cleanly; under tighter RAM (3.6 GB free),
         // snapshot reservation actively trims the window so checkpoints remain affordable.
         assert_eq!(window, 65_536);
         assert!(window_from_cost(&without, 3_600 * MB, 16 * GB) > window_from_cost(&hybrid, 3_600 * MB, 16 * GB));
+        // Nemotron 3 Nano 4B (23 Dec): 106 KB a token. Its room shrinks with its window, and
+        // a state as long as the whole window can still be kept.
+        let heavy = RamCost { path: "nemotron".into(), fixed: 122 * MB, per_token: 106 * 1024, ..hybrid.clone() };
+        let window = window_from_cost(&heavy, 5_447 * MB, 16 * GB);
+        assert!(window > MIN_FIT_CONTEXT, "{window}");
+        let free_after = 5_447 * MB - heavy.fixed - u64::from(window) * heavy.per_token;
+        assert!(free_after / 4 >= u64::from(window) * heavy.per_token);
+        // No jump where the two rules meet.
+        let meet = (SAVED_STATES + 1) * SAVED_STATE_TOKENS;
+        assert_eq!(window_beside_saved_states(false, meet), SAVED_STATE_TOKENS);
+        assert_eq!(window_beside_saved_states(false, meet - 5), SAVED_STATE_TOKENS - 1);
     }
 
     #[test]
