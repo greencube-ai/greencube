@@ -547,11 +547,11 @@ fn resolve_and_normalize(href: &str, base: &reqwest::Url) -> Option<String> {
         return None;
     }
 
-    // Yahoo wraps organic links in an r.search.yahoo.com path containing
-    // `/RU=<percent-encoded target>/RK=...`.
-    if parsed
-        .host_str()
-        .is_some_and(|host| host.eq_ignore_ascii_case("r.search.yahoo.com"))
+    // Yahoo wraps organic links in a path containing `/RU=<percent-encoded
+    // target>/RK=...`, on r.search.yahoo.com and, since late 2026, on
+    // rd.search.yahoo.com: the path tells them, whatever the subdomain.
+    if parsed.host_str().is_some_and(|host| host.to_ascii_lowercase().ends_with(".search.yahoo.com"))
+        && parsed.path().contains("/RU=")
     {
         let encoded_target = parsed.path().split("/RU=").nth(1)?.split("/RK=").next()?;
         let target = percent_decode_utf8(encoded_target)?;
@@ -734,6 +734,8 @@ mod tests {
             </div>
         "#;
         let base = reqwest::Url::parse("https://search.yahoo.com/search?p=example").unwrap();
+        let newer = html.replace("https://r.search", "https://rd.search");
+        assert_eq!(extract_search_results_yahoo(&newer, &base, 5)[0].url, "https://example.com/guide?part=1");
         let results = extract_search_results_yahoo(html, &base, 5);
 
         assert_eq!(results.len(), 1);
