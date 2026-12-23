@@ -61,6 +61,10 @@ int llama_rs_fit_params(
 
 void llama_rs_memory_breakdown_print(const struct llama_context * ctx);
 
+// Bytes this context holds for the conversation itself (caches and running states),
+// on every device, without its work buffers.
+size_t llama_rs_context_bytes(const struct llama_context * ctx);
+
 struct llama_rs_mtp_speculative * llama_rs_mtp_speculative_init(
     struct llama_context * ctx_tgt,
     struct llama_context * ctx_dft,

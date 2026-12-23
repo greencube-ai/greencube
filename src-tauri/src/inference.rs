@@ -1238,11 +1238,52 @@ fn save_disk_chat(ctx: &LlamaContext, model: &LlamaModel, quantized_kv: bool, to
 /// Most words Prompt Lookup guesses in one step.
 const PROMPT_LOOKUP_DRAFT: usize = 6;
 
-/// Words a context must be able to take back after a wrong guess. Only models that keep
-/// a running state (Qwen3.5, LFM2, Nemotron-H...) need it asked for, and llama.cpp
-/// ignores it for every other model.
+/// Words every conversation with the engine in use can take back after a wrong guess,
+/// decided once as it loads (`decide_step_back_room`). Fitting an engine to the card,
+/// before it loads, leaves it out: it is only ever taken when it is small.
+static STEP_BACK_ROOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub(crate) fn step_back_room() -> u32 {
-    if prompt_lookup_enabled() { PROMPT_LOOKUP_DRAFT as u32 } else { 0 }
+    STEP_BACK_ROOM.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The room to take back a guess may cost this share of the engine's own size.
+const STEP_BACK_SHARE: u64 = 100;
+
+fn step_back_is_cheap(extra: u64, engine: u64) -> bool {
+    extra <= engine / STEP_BACK_SHARE
+}
+
+/// Decide whether this engine's conversations keep room to take back wrong guesses.
+/// Only models with a running state (Qwen3.5, LFM2, Nemotron-H...) need it asked for.
+/// Some keep a few numbers per word, others a whole copy of the state (Nemotron 3 Nano
+/// 4B: 81 MB grew to 568), so the difference is measured on two tiny conversations.
+/// Compared with the engine's size, not with free memory: the answer must stay the same
+/// between two starts, or the conversations saved on disk would no longer load.
+pub(crate) fn decide_step_back_room(backend: &LlamaBackend, model: &LlamaModel) {
+    let bytes = |room: u32| -> Option<u64> {
+        let params = context_params_at(256, should_use_quantized_kv(model))
+            .with_n_batch(32)
+            .with_n_ubatch(32)
+            .with_n_rs_seq(room);
+        model.new_context(backend, params).ok().map(|context| context.context_bytes() as u64)
+    };
+    let wanted = PROMPT_LOOKUP_DRAFT as u32;
+    let room = if !prompt_lookup_enabled() || can_rewind(model) {
+        0
+    } else if let (Some(without), Some(with)) = (bytes(0), bytes(wanted)) {
+        let extra = with.saturating_sub(without);
+        let cheap = step_back_is_cheap(extra, model.size());
+        log::info!(
+            "Room to take back {wanted} words: {} KB more per conversation, {}",
+            extra / 1024,
+            if cheap { "kept" } else { "too much for this engine, so no guessing from the text" }
+        );
+        if cheap { wanted } else { 0 }
+    } else {
+        0
+    };
+    STEP_BACK_ROOM.store(room, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Whether a wrong guess can be undone: the model keeps one entry per word, or its
@@ -5244,6 +5285,17 @@ mod forced_artifact_grammar_tests {
         assert!(can_undo_guesses(false, PROMPT_LOOKUP_DRAFT as u32));
         assert!(!can_undo_guesses(false, PROMPT_LOOKUP_DRAFT as u32 - 1));
         assert!(!can_undo_guesses(false, 0));
+    }
+
+    /// Sizes measured on real engines: a few numbers per word are worth it, six whole
+    /// copies of a large running state are not.
+    #[test]
+    fn room_to_take_back_a_guess_must_be_small_next_to_the_engine() {
+        use super::step_back_is_cheap;
+        const MB: u64 = 1 << 20;
+        assert!(step_back_is_cheap(9 * MB, 2_600 * MB));
+        assert!(step_back_is_cheap(4 * MB, 1_000 * MB));
+        assert!(!step_back_is_cheap(487 * MB, 2_700 * MB));
     }
 
     #[test]

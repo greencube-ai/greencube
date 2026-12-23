@@ -1427,7 +1427,6 @@ fn fitted_gpu_params(path: &str) -> Option<(std::pin::Pin<Box<LlamaModelParams>>
         // sliding-window KV footprint on SWA models.
         let base = LlamaContextParams::default()
             .with_n_ctx(None)
-            .with_n_rs_seq(crate::inference::step_back_room())
             .with_swa_full(!crate::inference::use_compact_swa());
         match kv {
             FitProbeKv::Preferred => {
@@ -1649,6 +1648,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                 // "All of it" (u32::MAX) becomes the real number, and an engine
                 // trained for less than `GOOD_FIT_CONTEXT` keeps its own limit.
                 FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
+                crate::inference::decide_step_back_room(backend, &model);
                 log::info!("Loaded model with Metal acceleration ({on_card}/{total} layers)");
                 return Ok(LoadedLlama {
                     _resident_guard: ResidentDropGuard(model.identity_key()),
@@ -1759,6 +1759,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                     // "All of it" (u32::MAX) becomes the real number, and an engine
                     // trained for less than `GOOD_FIT_CONTEXT` keeps its own limit.
                     FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
+                    crate::inference::decide_step_back_room(backend, &model);
                     // Loaded, and no room left beside it for even the smallest
                     // conversation: every answer would come back empty. LFM2.5
                     // 24B (14.5 GB) filled a laptop's built-in graphics this way
@@ -2088,6 +2089,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
             if resident {
                 reset_fit_state(false);
                 remember_gpu_layers((0, model.n_layer()));
+                crate::inference::decide_step_back_room(backend, &model);
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {
@@ -2130,6 +2132,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
             if resident {
                 reset_fit_state(false);
                 remember_gpu_layers((0, model.n_layer()));
+                crate::inference::decide_step_back_room(backend, &model);
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {

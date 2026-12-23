@@ -17,6 +17,7 @@
 #include "llama.cpp/common/sampling.h"
 #include "llama.cpp/common/speculative.h"
 #include "llama.cpp/include/llama.h"
+#include "llama.cpp/src/llama-ext.h"
 #include "wrapper_utils.h"
 
 extern "C" llama_rs_status llama_rs_json_schema_to_grammar(
@@ -153,6 +154,14 @@ extern "C" int llama_rs_fit_params(
 
 extern "C" void llama_rs_memory_breakdown_print(const struct llama_context * ctx) {
     common_memory_breakdown_print(ctx);
+}
+
+extern "C" size_t llama_rs_context_bytes(const struct llama_context * ctx) {
+    size_t bytes = 0;
+    for (const auto & entry : llama_get_memory_breakdown(ctx)) {
+        bytes += entry.second.context;
+    }
+    return bytes;
 }
 
 struct llama_rs_mtp_speculative {
