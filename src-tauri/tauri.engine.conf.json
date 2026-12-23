@@ -11,6 +11,7 @@
       "engine/core/vcruntime140.dll": "vcruntime140.dll",
       "engine/core/vcruntime140_1.dll": "vcruntime140_1.dll",
       "engine/core/vcomp140.dll": "vcomp140.dll",
+      "engine/core/libomp.dll": "libomp.dll",
       "engine/backends/": "engine/"
     }
   }
