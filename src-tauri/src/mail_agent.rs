@@ -1356,7 +1356,7 @@ pub fn replies_without_a_name(message: &str) -> bool {
 
 /// The addresses written in a message, as typed ("ana@example.com,"), lowercased, at most five
 /// (the most `checked` lets one message go to).
-fn addresses_in(message: &str) -> Vec<String> {
+pub(crate) fn addresses_in(message: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for word in message.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '<' | '>' | '(' | ')' | '"' | '\'')) {
         let address = word.trim_matches(|c: char| matches!(c, '.' | ':' | '!' | '?')).to_lowercase();
@@ -1370,11 +1370,8 @@ fn addresses_in(message: &str) -> Vec<String> {
     found
 }
 
-/// "send an email to ana@example.com saying I'm late", "manda un correo a luis@x.es diciendo que
-/// sí": a new email to the addresses written in the message. Only addresses typed out, never a
-/// name looked up, and only when the message starts with the errand: "is ana@x.com a valid
-/// email?" is a question, not something to send. None for replies (see `reply_asked`).
-pub fn new_email_asked(message: &str) -> Option<Vec<String>> {
+/// What can never be a new email, whatever it sounds like: pasted material, a reply (see `reply_asked`), another channel.
+pub(crate) fn is_no_new_email(message: &str) -> bool {
     // A colon after the address is the email's own words, not pasted material: "send an email to x@y.com saying this is
     // a test: the night tests ran fine" got "I cannot send emails".
     let words_of_the_email = message.split_once(':').is_some_and(|(before, _)| !addresses_in(before).is_empty());
@@ -1383,19 +1380,19 @@ pub fn new_email_asked(message: &str) -> Option<Vec<String>> {
     } else {
         is_material(message)
     };
-    if material || is_advice(message) || reply_asked(message).is_some() {
-        return None;
-    }
-    let to = addresses_in(message);
-    if to.is_empty() {
-        return None;
+    // "send a whatsapp to ana@x.com".
+    const OTHER: &[&str] = &[" whatsapp", " text ", " sms", " dm ", " telegram", " instagram", " slack", " teams", " discord", " wasap", " whats"];
+    let plain = format!(" {} ", crate::routing::normalize(message));
+    material || reply_asked(message).is_some() || OTHER.iter().any(|w| plain.contains(w))
+}
+
+/// The message starts with the errand ("please email ana@x.com that..."): all a computer without the meaning model has
+/// to go by (see new_email.rs). "is ana@x.com a valid email?" is a question, not something to send.
+pub(crate) fn opens_with_sending(message: &str) -> bool {
+    if is_advice(message) {
+        return false;
     }
     let plain = format!(" {} ", crate::routing::normalize(message));
-    // Another channel, not email: "send a whatsapp to ana@x.com".
-    const OTHER: &[&str] = &[" whatsapp", " text ", " sms", " dm ", " telegram", " instagram", " slack", " teams", " discord", " wasap", " whats"];
-    if OTHER.iter().any(|w| plain.contains(w)) {
-        return None;
-    }
     // Asking for it politely comes first: "please", "can you", "puedes", "porfa".
     const POLITE: &[&str] = &[
         "please", "pls", "plz", "can", "could", "would", "will", "you", "hey", "ok", "okay", "now", "por", "favor", "porfa", "puedes", "podrias", "ahora", "vale",
@@ -1408,16 +1405,10 @@ pub fn new_email_asked(message: &str) -> Option<Vec<String>> {
         "mande", "envieu", "escriu",
     ];
     let words: Vec<&str> = plain.split_whitespace().collect();
-    let first = words.iter().position(|w| !POLITE.contains(w))?;
-    if !VERBS.contains(&words[first]) {
-        return None;
-    }
+    let Some(first) = words.iter().position(|w| !POLITE.contains(w)) else { return false };
     // "send me the notes" is the person asking for something, not an email to someone.
     let mail_word = [" email", " correo", " mail", " e-mail", " correu", " courriel"].iter().any(|w| plain.contains(w));
-    if words.get(first + 1) == Some(&"me") && !mail_word {
-        return None;
-    }
-    Some(to)
+    VERBS.contains(&words[first]) && (words.get(first + 1) != Some(&"me") || mail_word)
 }
 
 /// The newest message from someone whose name or address has `who` in it, and its
@@ -2296,6 +2287,14 @@ mod tests {
         assert_eq!(asked("redacta un correo para mi profe"), None);
         assert_eq!(asked("what is the capital of France"), None);
         assert_eq!(asked("how do I make my email look professional?"), None, "advice, not the inbox");
+    }
+
+    /// The addresses a new email is asked for, as a computer without the meaning model hears it.
+    fn new_email_asked(message: &str) -> Option<Vec<String>> {
+        crate::new_email::asked(message).map(|to| match to {
+            crate::new_email::To::Addresses(to) => to,
+            crate::new_email::To::Themselves => Vec::new(),
+        })
     }
 
     #[test]

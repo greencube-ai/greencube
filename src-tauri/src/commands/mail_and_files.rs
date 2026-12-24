@@ -47,7 +47,7 @@ impl Turn<'_> {
 
     fn read(&self, last_asked_about: Option<String>) -> Option<String> {
         let (state, app, prompt) = (self.state, self.app, self.prompt);
-        if let Some(to) = mail_agent::new_email_asked(prompt) {
+        if let Some(to) = new_email_goes_to(state, prompt) {
             self.doing("Writing your email");
             return mail_new_attached(app, &to);
         }

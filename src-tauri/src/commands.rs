@@ -5690,6 +5690,24 @@ fn mail_attached_for(state: &State<AppState>, ask: &crate::mail_agent::MailAsk) 
     Some(blocks.join("\n\n"))
 }
 
+/// The address a new email goes out from: the Google account that may send, or the one connected for the mail agent.
+fn address_mail_is_sent_from(db: &db::Db) -> Option<String> {
+    if google_can_send(db) {
+        if let Some(email) = load_nonempty_setting(db, GOOGLE_ACCOUNT_EMAIL_SETTING) {
+            return Some(email);
+        }
+    }
+    connected_mail_address(db)
+}
+
+/// Who the new email asked for goes to: the addresses typed, or for "to myself" the person's own connected one.
+fn new_email_goes_to(state: &State<AppState>, prompt: &str) -> Option<Vec<String>> {
+    match crate::new_email::asked(prompt)? {
+        crate::new_email::To::Addresses(to) => Some(to),
+        crate::new_email::To::Themselves => address_mail_is_sent_from(&*state.db.lock().ok()?).map(|own| vec![own]),
+    }
+}
+
 /// "Send an email to ana@example.com saying...": the addresses the person typed go to the
 /// screen for the Send card (as a reply's do), and the engine is asked for the email itself,
 /// its subject on the first line so the card can show it apart. Nothing is read from the inbox,
@@ -5711,7 +5729,10 @@ fn new_email_file(to: &[String]) -> String {
 /// The message as the chat sends it to the engine when it asks for a new email, for the
 /// measurement tools; None when it does not ask for one.
 pub fn new_email_prompt_for_bench(message: &str) -> Option<String> {
-    crate::mail_agent::new_email_asked(message).map(|to| format!("{}\n\n{message}", new_email_file(&to)))
+    match crate::new_email::asked(message)? {
+        crate::new_email::To::Addresses(to) => Some(format!("{}\n\n{message}", new_email_file(&to))),
+        crate::new_email::To::Themselves => None,
+    }
 }
 
 /// `plain_email_text`, for the measurement tools.
@@ -6208,7 +6229,7 @@ pub fn mail_request(prompt: String, state: State<AppState>) -> (bool, Option<Str
     if a_title && !["my email", "mi correo", "my inbox", "mis correos", "el meu correu"].iter().any(|w| prompt.to_lowercase().contains(w)) {
         return (false, None, "none");
     }
-    let sends_new = !prompt.contains("<file name=\"") && crate::mail_agent::new_email_asked(&prompt).is_some();
+    let sends_new = !prompt.contains("<file name=\"") && crate::new_email::asked(&prompt).is_some();
     // "connect my gmail" got a line of text pointing to Settings: the card itself, with its steps.
     let connect_asked = { let p = format!(" {} ", crate::routing::normalize(&prompt)); [" connect ", " conecta ", " conectar ", " connecta ", " connectar ", " vincula ", " conectame ", " connecta m "].iter().any(|w| p.contains(w)) && [" gmail", " email", " correo", " correu", " inbox", " mail ", " icloud", " yahoo"].iter().any(|w| p.contains(w)) && ![" how do i ", " como ", " com ", " outlook", " hotmail"].iter().any(|w| p.contains(w)) };
     // A WhatsApp message is no email: "pásale a Irene un whats que sí que puedo lo de Navidad" showed the connect-email
@@ -6223,15 +6244,7 @@ pub fn mail_request(prompt: String, state: State<AppState>) -> (bool, Option<Str
                 || matches!(crate::agent_intent::classified(&prompt), Some("mail_read") | Some("mail_reply")))));
     // A new email needs only Google's permission to send, which is all the first review round grants: counting only a
     // Gmail that can be read sent the person back to sign in again, and again, after every sign-in.
-    let connected = state.db.lock().ok().and_then(|db| {
-        connected_mail_address(&db).or_else(|| {
-            if sends_new && google_can_send(&db) {
-                load_nonempty_setting(&db, GOOGLE_ACCOUNT_EMAIL_SETTING)
-            } else {
-                None
-            }
-        })
-    });
+    let connected = state.db.lock().ok().and_then(|db| if sends_new { address_mail_is_sent_from(&db) } else { connected_mail_address(&db) });
     // "¿cuánto me he gastado este mes?" showed the connect-email card with the budget on the PC: a question their files
     // answer, naming no email, is answered from the files. The files are opened only when that card would show: opened
     // first, they held a message back up to 18 s before it was sent.
