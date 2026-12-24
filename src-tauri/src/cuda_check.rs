@@ -213,10 +213,10 @@ pub fn app_closing() {
 /// A model that did not fit on the card whole, and the engine that tried.
 type DoesNotFit = (String, GpuEngine);
 
-/// What to note once `model` is loaded. CUDA writes 15-25% faster than Vulkan with
-/// the whole model on the card, and 20-40% slower without: it keeps more of the
+/// What to note once `model` is loaded. CUDA writes 8-34% faster than Vulkan with
+/// the whole model on the card, and 16-36% slower without: it keeps more of the
 /// card for itself, so fewer layers fit (T4 with 3.4 and 5.2 GB free, 24 Dec 2026;
-/// the same on a GTX 1650). A model CUDA could not fit stays noted when Vulkan then
+/// slower on a GTX 1650 too). A model CUDA could not fit stays noted when Vulkan then
 /// fits it, or the two would take turns at every start.
 fn after_loading(noted: Option<DoesNotFit>, model: &str, engine: GpuEngine, fits: bool) -> Option<DoesNotFit> {
     let cuda_could_not = engine == GpuEngine::Vulkan && noted.as_ref().is_some_and(|(name, by)| name == model && *by == GpuEngine::Cuda);
@@ -250,14 +250,16 @@ pub fn does_not_fit() -> Option<String> {
     read_does_not_fit(&noted, env!("CARGO_PKG_VERSION")).map(|(model, _)| model)
 }
 
-/// Call when the chat's model is on the graphics card. Decides the engine for the
-/// next start, and fetches CUDA where it will be the faster one.
-pub fn model_on_card(path: &str) {
+/// Call when the chat's model is on the graphics card, or found no room there.
+/// Decides the engine for the next start, and fetches CUDA where it will be the
+/// faster one.
+pub fn model_loaded(path: &str) {
     if !cfg!(feature = "dynamic-backends") || !crate::hardware::nvidia_adapter_present() {
         return;
     }
     let (Some(engine), Some(file), Some(model)) = (gpu_engine(), does_not_fit_file(), std::path::Path::new(path).file_name()) else { return };
-    let fits = !crate::runtime::is_partial_gpu_offload() && !crate::runtime::experts_run_from_memory();
+    use crate::runtime::{experts_run_from_memory, is_partial_gpu_offload, no_room_on_card};
+    let fits = !no_room_on_card() && !is_partial_gpu_offload() && !experts_run_from_memory();
     let before = std::fs::read_to_string(&file).ok().and_then(|noted| read_does_not_fit(&noted, env!("CARGO_PKG_VERSION")));
     let now = after_loading(before.clone(), &model.to_string_lossy(), engine, fits);
     if now != before {

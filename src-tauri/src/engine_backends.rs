@@ -190,7 +190,7 @@ fn load_with_dependencies_from(dir: &Path) {
 
 /// On a computer with an NVIDIA card, fetch the CUDA engine once, in the
 /// background, so the next start uses it. Called when a model fits on the card
-/// (cuda_check::model_on_card); tried once per start. Checked against its
+/// (cuda_check::model_loaded); tried once per start. Checked against its
 /// SHA-256 before anything is unpacked; a failed or partial download leaves
 /// nothing behind.
 pub fn fetch_cuda_engine_in_background() {

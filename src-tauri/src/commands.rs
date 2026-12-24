@@ -20735,8 +20735,8 @@ fn load_model_with_fallback(path: &str) -> Result<LoadedModel, String> {
     let loaded = runtime::load_model(path).map_err(|e| e.to_string())?;
     log::info!("Model load path selected: {}", loaded.acceleration.label());
     let use_gpu = !matches!(loaded.acceleration, runtime::AccelerationMode::Cpu);
-    if use_gpu {
-        crate::cuda_check::model_on_card(path);
+    if use_gpu || runtime::no_room_on_card() {
+        crate::cuda_check::model_loaded(path);
     }
     crate::inference::load_mtp_companion(loaded.backend, &loaded.model, path, use_gpu);
     Ok(LoadedModel {
