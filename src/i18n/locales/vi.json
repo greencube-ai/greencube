@@ -975,6 +975,7 @@
   "Remove project": "Gỡ dự án",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "“{name}” sẽ bị gỡ khỏi danh sách này. Thư mục và các tệp trong đó vẫn ở trên máy này.",
   "Remove": "Gỡ",
+  "Removing…": "Đang gỡ…",
   "Connected": "Đã kết nối",
   "Forget": "Quên",
   "Connect": "Kết nối",

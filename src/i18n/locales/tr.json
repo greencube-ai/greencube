@@ -975,6 +975,7 @@
   "Remove project": "Projeyi kaldır",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "“{name}” bu listeden kaldırılacak. Klasör ve içindeki dosyalar bu bilgisayarda kalır.",
   "Remove": "Kaldır",
+  "Removing…": "Kaldırılıyor…",
   "Connected": "Bağlandı",
   "Forget": "Unut",
   "Connect": "Bağlan",

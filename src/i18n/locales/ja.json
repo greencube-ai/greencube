@@ -975,6 +975,7 @@
   "Remove project": "プロジェクトを一覧から外す",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "「{name}」をこの一覧から外します。フォルダーとファイルはこのパソコンに残ります。",
   "Remove": "外す",
+  "Removing…": "外しています…",
   "Connected": "接続済み",
   "Forget": "忘れる",
   "Connect": "接続",

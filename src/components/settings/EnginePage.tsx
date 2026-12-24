@@ -49,6 +49,8 @@ export default function EnginePage({
   const [chosenId, setChosenId] = useState<string | null | undefined>(undefined);
   const [problem, setProblem] = useState<Trouble | null>(null);
   const [removing, setRemoving] = useState<ModelStatus | null>(null);
+  // Engines being deleted: it waits for an answer that is being written.
+  const [leavingIds, setLeavingIds] = useState<ReadonlySet<string>>(new Set());
   const [replacingId, setReplacingId] = useState<string | null>(null);
   const [showMore, setShowMore] = useState(false);
   const [showFolders, setShowFolders] = useState(false);
@@ -110,6 +112,7 @@ export default function EnginePage({
   async function remove(model: ModelStatus) {
     setRemoving(null);
     setProblem(null);
+    setLeavingIds((ids) => new Set(ids).add(model.id));
     try {
       await invoke("delete_model", { modelId: model.id });
       onModelsChanged();
@@ -119,6 +122,8 @@ export default function EnginePage({
         text: t("Couldn't remove {engine}. Nothing was deleted. Try again.", { engine: model.display_name }),
         detail: rawError(error),
       });
+    } finally {
+      setLeavingIds((ids) => new Set([...ids].filter((id) => id !== model.id)));
     }
   }
 
@@ -239,6 +244,7 @@ export default function EnginePage({
             const inUse = m.id === answering?.id;
             const elsewhere = !inOwnFolder(m.path);
             const downloading = dlActive.has(m.id);
+            const leaving = leavingIds.has(m.id);
             const parts = [
               inUse ? t("In use") : t(m.blurb),
               gb(m.size_bytes),
@@ -255,12 +261,12 @@ export default function EnginePage({
                     <small className="block text-[12px] text-ink-faint">{parts.join(" · ")}</small>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {m.upgrade_available && !downloading && replacingId !== m.id && !elsewhere && (
+                    {m.upgrade_available && !downloading && !leaving && replacingId !== m.id && !elsewhere && (
                       <Btn kind="main" onClick={() => void upgradeAndReplace(m, m)}>
                         {t("Upgrade & replace")}
                       </Btn>
                     )}
-                    {m.vision_incomplete && !downloading && (
+                    {m.vision_incomplete && !downloading && !leaving && (
                       <Btn onClick={() => onDownload(m.id)}>
                         {m.mmproj_size_bytes > 0
                           ? t("Add image support ({size})", { size: gb(m.mmproj_size_bytes) })
@@ -270,13 +276,13 @@ export default function EnginePage({
                     {inUse ? (
                       <Btn disabled>{t("In use")}</Btn>
                     ) : (
-                      !m.vision_captioner && <Btn onClick={() => void choose(m.id)}>{t("Use")}</Btn>
+                      !m.vision_captioner && !leaving && <Btn onClick={() => void choose(m.id)}>{t("Use")}</Btn>
                     )}
                     {/* Never offered for a file another app keeps (LM Studio,
                         Ollama…): removing it would break that app. */}
                     {!inUse && !elsewhere && !downloading && (
-                      <Btn kind="red" onClick={() => setRemoving(m)}>
-                        {t("Remove")}
+                      <Btn kind="red" disabled={leaving} onClick={() => setRemoving(m)}>
+                        {leaving ? t("Removing…") : t("Remove")}
                       </Btn>
                     )}
                   </div>
