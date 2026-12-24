@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { t } from "../i18n";
-import { memoryNeededGb, runsOnThisPc } from "../lib/modelFit";
+import { machineMemoryGb, memoryNeededGb, runsOnThisPc } from "../lib/modelFit";
 import { byPopularity } from "../lib/modelPopularity";
 import type { HardwareProfile, ModelStatus } from "../types";
+import { gb } from "./settings/ui";
 
 // Every engine GreenCube offers, in one list: most popular first, the ones this
 // PC can run before the ones it can't. The recommended ones keep their place in
@@ -134,13 +135,13 @@ function ModelCard({
     >
       <span className="flex w-full items-baseline justify-between gap-2">
         <span className="truncate text-[15px] font-semibold text-ink">{model.display_name}</span>
-        <span className="shrink-0 text-[12px] text-ink-faint">{(model.size_bytes / 1e9).toFixed(1)} GB</span>
+        <span className="shrink-0 text-[12px] text-ink-faint">{gb(model.size_bytes)}</span>
       </span>
       {!fullName.startsWith(model.display_name) && <span className="truncate text-[12px] text-ink-faint">{fullName}</span>}
       <span className="mt-1.5 text-[12.5px] leading-snug text-ink-soft">{t(model.blurb)}</span>
       {!canRun ? (
         <span className="mt-2 text-[11.5px] text-ink-soft">
-          {t("Needs about {ram} GB of memory. This PC has {have} GB.", { ram: memoryNeededGb(model), have: hw.total_ram_gb })}
+          {t("Needs about {ram} GB of memory. This PC has {have} GB.", { ram: memoryNeededGb(model), have: machineMemoryGb(hw) })}
         </span>
       ) : (
         (recommended || fast || readsPhotos || model.coding_specialist) && (
