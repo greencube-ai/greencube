@@ -310,16 +310,20 @@ pub(crate) fn speculative_companion_path(
     };
 
     let dir = path.parent()?;
+    // Windows NTFS is case-insensitive: scanning both `dflash` and `DFlash` (or `MTP` and `mtp`)
+    // walks the same folder twice and lets ASCII uppercase sort ahead of the real folder name.
+    let subdirs: &[&str] = if cfg!(windows) {
+        &["dflash", "MTP", "eagle3", "draft"]
+    } else {
+        &["dflash", "DFlash", "MTP", "mtp", "eagle3", "draft"]
+    };
+    let mut search_dirs = Vec::with_capacity(1 + subdirs.len());
+    search_dirs.push(dir.to_path_buf());
+    for sub in subdirs {
+        search_dirs.push(dir.join(sub));
+    }
     let mut candidates: Vec<(u8, u8, std::path::PathBuf)> = Vec::new();
-    for search_dir in [
-        dir.to_path_buf(),
-        dir.join("dflash"),
-        dir.join("DFlash"),
-        dir.join("MTP"),
-        dir.join("mtp"),
-        dir.join("eagle3"),
-        dir.join("draft"),
-    ] {
+    for search_dir in search_dirs {
         let Ok(entries) = std::fs::read_dir(&search_dir) else { continue };
         for entry in entries.flatten() {
             let p = entry.path();
