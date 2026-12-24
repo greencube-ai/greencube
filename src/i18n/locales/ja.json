@@ -1704,5 +1704,10 @@
   "Right!": "正解です！",
   "Not quite.": "惜しい。",
   "{right} of {total} right": "{total} 問中 {right} 問正解",
-  "{answered} of {total} answered": "{total} 問中 {answered} 問回答済み"
+  "{answered} of {total} answered": "{total} 問中 {answered} 問回答済み",
+  "Faster on NVIDIA cards, and more models to choose from": "NVIDIA カードでより速く、選べるモデルも増えました",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**NVIDIA カードでより速く。** 効果がある場合、GreenCube は NVIDIA 独自のエンジンをバックグラウンドで一度だけダウンロードし、次回の起動から使います。",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**選べる 24 のモデル。** 人気順の一つのカタログで、お使いの PC で動くモデルが分かります。",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**あなたのモデルはそのまま。** お使いのモデルを置き換える前に、GreenCube が確認します。",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**より多くの PC で起動。** Windows が GreenCube を開くのに必要なものは、すべてアプリに含まれるようになりました。"
 }

@@ -1704,5 +1704,10 @@
   "Right!": "答对了！",
   "Not quite.": "不太对。",
   "{right} of {total} right": "答对 {right} / {total} 题",
-  "{answered} of {total} answered": "已答 {answered} / {total} 题"
+  "{answered} of {total} answered": "已答 {answered} / {total} 题",
+  "Faster on NVIDIA cards, and more models to choose from": "在 NVIDIA 显卡上更快，可选模型更多",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**在 NVIDIA 显卡上更快。** 在有帮助的情况下，GreenCube 会在后台一次性下载 NVIDIA 自家的引擎，并从下次启动开始使用。",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 个模型任你选。** 一个目录，最受欢迎的排在前面，并标明哪些能在你的电脑上运行。",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**你的模型由你决定。** GreenCube 在替换你正在使用的模型之前会先询问。",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**能在更多电脑上启动。** Windows 打开 GreenCube 所需的一切现在都随应用一起提供。"
 }

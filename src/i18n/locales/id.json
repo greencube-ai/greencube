@@ -1704,5 +1704,10 @@
   "Right!": "Benar!",
   "Not quite.": "Kurang tepat.",
   "{right} of {total} right": "{right} dari {total} benar",
-  "{answered} of {total} answered": "{answered} dari {total} dijawab"
+  "{answered} of {total} answered": "{answered} dari {total} dijawab",
+  "Faster on NVIDIA cards, and more models to choose from": "Lebih cepat di kartu NVIDIA, dan lebih banyak model untuk dipilih",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Lebih cepat di kartu NVIDIA.** Jika memang membantu, GreenCube mengunduh mesin milik NVIDIA satu kali di latar belakang dan memakainya mulai saat dibuka berikutnya.",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 model untuk dipilih.** Satu katalog, yang terpopuler lebih dulu, yang menunjukkan mana yang bisa berjalan di PC Anda.",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Model Anda tetap milik Anda.** GreenCube bertanya dulu sebelum mengganti model yang Anda pakai.",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Bisa dibuka di lebih banyak PC.** Semua yang dibutuhkan Windows untuk membuka GreenCube kini sudah disertakan dalam aplikasi."
 }

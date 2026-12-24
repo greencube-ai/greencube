@@ -1704,5 +1704,10 @@
   "Right!": "Certo!",
   "Not quite.": "Não exatamente.",
   "{right} of {total} right": "{right} de {total} certas",
-  "{answered} of {total} answered": "{answered} de {total} respondidas"
+  "{answered} of {total} answered": "{answered} de {total} respondidas",
+  "Faster on NVIDIA cards, and more models to choose from": "Mais rápido em placas NVIDIA e mais modelos para escolher",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Mais rápido em placas NVIDIA.** Quando ajuda, o GreenCube baixa uma única vez o motor da própria NVIDIA, em segundo plano, e o usa a partir da próxima abertura.",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 modelos para escolher.** Um só catálogo, com os mais populares primeiro, que mostra quais funcionam no seu PC.",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Seu modelo continua sendo seu.** O GreenCube pergunta antes de substituir o modelo que você usa.",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Abre em mais PCs.** Tudo o que o Windows precisa para abrir o GreenCube agora vem com o app."
 }

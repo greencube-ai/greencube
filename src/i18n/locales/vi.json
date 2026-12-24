@@ -1704,5 +1704,10 @@
   "Right!": "Đúng rồi!",
   "Not quite.": "Chưa đúng lắm.",
   "{right} of {total} right": "Đúng {right}/{total}",
-  "{answered} of {total} answered": "Đã trả lời {answered}/{total}"
+  "{answered} of {total} answered": "Đã trả lời {answered}/{total}",
+  "Faster on NVIDIA cards, and more models to choose from": "Nhanh hơn trên card NVIDIA, và nhiều mô hình hơn để chọn",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Nhanh hơn trên card NVIDIA.** Khi có ích, GreenCube tải bộ máy riêng của NVIDIA một lần duy nhất ở chế độ nền và dùng nó từ lần mở tiếp theo.",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 mô hình để chọn.** Một danh mục duy nhất, phổ biến nhất xếp trước, cho biết mô hình nào chạy được trên PC của bạn.",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Mô hình của bạn vẫn là của bạn.** GreenCube hỏi trước khi thay mô hình bạn đang dùng.",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Mở được trên nhiều PC hơn.** Mọi thứ Windows cần để mở GreenCube giờ đã có sẵn trong ứng dụng."
 }

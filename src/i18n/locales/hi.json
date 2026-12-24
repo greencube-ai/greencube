@@ -1704,5 +1704,10 @@
   "Right!": "सही!",
   "Not quite.": "पूरी तरह सही नहीं।",
   "{right} of {total} right": "{total} में से {right} सही",
-  "{answered} of {total} answered": "{total} में से {answered} के जवाब दिए"
+  "{answered} of {total} answered": "{total} में से {answered} के जवाब दिए",
+  "Faster on NVIDIA cards, and more models to choose from": "NVIDIA कार्ड पर और तेज़, और चुनने के लिए ज़्यादा मॉडल",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**NVIDIA कार्ड पर और तेज़।** जहाँ फ़ायदा हो, GreenCube बैकग्राउंड में NVIDIA का अपना इंजन एक बार डाउनलोड करता है और अगली बार खुलने से उसका इस्तेमाल करता है।",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**चुनने के लिए 24 मॉडल।** एक ही कैटलॉग, सबसे लोकप्रिय पहले, जो दिखाता है कि कौन से आपके PC पर चलते हैं।",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**आपका मॉडल आपका ही रहता है।** आप जो मॉडल इस्तेमाल करते हैं, उसे बदलने से पहले GreenCube पूछता है।",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**ज़्यादा PC पर खुलता है।** GreenCube खोलने के लिए Windows को जो कुछ चाहिए, वह अब ऐप के साथ आता है।"
 }

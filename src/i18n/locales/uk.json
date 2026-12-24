@@ -1704,5 +1704,10 @@
   "Right!": "Правильно!",
   "Not quite.": "Не зовсім.",
   "{right} of {total} right": "Правильно: {right} з {total}",
-  "{answered} of {total} answered": "Відповіді: {answered} з {total}"
+  "{answered} of {total} answered": "Відповіді: {answered} з {total}",
+  "Faster on NVIDIA cards, and more models to choose from": "Швидше на картах NVIDIA і більше моделей на вибір",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Швидше на картах NVIDIA.** Там, де це допомагає, GreenCube один раз завантажує у фоні власний рушій NVIDIA і використовує його з наступного запуску.",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 моделі на вибір.** Один каталог, спочатку найпопулярніші, і видно, які працюють на вашому ПК.",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Ваша модель залишається вашою.** GreenCube запитує, перш ніж замінити модель, якою ви користуєтеся.",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Запускається на більшій кількості ПК.** Усе, що потрібно Windows для запуску GreenCube, тепер входить до застосунку."
 }

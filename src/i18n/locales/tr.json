@@ -1704,5 +1704,10 @@
   "Right!": "Doğru!",
   "Not quite.": "Tam değil.",
   "{right} of {total} right": "{total} sorudan {right} doğru",
-  "{answered} of {total} answered": "{total} sorudan {answered} yanıtlandı"
+  "{answered} of {total} answered": "{total} sorudan {answered} yanıtlandı",
+  "Faster on NVIDIA cards, and more models to choose from": "NVIDIA kartlarda daha hızlı ve seçebileceğiniz daha çok model",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**NVIDIA kartlarda daha hızlı.** Faydalı olduğu yerde GreenCube, NVIDIA'nın kendi motorunu arka planda bir kez indirir ve bir sonraki açılıştan itibaren kullanır.",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**Seçebileceğiniz 24 model.** En popülerleri önde gösteren ve hangilerinin bilgisayarınızda çalıştığını belirten tek bir katalog.",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Modeliniz sizin kalır.** GreenCube, kullandığınız modeli değiştirmeden önce sorar.",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Daha fazla bilgisayarda açılır.** Windows'un GreenCube'u açmak için ihtiyaç duyduğu her şey artık uygulamayla birlikte geliyor."
 }

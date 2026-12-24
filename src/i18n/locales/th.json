@@ -1704,5 +1704,10 @@
   "Right!": "ถูกต้อง!",
   "Not quite.": "ยังไม่ถูกทั้งหมด",
   "{right} of {total} right": "ถูก {right} จาก {total} ข้อ",
-  "{answered} of {total} answered": "ตอบแล้ว {answered} จาก {total} ข้อ"
+  "{answered} of {total} answered": "ตอบแล้ว {answered} จาก {total} ข้อ",
+  "Faster on NVIDIA cards, and more models to choose from": "เร็วขึ้นบนการ์ด NVIDIA และมีโมเดลให้เลือกมากขึ้น",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**เร็วขึ้นบนการ์ด NVIDIA** เมื่อช่วยให้เร็วขึ้น GreenCube จะดาวน์โหลดเอนจินของ NVIDIA เองเพียงครั้งเดียวในเบื้องหลัง และใช้ตั้งแต่การเปิดครั้งถัดไป",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 โมเดลให้เลือก** แคตตาล็อกเดียว เรียงจากยอดนิยมก่อน และบอกว่าตัวไหนใช้ได้บนพีซีของคุณ",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**โมเดลของคุณยังเป็นของคุณ** GreenCube จะถามก่อนแทนที่โมเดลที่คุณใช้อยู่",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**เปิดได้บนพีซีมากขึ้น** ทุกอย่างที่ Windows ต้องใช้เพื่อเปิด GreenCube มาพร้อมกับแอปแล้ว"
 }

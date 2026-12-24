@@ -1704,5 +1704,10 @@
   "Right!": "Goed!",
   "Not quite.": "Niet helemaal.",
   "{right} of {total} right": "{right} van {total} goed",
-  "{answered} of {total} answered": "{answered} van {total} beantwoord"
+  "{answered} of {total} answered": "{answered} van {total} beantwoord",
+  "Faster on NVIDIA cards, and more models to choose from": "Sneller op NVIDIA-kaarten, en meer modellen om uit te kiezen",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Sneller op NVIDIA-kaarten.** Waar het helpt, downloadt GreenCube één keer NVIDIA's eigen engine op de achtergrond en gebruikt die vanaf de volgende start.",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 modellen om uit te kiezen.** Eén catalogus, de populairste eerst, die laat zien welke op jouw pc werken.",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Jouw model blijft van jou.** GreenCube vraagt het eerst voordat het je huidige model vervangt.",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Start op meer pc's.** Alles wat Windows nodig heeft om GreenCube te openen, zit nu in de app."
 }

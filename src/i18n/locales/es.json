@@ -1775,5 +1775,10 @@
   "Sent on WhatsApp to {who}.": "Enviado por WhatsApp a {who}.",
   "WhatsApp didn't come to the front, so I didn't type anything and nothing was sent. Open WhatsApp and press Send again.": "WhatsApp no se puso delante, así que no escribí nada y no se ha enviado nada. Abre WhatsApp y pulsa Enviar otra vez.",
   "WhatsApp stopped being the window in front while I was writing, so I didn't press Enter. Nothing was sent; check the chat box.": "WhatsApp dejó de ser la ventana de delante mientras escribía, así que no pulsé Intro. No se ha enviado nada; mira el cuadro de texto del chat.",
-  "WhatsApp is open with the message ready: pick the chat if needed and press Enter to send it.": "WhatsApp está abierto con el mensaje listo: elige el chat si hace falta y pulsa Intro para enviarlo."
+  "WhatsApp is open with the message ready: pick the chat if needed and press Enter to send it.": "WhatsApp está abierto con el mensaje listo: elige el chat si hace falta y pulsa Intro para enviarlo.",
+  "Faster on NVIDIA cards, and more models to choose from": "Más rápido con tarjetas NVIDIA y más modelos para elegir",
+  "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Más rápido con tarjetas NVIDIA.** Cuando ayuda, GreenCube descarga una sola vez el motor de NVIDIA, en segundo plano, y lo usa desde el siguiente inicio.",
+  "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 modelos para elegir.** Un solo catálogo, con los más populares primero, que te dice cuáles funcionan en tu PC.",
+  "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Tu modelo sigue siendo tuyo.** GreenCube te pregunta antes de reemplazar el modelo que usas.",
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Se abre en más PC.** Todo lo que Windows necesita para abrir GreenCube ya viene con la app."
 }
