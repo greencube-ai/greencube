@@ -111,6 +111,7 @@ pub mod capture {
 
 pub mod commands;
 mod connections;
+mod currency;
 pub mod db;
 pub mod first_run;
 pub mod hardware;

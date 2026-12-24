@@ -2842,7 +2842,7 @@ fn web_kind_by_words(message: &str) -> crate::embed_router::WebKind {
     if crate::sports::ask_kind(message).is_some() {
         WebKind::Sports
     } else if (price && extract_crypto_price_target(message).is_some())
-        || extract_exchange_rate_target(message).is_some()
+        || crate::currency::asked(message).is_some()
         || (price && (extract_market_quote_target(message).is_some() || asks_about_shares(message)))
     {
         WebKind::Market
@@ -29896,73 +29896,6 @@ fn try_earnings_outlook_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
     })
 }
 
-fn normalize_currency_aliases(query: &str) -> String {
-    // Accents off, so "dólares" is "dolares"; the longest names first, so
-    // "canadian dollar" is not read as "canadian" and "dollar", which turned
-    // a question about Canadian dollars into one about US dollars
-    // (2026-10-11).
-    let mut normalized = format!(" {} ", without_accents(&query.to_lowercase()));
-    let mut aliases = [
-        ("united states dollar", " usd "),
-        ("us dollars", " usd "),
-        ("us dollar", " usd "),
-        ("dollars", " usd "),
-        ("dollar", " usd "),
-        ("euros", " eur "),
-        ("euro", " eur "),
-        ("british pounds", " gbp "),
-        ("british pound", " gbp "),
-        ("pounds sterling", " gbp "),
-        ("pound sterling", " gbp "),
-        ("pounds", " gbp "),
-        ("pound", " gbp "),
-        ("japanese yen", " jpy "),
-        ("yen", " jpy "),
-        ("canadian dollars", " cad "),
-        ("canadian dollar", " cad "),
-        ("australian dollars", " aud "),
-        ("australian dollar", " aud "),
-        ("swiss francs", " chf "),
-        ("swiss franc", " chf "),
-        ("chinese yuan", " cny "),
-        ("yuan", " cny "),
-        ("renminbi", " cny "),
-        ("indian rupees", " inr "),
-        ("indian rupee", " inr "),
-        ("rupees", " inr "),
-        ("rupee", " inr "),
-        ("mexican pesos", " mxn "),
-        ("mexican peso", " mxn "),
-        // In Spanish: "¿A cuánto está el dólar en euros?" was not read as a
-        // currency question at all (2026-10-11).
-        ("dolares estadounidenses", " usd "),
-        ("dolares canadienses", " cad "),
-        ("dolar canadiense", " cad "),
-        ("dolares australianos", " aud "),
-        ("dolar australiano", " aud "),
-        ("dolares", " usd "),
-        ("dolar", " usd "),
-        ("libras esterlinas", " gbp "),
-        ("libra esterlina", " gbp "),
-        ("libras", " gbp "),
-        ("lliures esterlines", " gbp "),
-        ("lliures", " gbp "),
-        ("francs suissos", " chf "),
-        ("yenes", " jpy "),
-        ("francos suizos", " chf "),
-        ("franco suizo", " chf "),
-        ("yuanes", " cny "),
-        ("rupias", " inr "),
-        ("pesos mexicanos", " mxn "),
-        ("peso mexicano", " mxn "),
-    ];
-    aliases.sort_by_key(|(alias, _)| std::cmp::Reverse(alias.len()));
-    for (alias, code) in aliases {
-        normalized = normalized.replace(alias, code);
-    }
-    normalized
-}
-
 fn extract_price_quote_currency(query: &str) -> String {
     if query.contains('€') {
         return "EUR".to_string();
@@ -29974,99 +29907,7 @@ fn extract_price_quote_currency(query: &str) -> String {
         return "JPY".to_string();
     }
 
-    normalize_currency_aliases(query)
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .find(|token| is_currency_code(token))
-        .map(str::to_ascii_uppercase)
-        .unwrap_or_else(|| "USD".to_string())
-}
-
-fn is_currency_code(token: &str) -> bool {
-    matches!(
-        token,
-        "usd" | "eur" | "gbp" | "jpy" | "cad" | "aud" | "chf" | "cny" | "inr" | "mxn"
-    )
-}
-
-fn extract_exchange_rate_target(query: &str) -> Option<(String, String, f64)> {
-    let lower = crate::text_safe::lower(&query);
-    let tokens = currency_question_words(query);
-    // "francos suizos a euros": "a" joins them only right between two currencies.
-    let joined_by_a = tokens.windows(3).any(|w| is_currency_code(&w[0]) && w[1] == "a" && is_currency_code(&w[2]));
-    // "75 pounds, how many yen": an amount of one, asked in the other.
-    let asked_in = tokens.windows(2).find_map(|w| {
-        (["many", "much", "cuantos", "cuantas", "quants", "quantes"].contains(&w[0].as_str()) && is_currency_code(&w[1])).then(|| w[1].clone())
-    });
-    let how_many = asked_in.is_some() && amount_before_a_currency(&tokens).is_some();
-    if !joined_by_a
-        && !how_many
-        && !["exchange rate", "convert", " to ", " in ", " en ", "cambio", "convierte", "/"]
-            .iter()
-            .any(|joint| lower.contains(joint))
-    {
-        return None;
-    }
-
-    let mut codes = Vec::new();
-    for token in &tokens {
-        if is_currency_code(token) && !codes.contains(token) {
-            codes.push(token.clone());
-        }
-    }
-    if codes.len() < 2 {
-        return None;
-    }
-    // "How many euros are 250 pounds": the amount's own currency is the one changed, and the one
-    // asked "how many" of is what it is changed into, whichever is written first.
-    let from = amount_before_a_currency(&tokens).map(|(_, currency)| currency);
-    if from.as_ref() == Some(&codes[1]) || (from.is_none() && asked_in.as_ref() == Some(&codes[0])) {
-        codes.swap(0, 1);
-    }
-
-    let amount = amount_before_a_currency(&tokens)
-        .map(|(amount, _)| amount)
-        .or_else(|| {
-            // Anywhere else in the question, but never a year: "pounds to euros December 2026"
-            // was answered for 2,026 pounds.
-            tokens.iter().filter_map(|token| written_number(token)).find(|n| !(1900.0..2100.0).contains(n))
-        })
-        .unwrap_or(1.0);
-
-    Some((codes[0].to_uppercase(), codes[1].to_uppercase(), amount))
-}
-
-fn asks_to_convert_an_amount(query: &str) -> bool {
-    extract_exchange_rate_target(query).is_some() && amount_before_a_currency(&currency_question_words(query)).is_some()
-}
-
-/// The words of a currency question, currencies as their codes, a number with its separators whole.
-fn currency_question_words(query: &str) -> Vec<String> {
-    normalize_currency_aliases(query)
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.' && ch != ',')
-        .map(|token| token.trim_matches(['.', ',']).to_lowercase())
-        .filter(|token| !token.is_empty())
-        .collect()
-}
-
-/// "250 pounds": the number right before a currency is the amount asked, of that currency.
-fn amount_before_a_currency(tokens: &[String]) -> Option<(f64, String)> {
-    tokens
-        .windows(2)
-        .find_map(|pair| is_currency_code(&pair[1]).then(|| written_number(&pair[0])).flatten().map(|amount| (amount, pair[1].clone())))
-}
-
-/// A number as people write it: "1,000", "1.000", "1.250,50", "12,5". Groups of three after a
-/// separator are thousands.
-fn written_number(token: &str) -> Option<f64> {
-    if !token.starts_with(|c: char| c.is_ascii_digit()) || !token.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',') {
-        return None;
-    }
-    let Some(last) = token.rfind(['.', ',']) else { return token.parse().ok() };
-    let (whole, end) = (&token[..last], &token[last + 1..]);
-    let separator = &token[last..=last];
-    let digits: String = whole.chars().filter(char::is_ascii_digit).collect();
-    let thousands = end.len() == 3 && digits != "0" && whole.split(separator).next().is_some_and(|first| first.len() <= 3);
-    if thousands { format!("{digits}{end}").parse().ok() } else { format!("{digits}.{end}").parse().ok() }
+    crate::currency::first_named(query).unwrap_or_else(|| "USD".to_string())
 }
 
 /// One fact from a backup source, in the shape every source hands over. The
@@ -30166,7 +30007,7 @@ fn try_binance_crypto_price_lookup(query: &str) -> Option<OperatorBrowserWebSear
 
 /// Exchange rates when Frankfurter is down: open.er-api.com, no key.
 fn try_open_er_api_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    let (from, to, amount) = extract_exchange_rate_target(query)?;
+    let (from, to, amount) = crate::currency::asked(query)?;
     let url = format!("https://open.er-api.com/v6/latest/{from}");
     let data = fetch_json(&url)?;
     let rate = data["rates"][to.as_str()].as_f64()?;
@@ -30346,7 +30187,7 @@ fn try_sports_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
 }
 
 fn try_frankfurter_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    let (from, to, amount) = extract_exchange_rate_target(query)?;
+    let (from, to, amount) = crate::currency::asked(query)?;
     let mut api_url = reqwest::Url::parse("https://api.frankfurter.dev/v2/rate/").ok()?;
     api_url
         .path_segments_mut()
@@ -31608,7 +31449,7 @@ fn try_twelve_data_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
 #[allow(dead_code)]
 fn try_open_exchange_rates_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     let app_id = from_env("OPEN_EXCHANGE_RATES_APP_ID")?;
-    let (from, to, amount) = extract_exchange_rate_target(query)?;
+    let (from, to, amount) = crate::currency::asked(query)?;
     let requested_url = address_with(
         "https://openexchangerates.org/api/latest.json",
         &[("app_id", &app_id), ("symbols", &format!("{from},{to}"))],
@@ -33758,7 +33599,7 @@ fn try_structured_public_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
     if std::env::var_os("GREENCUBE_ROBOT_LOG_QUERY").is_some() {
         log::info!("[search] robot query: {query}");
     }
-    if asks_to_convert_an_amount(query) {
+    if crate::currency::is_only_a_conversion(query) {
         if let Some(rate) = try_frankfurter_exchange_rate_lookup(query).or_else(|| try_open_er_api_exchange_rate_lookup(query)) {
             return Some(rate);
         }
@@ -33854,7 +33695,7 @@ const QUESTION_ONLY_WORDS: &[&str] = &[
     "era", "sobre", "mas", "muy", "sus", "ser", "hoy", "dia", "hace", "con", "sin", "entre",
 ];
 
-fn without_accents(text: &str) -> String {
+pub(crate) fn without_accents(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '\u{e1}' | '\u{e0}' | '\u{e4}' | '\u{e2}' => 'a',
@@ -35624,7 +35465,7 @@ fn looks_like_price_lookup(prompt: &str) -> bool {
 
     let finance_subject_hint = extract_crypto_price_target(&normalized).is_some()
         || extract_market_quote_target(&normalized).is_some()
-        || extract_exchange_rate_target(&normalized).is_some()
+        || crate::currency::asked(&normalized).is_some()
         || [
             "stock",
             "share",
@@ -37149,7 +36990,7 @@ fn asked_of_a_data_source(prompt: &str) -> bool {
         && question_pieces(prompt).is_empty()
         // An amount of one currency in another, whatever the router makes of it: written again as
         // a search, the question lost its amount.
-        && (asks_to_convert_an_amount(prompt)
+        && (crate::currency::is_only_a_conversion(prompt)
             || asks_for_earnings_outlook(prompt)
             || question_kind(prompt)
                 .is_some_and(|kind| matches!(kind, WebKind::Sports | WebKind::Market | WebKind::Weather | WebKind::Office)))
@@ -39288,7 +39129,7 @@ fn looks_like_auto_web_lookup_request(prompt: &str) -> bool {
     // Isabel II "died in 1901", Mendizabal was "Mexican", Bohemian Rhapsody "19 weeks at number 1"
     // (round-1 set, m16, 20 Nov). Hector chose checked over fast (20 Nov): about 40-60 s instead
     // of 20 s. Explanations ("why", "how does", "what is photosynthesis") stay with the engine.
-    if asks_for_a_checkable_fact(prompt) || asks_to_convert_an_amount(prompt) {
+    if asks_for_a_checkable_fact(prompt) || crate::currency::is_only_a_conversion(prompt) {
         return true;
     }
     let router_answer = if ROUTER_BYPASSED.with(Cell::get) {
@@ -66932,7 +66773,7 @@ summarise my inbox"));
         extract_dropbox_search_query, extract_dropbox_upload_content, extract_dropbox_upload_path,
         extract_dropbox_upload_title, extract_email_candidates_from_text,
         extract_email_instruction_topic, extract_email_subject_and_body_from_prompt,
-        extract_event_time_phrase, extract_exchange_rate_target,
+        extract_event_time_phrase,
         extract_family_age_candidate_from_message, extract_fixture_date_from_text,
         extract_fixture_opponent_from_text, extract_flight_route_search,
         extract_github_connect_prompt, extract_github_issue_body, extract_github_issue_title,
@@ -75081,49 +74922,6 @@ summarise this");
     }
 
     #[test]
-    fn extract_exchange_rate_target_detects_pair_and_amount() {
-        assert_eq!(
-            extract_exchange_rate_target("what is the exchange rate from usd to eur"),
-            Some(("USD".to_string(), "EUR".to_string(), 1.0))
-        );
-        assert_eq!(
-            extract_exchange_rate_target("convert 100 usd to jpy"),
-            Some(("USD".to_string(), "JPY".to_string(), 100.0))
-        );
-        // In Spanish, with accents, and the longest name first (2026-10-11).
-        let pair = |q: &str| extract_exchange_rate_target(q).map(|(from, to, amount)| (from, to, amount));
-        assert_eq!(pair("¿A cuánto está el dólar en euros?"), Some(("USD".into(), "EUR".into(), 1.0)));
-        assert_eq!(pair("cuánto vale un dólar en euros"), Some(("USD".into(), "EUR".into(), 1.0)));
-        assert_eq!(pair("convierte 50 libras esterlinas a euros"), Some(("GBP".into(), "EUR".into(), 50.0)));
-        assert_eq!(pair("tipo de cambio euro peso mexicano"), Some(("EUR".into(), "MXN".into(), 1.0)));
-        assert_eq!(pair("canadian dollar to euro"), Some(("CAD".into(), "EUR".into(), 1.0)));
-        assert_eq!(pair("100 australian dollars in us dollars"), Some(("AUD".into(), "USD".into(), 100.0)));
-        assert_eq!(pair("EUR/GBP"), Some(("EUR".into(), "GBP".into(), 1.0)));
-        // A year is not an amount, and a number is read as people write it.
-        assert_eq!(pair("swiss francs to yen rate March 2025"), Some(("CHF".into(), "JPY".into(), 1.0)));
-        assert_eq!(pair("2000 yen to euros in 2025"), Some(("JPY".into(), "EUR".into(), 2000.0)));
-        assert_eq!(pair("1,500 dollars in yen"), Some(("USD".into(), "JPY".into(), 1500.0)));
-        assert_eq!(pair("1.500 dólares en euros"), Some(("USD".into(), "EUR".into(), 1500.0)));
-        assert_eq!(pair("12,5 francos suizos a euros"), Some(("CHF".into(), "EUR".into(), 12.5)));
-        assert_eq!(pair("1,250.75 usd to cad"), Some(("USD".into(), "CAD".into(), 1250.75)));
-        assert_eq!(pair("0.125 usd to jpy"), Some(("USD".into(), "JPY".into(), 0.125)));
-        assert_eq!(pair("tengo 5 euros a mano y 3 dólares"), None);
-        assert_eq!(pair("got 30 swiss francs how many dollars"), Some(("CHF".into(), "USD".into(), 30.0)));
-        assert_eq!(pair("si cambio 60 dólares cuántos yenes son"), Some(("USD".into(), "JPY".into(), 60.0)));
-        assert_eq!(pair("it cost 5 euros and 3 dollars more"), None);
-        // Changed from the amount's currency, whichever comes first.
-        assert_eq!(pair("cuántos dólares son 80 euros"), Some(("EUR".into(), "USD".into(), 80.0)));
-        assert_eq!(pair("how many yen in 20 dollars"), Some(("USD".into(), "JPY".into(), 20.0)));
-        assert_eq!(pair("how many yen in a dollar"), Some(("USD".into(), "JPY".into(), 1.0)));
-        assert_eq!(pair("quantes lliures són 90 dòlars"), Some(("USD".into(), "GBP".into(), 90.0)));
-        assert_eq!(pair("80 euros en dólares"), Some(("EUR".into(), "USD".into(), 80.0)));
-        assert!(super::asks_to_convert_an_amount("40 yen in euros"));
-        assert!(!super::asks_to_convert_an_amount("is the euro in better shape than the dollar"));
-        assert_eq!(pair("cuánto cuesta un café en Madrid"), None);
-        assert_eq!(pair("price of bitcoin in dollars"), None);
-    }
-
-    #[test]
     fn looks_like_price_lookup_rejects_sql_query_patterns() {
         assert!(!looks_like_price_lookup(
             "what is the purpose of using where 1=1 in sql queries"
@@ -75763,17 +75561,17 @@ summarise this");
             ..GoogleWorkspaceCredentials::default()
         };
         let github = GitHubCredentials {
-            client_id: packaged("GITHUB_CLIENT_ID"),
-            client_secret: packaged("GITHUB_CLIENT_SECRET"),
+            client_id: crate::connections::packaged("GITHUB_CLIENT_ID"),
+            client_secret: crate::connections::packaged("GITHUB_CLIENT_SECRET"),
             ..GitHubCredentials::default()
         };
         let notion = NotionCredentials {
-            client_id: packaged("NOTION_CLIENT_ID"),
-            client_secret: packaged("NOTION_CLIENT_SECRET"),
+            client_id: crate::connections::packaged("NOTION_CLIENT_ID"),
+            client_secret: crate::connections::packaged("NOTION_CLIENT_SECRET"),
             ..NotionCredentials::default()
         };
         let slack = SlackCredentials {
-            bot_token: packaged("SLACK_BOT_TOKEN"),
+            bot_token: crate::connections::packaged("SLACK_BOT_TOKEN"),
             ..SlackCredentials::default()
         };
 
