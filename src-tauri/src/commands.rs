@@ -5708,6 +5708,21 @@ fn new_email_goes_to(state: &State<AppState>, prompt: &str) -> Option<Vec<String
     }
 }
 
+/// What this turn's engine is told about email (see `new_email::what_it_can_do`); None on any other turn.
+static ABOUT_EMAIL: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+fn tell_about_email(state: &State<AppState>, prompt: &str, mail_turn: bool) {
+    let note = (!mail_turn && crate::new_email::is_about_email(prompt))
+        .then(|| state.db.lock().ok().map(|db| crate::new_email::what_it_can_do(address_mail_is_sent_from(&db).as_deref(), connected_mail_address(&db).is_some())))
+        .flatten();
+    if note.is_some() {
+        log_activity("mail", "about email: the engine is told what GreenCube can do with it".to_string());
+    }
+    if let Ok(mut slot) = ABOUT_EMAIL.write() {
+        *slot = note;
+    }
+}
+
 /// "Send an email to ana@example.com saying...": the addresses the person typed go to the
 /// screen for the Send card (as a reply's do), and the engine is asked for the email itself,
 /// its subject on the first line so the card can show it apart. Nothing is read from the inbox,
@@ -15910,6 +15925,9 @@ fn apply_chat_template_fitted(
         name_given_in_chat(history, new_user_message),
     );
     let mut per_turn = system.per_turn;
+    if let Some(note) = ABOUT_EMAIL.read().ok().and_then(|note| note.clone()) {
+        per_turn.push_str(&note);
+    }
     // A length asked of the card on screen: "word for word" made the engine copy it back
     // unchanged, twice ("make it 300 words again": 426, then 426, robot, 13 Nov).
     if words_asked(new_user_message).or_else(|| ArtifactInProgress::peek().filter(|card| card.kind == "document").and_then(|_| words_asked_of_document(new_user_message))).is_some() {
@@ -51809,6 +51827,7 @@ pub fn send_message_streaming(
     let (mail_block, scam_reply) = turn.material(which_inbox.is_some(), subscriptions_reply.is_some() || refused, last_asked_about);
     let subscriptions_reply = subscriptions_reply.or(scam_reply);
     let mail_turn = mail_block.is_some();
+    tell_about_email(&state, &typed_prompt, mail_turn);
     let writes_email = mail_block.as_deref().is_some_and(|block| {
         block.contains("<file name=\"Email to write.txt\"") || block.contains("<file name=\"Email to answer.txt\"") || block.contains("<file name=\"Email to forward.txt\"")
     });

@@ -47,7 +47,7 @@ impl Turn<'_> {
 
     fn read(&self, last_asked_about: Option<String>) -> Option<String> {
         let (state, app, prompt) = (self.state, self.app, self.prompt);
-        if let Some(to) = new_email_goes_to(state, prompt) {
+        if let Some(to) = new_email_goes_to(state, prompt).or_else(|| self.address_for_the_email_before()) {
             self.doing("Writing your email");
             return mail_new_attached(app, &to);
         }
@@ -121,6 +121,14 @@ impl Turn<'_> {
             .or_else(|| self.mail_whose_subject_they_name())
             .or_else(|| self.files_that_mention_it(about_their_document || !asks_for_a_file))
             .or_else(|| self.as_the_classifier_hears_it())
+    }
+
+    /// "ana@example.com", "it's ana@example.com" after an email was asked for with no address: the address it was missing.
+    fn address_for_the_email_before(&self) -> Option<Vec<String>> {
+        if crate::mail_agent::addresses_in(self.prompt).is_empty() || self.prompt.split_whitespace().count() > 6 {
+            return None;
+        }
+        new_email_goes_to(self.state, &format!("{} {}", self.question_before(self.typed)?, self.prompt))
     }
 
     /// The file one of the last questions was about. Only after a question that asked for a file (Hector, 6 Dec: files
