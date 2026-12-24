@@ -3829,15 +3829,17 @@ where
     generate_with_stops(backend, model, prompt, max_tokens, n_ctx, None, Some((keep_going, CLIENT_PREFILL_CHUNK)), Some(turn), on_token)
 }
 
-/// Gemma 4 thinks in a channel of its own, `<|channel>thought\n ... <channel|>`. The rest of the app knows one form,
+/// Gemma 4 thinks in a channel of its own, `<|channel>thought\n ... <channel|>`, and so does gpt-oss, which names every
+/// part of a reply: `<|channel|>analysis<|message|> ... <|end|><|start|>assistant<|channel|>final<|message|>`, then the
+/// answer. The rest of the app knows one form,
 /// `<think> ... </think>`: the chat folds it away, and a reply that is only thinking is asked again. The channel's tags
 /// are single tokens, so they are put in that form here, where every engine's words pass. Until 14 Dec the chat looked
 /// for tags Gemma does not write, and its thinking was shown as the answer. An empty channel leaves nothing.
 #[derive(PartialEq)]
 enum ThoughtChannel {
     Closed,
-    /// After `<|channel>`: the line with the channel's name, never shown.
-    Named,
+    /// The channel's name so far, never shown. Also what stands between two channels.
+    Named(String),
     /// Nothing thought yet.
     Empty,
     Open,
@@ -3846,21 +3848,33 @@ enum ThoughtChannel {
 impl ThoughtChannel {
     fn in_think_tags(&mut self, piece: String) -> String {
         match (piece.as_str(), &*self) {
-            ("<|channel>", _) => {
-                *self = ThoughtChannel::Named;
+            ("<|channel>" | "<|channel|>", _) => {
+                *self = ThoughtChannel::Named(String::new());
                 String::new()
+            }
+            ("<|message|>", ThoughtChannel::Named(name)) => {
+                *self = if name.trim_start().starts_with("final") { ThoughtChannel::Closed } else { ThoughtChannel::Empty };
+                String::new()
+            }
+            ("<|end|>", ThoughtChannel::Open | ThoughtChannel::Empty) => {
+                let close = if *self == ThoughtChannel::Open { "\n</think>\n\n" } else { "" };
+                *self = ThoughtChannel::Named(String::new());
+                close.to_string()
             }
             ("<channel|>", state) => {
                 let close = if *state == ThoughtChannel::Open { "\n</think>\n\n" } else { "" };
                 *self = ThoughtChannel::Closed;
                 close.to_string()
             }
-            (_, ThoughtChannel::Named) => match piece.split_once('\n') {
+            (_, ThoughtChannel::Named(name)) => match piece.split_once('\n') {
                 Some((_, rest)) => {
                     *self = ThoughtChannel::Empty;
                     self.in_think_tags(rest.to_string())
                 }
-                None => String::new(),
+                None => {
+                    *self = ThoughtChannel::Named(format!("{name}{piece}"));
+                    String::new()
+                }
             },
             (_, ThoughtChannel::Empty) if piece.trim().is_empty() => String::new(),
             (_, ThoughtChannel::Empty) => {
@@ -4770,6 +4784,11 @@ mod tests {
         assert_eq!(said(&["<|channel>", "thought", "\n", "2 and 2", "\nis 4", "<channel|>", "Four."]), "<think>\n2 and 2\nis 4\n</think>\n\nFour.");
         assert_eq!(said(&["<|channel>", "thought\nAdd", " them", "<channel|>", "Four."]), "<think>\nAdd them\n</think>\n\nFour.", "the name and the first words in one piece");
         assert_eq!(said(&["<|channel>", "thought", "\n", "<channel|>", "Four."]), "Four.", "an empty channel");
+        let named = ["<|channel|>", "analysis", "<|message|>", "2 and 2", "<|end|>", "<|start|>", "assistant", "<|channel|>", "final", "<|message|>", "Four", "."];
+        assert_eq!(said(&named), "<think>\n2 and 2\n</think>\n\nFour.", "every part of the reply named");
+        assert_eq!(said(&named[7..]), "Four.", "straight to the answer");
+        assert_eq!(said(&named[..4]), "<think>\n2 and 2", "stopped while it thinks");
+        assert_eq!(said(&["Use ", "<|end|>", " here"]), "Use <|end|> here", "no channel is open");
         assert_eq!(said(&["A thought", "\n", "on its own"]), "A thought\non its own");
         assert_eq!(said(&["<think>", "x", "</think>", "y"]), "<think>x</think>y", "other engines as they are");
     }

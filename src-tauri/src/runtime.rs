@@ -389,6 +389,14 @@ fn store_fit_decision(
     EXPERTS_IN_MEMORY.store(experts_in_memory, Relaxed);
 }
 
+/// The last load found no room on the card, for one layer or for a conversation
+/// beside the engine, and went to the processor.
+static NO_ROOM_ON_CARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn no_room_on_card() -> bool {
+    NO_ROOM_ON_CARD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// True when the resident engine is split across a dedicated GPU and CPU
 /// (`0 < on_card < total`).
 pub fn is_partial_gpu_offload() -> bool {
@@ -1616,6 +1624,7 @@ pub fn load_model_cpu_only(path: &str) -> Result<LoadedLlama> {
 }
 
 fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
+    NO_ROOM_ON_CARD.store(false, std::sync::atomic::Ordering::Relaxed);
     // Read on every build: a CPU-only build has no branch that consults it.
     let _ = allow_gpu;
     // Every load decides this again. Left over from a previous engine it would
@@ -1741,6 +1750,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                 // read the file. The processor path below is the right answer.
                 None => {
                     log::info!("Skipping Vulkan: no layers fit this card with a safe margin");
+                    NO_ROOM_ON_CARD.store(true, std::sync::atomic::Ordering::Relaxed);
                     // load_on_cpu records the split itself, once the model is
                     // open and its real layer count is known.
                     return load_on_cpu(backend, path, true, false);
@@ -1768,6 +1778,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                     // to the processor instead.
                     if crate::inference::new_side_context(backend, &model, 1_024).is_err() {
                         log::warn!("No room on the graphics card for a conversation beside this engine; loading it on the processor");
+                        NO_ROOM_ON_CARD.store(true, std::sync::atomic::Ordering::Relaxed);
                         drop(model);
                         reset_fit_state(false);
                         remember_gpu_layers((0, 0));
@@ -1792,14 +1803,16 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                     }
                     if on_card >= total {
                         log::info!(
-                            "Loaded model with Vulkan acceleration (all {total} layers; {}, kv={}, gpu_mtp={})",
+                            "Loaded model with {} acceleration (all {total} layers; {}, kv={}, gpu_mtp={})",
+                            AccelerationMode::Vulkan.label(),
                             decision.rung.label(),
                             decision.kv_mode.label(),
                             decision.gpu_mtp_allowed
                         );
                     } else {
                         log::info!(
-                            "Loaded model with Vulkan acceleration ({on_card} of {total} layers on the card, the rest on the processor; {}, kv={}, gpu_mtp={})",
+                            "Loaded model with {} acceleration ({on_card} of {total} layers on the card, the rest on the processor; {}, kv={}, gpu_mtp={})",
+                            AccelerationMode::Vulkan.label(),
                             decision.rung.label(),
                             decision.kv_mode.label(),
                             decision.gpu_mtp_allowed

@@ -2672,7 +2672,7 @@ function ThinkSection({
         <span>{t("Thought for a moment")}</span>
       </button>
       {open && (
-        <div className="mt-1.5 border-l border-[var(--hairline)] pl-3 text-[13px] italic leading-relaxed text-ink-soft whitespace-pre-wrap">
+        <div className="mt-1.5 border-l border-[var(--hairline)] pl-3 text-[13px] leading-relaxed text-ink-soft whitespace-pre-wrap">
           {thinking}
         </div>
       )}
@@ -7169,7 +7169,7 @@ function StreamingBubble({
               <TurtleWorking scene="sport" label={thinkingLabel} />
             )}
           </div>
-          <div className="pl-3 border-l-2 border-[var(--hairline-strong)] text-[13px] text-ink-soft italic whitespace-pre-wrap leading-relaxed">
+          <div className="pl-3 border-l-2 border-[var(--hairline-strong)] text-[13px] text-ink-soft whitespace-pre-wrap leading-relaxed">
             {thinking}
           </div>
         </div>
@@ -7619,7 +7619,7 @@ function AgentStepDetail({ step }: { step: AgentStepPayload }) {
   return (
     <div className="py-0.5">
       {showThinking && (
-        <div className="text-[12px] text-ink-soft italic mb-0.5">{step.thinking}</div>
+        <div className="text-[12px] text-ink-soft mb-0.5">{step.thinking}</div>
       )}
       <div className="flex items-start gap-1.5 text-[12px]">
         <span className={step.ok ? "text-ink" : "text-[var(--danger)]"}>
@@ -9950,7 +9950,7 @@ export default function MainArea({
         const many = images.length === 1 ? "" : ` (${t("{count} skipped", { count: images.length })})`;
         setSkippedImagesNotice(
           !imageReadingAvailable
-            ? t("This computer doesn't have room to read images{skipped}. Text and documents work normally.", { skipped: many })
+            ? t("PCs with 8 GB of memory or less can't read images{skipped}. Text and documents work normally.", { skipped: many })
             : t("No image reader is installed yet{skipped}. Add one in Settings and images will work in every chat.", { skipped: many }),
         );
       }
