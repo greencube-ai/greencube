@@ -26504,109 +26504,98 @@ fn select_workspace_mail_provider_from_statuses(
     Err("Neither Apple Mail, Gmail, nor Microsoft 365 mail is configured yet.".to_string())
 }
 
+/// Something a connected account is asked in chat to send or create: drafted here, done only once
+/// it is confirmed. `draft` says what is missing when it can't be drafted.
+fn propose_action(
+    app: &AppHandle,
+    operator_permissions: &Arc<Mutex<HashSet<String>>>,
+    prompt: &str,
+    asked: fn(&str) -> bool,
+    draft: impl FnOnce() -> Result<PendingAgentAction, String>,
+) -> Option<String> {
+    if !connector_actions_active() || !asked(prompt) {
+        return None;
+    }
+    let action = ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
+        .and_then(|()| draft());
+    Some(action.map_or_else(|missing| missing, |action| queue_pending_agent_action(app, action)))
+}
+
+/// Something a connected account is asked in chat to show. `answer` says so when it can't.
+fn read_connected(
+    prompt: &str,
+    asked: fn(&str) -> bool,
+    answer: impl FnOnce() -> Result<String, String>,
+) -> Option<String> {
+    (connector_actions_active() && asked(prompt)).then(|| answer().unwrap_or_else(|problem| problem))
+}
+
+fn connected_and(db_arc: &Arc<Mutex<db::Db>>, ready: impl FnOnce(&db::Db) -> bool) -> bool {
+    db_arc.lock().ok().is_some_and(|db| ready(&db))
+}
+
+/// "a, b and 3 more"
+fn listed(shown: &[String], total: usize, between: &str) -> String {
+    let more = match total.saturating_sub(shown.len()) {
+        0 => String::new(),
+        remaining => format!(" and {remaining} more"),
+    };
+    format!("{}{more}", shown.join(between))
+}
+
+fn plural_s(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
 fn execute_calendar_create_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_calendar_create_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let provider = match select_workspace_calendar_provider(prompt, db_arc) {
-        Ok(provider) => provider,
-        Err(error) => return Some(error),
-    };
-
-    let (request, human_when) = match build_calendar_event_request_from_prompt(prompt) {
-        Ok(request) => request,
-        Err(error) => return Some(error),
-    };
-
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::CalendarCreate {
-            provider,
-            request,
-            human_when,
-        },
-    ))
+    propose_action(app, operator_permissions, prompt, looks_like_calendar_create_request, || {
+        let provider = select_workspace_calendar_provider(prompt, db_arc)?;
+        let (request, human_when) = build_calendar_event_request_from_prompt(prompt)?;
+        Ok(PendingAgentAction::CalendarCreate { provider, request, human_when })
+    })
 }
 
 fn execute_calendar_read_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_calendar_read_request(prompt) {
-        return None;
-    }
-
-    let provider = match select_workspace_calendar_provider(prompt, db_arc) {
-        Ok(provider) => provider,
-        Err(error) => return Some(error),
-    };
-
-    let window = build_calendar_query_window(prompt);
-    let request = GoogleCalendarEventListRequest {
-        calendar_id: None,
-        max_results: Some(window.max_results),
-        time_min_rfc3339: Some(window.time_min_rfc3339.clone()),
-        time_max_rfc3339: Some(window.time_max_rfc3339.clone()),
-    };
-    let result = match provider {
-        WorkspaceCalendarProvider::Google => list_google_calendar_events_internal(db_arc, &request),
-        WorkspaceCalendarProvider::Microsoft365 => {
-            list_microsoft_365_calendar_events_internal(db_arc, &request)
+    read_connected(prompt, looks_like_calendar_read_request, || {
+        let provider = select_workspace_calendar_provider(prompt, db_arc)?;
+        let window = build_calendar_query_window(prompt);
+        let request = GoogleCalendarEventListRequest {
+            calendar_id: None,
+            max_results: Some(window.max_results),
+            time_min_rfc3339: Some(window.time_min_rfc3339.clone()),
+            time_max_rfc3339: Some(window.time_max_rfc3339.clone()),
+        };
+        let events = match provider {
+            WorkspaceCalendarProvider::Google => list_google_calendar_events_internal(db_arc, &request),
+            WorkspaceCalendarProvider::Microsoft365 => {
+                list_microsoft_365_calendar_events_internal(db_arc, &request)
+            }
+            WorkspaceCalendarProvider::AppleICloud => {
+                list_apple_calendar_events_internal(db_arc, &request)
+            }
         }
-        WorkspaceCalendarProvider::AppleICloud => {
-            list_apple_calendar_events_internal(db_arc, &request)
+        .map_err(|error| format!("I couldn't read your calendar right now: {error}"))?
+        .events;
+        if events.is_empty() {
+            return Err(format!("Your calendar looks clear for {}.", window.label));
         }
-    };
-    let result = match result {
-        Ok(result) => result,
-        Err(error) => return Some(format!("I couldn't read your calendar right now: {error}")),
-    };
-
-    if result.events.is_empty() {
-        return Some(format!("Your calendar looks clear for {}.", window.label));
-    }
-
-    let shown = result
-        .events
-        .iter()
-        .take(5)
-        .map(format_google_calendar_event_brief)
-        .collect::<Vec<_>>();
-    let remaining = result.events.len().saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(format!(
-        "You have {} event{} for {}: {}{}.",
-        result.events.len(),
-        if result.events.len() == 1 { "" } else { "s" },
-        window.label,
-        shown.join("; "),
-        suffix
-    ))
+        let shown: Vec<_> = events.iter().take(5).map(format_google_calendar_event_brief).collect();
+        Ok(format!(
+            "You have {} event{} for {}: {}.",
+            events.len(),
+            plural_s(events.len()),
+            window.label,
+            listed(&shown, events.len(), "; ")
+        ))
+    })
 }
 
 fn looks_like_restaurant_outreach_request(prompt: &str) -> bool {
@@ -28637,110 +28626,56 @@ fn execute_direct_gmail_prompt_action(
     context_size: u32,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_direct_gmail_send_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let provider = match select_workspace_mail_provider(prompt, db_arc) {
-        Ok(provider) => provider,
-        Err(error) => return Some(error),
-    };
-
-    let recipients = extract_email_candidates_from_text(prompt);
-    if recipients.is_empty() {
-        return Some("I need at least one recipient email address to send that Gmail.".to_string());
-    }
-
-    let memories = load_resume_context_memories(db_arc, current_memories);
-    let (subject, body) = match draft_email_subject_and_body_from_prompt(
-        prompt,
-        &memories,
-        backend,
-        model,
-        context_size,
-        app,
-    ) {
-        Ok(result) => result,
-        Err(error) => return Some(error),
-    };
-    if looks_like_pdf_document_request(prompt) {
-        emit_chat_activity(app, "pdf", "Building PDF attachment");
-    }
-    let attachments = build_pdf_email_attachments_from_prompt(prompt, &memories);
-    emit_chat_activity(app, "action", "Preparing confirmation");
-
-    let request = GmailSendRequest {
-        to: recipients.clone(),
-        cc: None,
-        bcc: None,
-        subject,
-        body,
-        attachments,
-    };
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::Mail { provider, request },
-    ))
+    propose_action(app, operator_permissions, prompt, looks_like_direct_gmail_send_request, || {
+        let provider = select_workspace_mail_provider(prompt, db_arc)?;
+        let to = extract_email_candidates_from_text(prompt);
+        if to.is_empty() {
+            return Err("I need at least one recipient email address to send that Gmail.".to_string());
+        }
+        let memories = load_resume_context_memories(db_arc, current_memories);
+        let (subject, body) = draft_email_subject_and_body_from_prompt(
+            prompt,
+            &memories,
+            backend,
+            model,
+            context_size,
+            app,
+        )?;
+        if looks_like_pdf_document_request(prompt) {
+            emit_chat_activity(app, "pdf", "Building PDF attachment");
+        }
+        let attachments = build_pdf_email_attachments_from_prompt(prompt, &memories);
+        emit_chat_activity(app, "action", "Preparing confirmation");
+        let request = GmailSendRequest { to, cc: None, bcc: None, subject, body, attachments };
+        Ok(PendingAgentAction::Mail { provider, request })
+    })
 }
 
 fn execute_slack_channel_list_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_slack_channel_list_request(prompt) {
-        return None;
-    }
-
-    let result = match list_slack_conversations_internal(db_arc) {
-        Ok(result) => result,
-        Err(error) => return Some(format!("I couldn't read Slack channels right now: {error}")),
-    };
-    if result.conversations.is_empty() {
-        return Some(
-            "I connected to Slack, but I can't see any workspace channels yet.".to_string(),
-        );
-    }
-
-    let shown = result
-        .conversations
-        .iter()
-        .take(8)
-        .map(|conversation| {
-            if conversation.is_private {
-                format!("#{} (private)", conversation.name)
-            } else {
-                format!("#{}", conversation.name)
-            }
-        })
-        .collect::<Vec<_>>();
-    let remaining = result.count.saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(format!(
-        "I can currently see {} Slack channel{}: {}{}.",
-        result.count,
-        if result.count == 1 { "" } else { "s" },
-        shown.join(", "),
-        suffix
-    ))
+    read_connected(prompt, looks_like_slack_channel_list_request, || {
+        let result = list_slack_conversations_internal(db_arc)
+            .map_err(|error| format!("I couldn't read Slack channels right now: {error}"))?;
+        if result.conversations.is_empty() {
+            return Err("I connected to Slack, but I can't see any workspace channels yet.".to_string());
+        }
+        let shown: Vec<_> = result
+            .conversations
+            .iter()
+            .take(8)
+            .map(|channel| {
+                format!("#{}{}", channel.name, if channel.is_private { " (private)" } else { "" })
+            })
+            .collect();
+        Ok(format!(
+            "I can currently see {} Slack channel{}: {}.",
+            result.count,
+            plural_s(result.count),
+            listed(&shown, result.count, ", ")
+        ))
+    })
 }
 
 fn execute_direct_slack_prompt_action(
@@ -28749,154 +28684,65 @@ fn execute_direct_slack_prompt_action(
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_direct_slack_send_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let channel = match extract_slack_channel_reference(prompt) {
-        Some(channel) => channel,
-        None => {
-            return Some(
-                "I need a Slack channel like #general before I can send that message.".to_string(),
-            )
+    propose_action(app, operator_permissions, prompt, looks_like_direct_slack_send_request, || {
+        let channel = extract_slack_channel_reference(prompt)
+            .ok_or("I need a Slack channel like #general before I can send that message.")?;
+        let text = extract_slack_message_body(prompt)
+            .ok_or("I need the Slack message text too, for example: send a Slack message to #general saying hello.")?;
+        if !connected_and(db_arc, |db| build_slack_status_from_db(db).message_ready) {
+            return Err("Slack is not ready yet. Open Settings > Admin > Integrations and connect the Slack workspace first.".to_string());
         }
-    };
-    let text = match extract_slack_message_body(prompt) {
-        Some(text) => text,
-        None => {
-            return Some(
-                "I need the Slack message text too, for example: send a Slack message to #general saying hello."
-                    .to_string(),
-            )
-        }
-    };
-
-    let slack_ready = db_arc
-        .lock()
-        .ok()
-        .map(|db| build_slack_status_from_db(&db).message_ready)
-        .unwrap_or(false);
-    if !slack_ready {
-        return Some(
-            "Slack is not ready yet. Open Settings > Admin > Integrations and connect the Slack workspace first."
-                .to_string(),
-        );
-    }
-
-    let request = SlackMessageRequest { channel, text };
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::SlackMessage { request },
-    ))
+        Ok(PendingAgentAction::SlackMessage { request: SlackMessageRequest { channel, text } })
+    })
 }
 
 fn execute_github_repo_list_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_github_repo_list_request(prompt) {
-        return None;
-    }
-
-    let result = match list_github_repositories_internal(db_arc) {
-        Ok(result) => result,
-        Err(error) => {
-            return Some(format!(
-                "I couldn't read GitHub repositories right now: {error}"
-            ))
+    read_connected(prompt, looks_like_github_repo_list_request, || {
+        let result = list_github_repositories_internal(db_arc)
+            .map_err(|error| format!("I couldn't read GitHub repositories right now: {error}"))?;
+        if result.repos.is_empty() {
+            return Err("Your connected GitHub account does not expose any repositories here.".to_string());
         }
-    };
-    if result.repos.is_empty() {
-        return Some(
-            "Your connected GitHub account does not expose any repositories here.".to_string(),
-        );
-    }
-
-    let shown = result
-        .repos
-        .iter()
-        .take(8)
-        .map(|repo| {
-            if repo.private {
-                format!("{} (private)", repo.full_name)
-            } else {
-                repo.full_name.clone()
-            }
-        })
-        .collect::<Vec<_>>();
-    let remaining = result.count.saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(format!(
-        "I can currently access {} GitHub repositor{}: {}{}.",
-        result.count,
-        if result.count == 1 { "y" } else { "ies" },
-        shown.join(", "),
-        suffix
-    ))
+        let shown: Vec<_> = result
+            .repos
+            .iter()
+            .take(8)
+            .map(|repo| format!("{}{}", repo.full_name, if repo.private { " (private)" } else { "" }))
+            .collect();
+        Ok(format!(
+            "I can currently access {} GitHub repositor{}: {}.",
+            result.count,
+            if result.count == 1 { "y" } else { "ies" },
+            listed(&shown, result.count, ", ")
+        ))
+    })
 }
 
 fn execute_notion_search_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_notion_search_request(prompt) {
-        return None;
-    }
-
-    let query = extract_notion_search_query(prompt).unwrap_or_else(|| prompt.trim().to_string());
-    let result = match search_notion_pages_internal(db_arc, &query) {
-        Ok(result) => result,
-        Err(error) => return Some(format!("I couldn't search Notion right now: {error}")),
-    };
-    if result.results.is_empty() {
-        return Some(format!(
-            "I searched Notion for \"{query}\", but I couldn't find any matching pages."
-        ));
-    }
-
-    let shown = result
-        .results
-        .iter()
-        .take(5)
-        .map(|item| format!("{} ({})", item.title, item.url))
-        .collect::<Vec<_>>();
-    let remaining = result.count.saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(format!(
-        "I found {} Notion page{} for \"{query}\": {}{}.",
-        result.count,
-        if result.count == 1 { "" } else { "s" },
-        shown.join(", "),
-        suffix
-    ))
+    read_connected(prompt, looks_like_notion_search_request, || {
+        let query = extract_notion_search_query(prompt).unwrap_or_else(|| prompt.trim().to_string());
+        let result = search_notion_pages_internal(db_arc, &query)
+            .map_err(|error| format!("I couldn't search Notion right now: {error}"))?;
+        if result.results.is_empty() {
+            return Err(format!(
+                "I searched Notion for \"{query}\", but I couldn't find any matching pages."
+            ));
+        }
+        let shown: Vec<_> =
+            result.results.iter().take(5).map(|item| format!("{} ({})", item.title, item.url)).collect();
+        Ok(format!(
+            "I found {} Notion page{} for \"{query}\": {}.",
+            result.count,
+            plural_s(result.count),
+            listed(&shown, result.count, ", ")
+        ))
+    })
 }
 
 fn execute_notion_page_create_prompt_action(
@@ -28905,110 +28751,48 @@ fn execute_notion_page_create_prompt_action(
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_notion_page_create_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let title = match extract_notion_page_title(prompt) {
-        Some(title) => title,
-        None => {
-            return Some(
-                "I need the Notion page title too, for example: create a Notion page titled Weekly Plan with content Finish the roadmap."
-                    .to_string(),
-            )
+    propose_action(app, operator_permissions, prompt, looks_like_notion_page_create_request, || {
+        let request = NotionPageCreateRequest {
+            title: extract_notion_page_title(prompt)
+                .ok_or("I need the Notion page title too, for example: create a Notion page titled Weekly Plan with content Finish the roadmap.")?,
+            markdown: extract_notion_page_markdown(prompt),
+            parent_page_id: extract_notion_parent_page_id(prompt),
+        };
+        if !connected_and(db_arc, |db| build_notion_status_from_db(db).page_create_ready) {
+            return Err("Notion is not connected yet for page creation.".to_string());
         }
-    };
-    let request = NotionPageCreateRequest {
-        title: title.clone(),
-        markdown: extract_notion_page_markdown(prompt),
-        parent_page_id: extract_notion_parent_page_id(prompt),
-    };
-
-    let notion_ready = db_arc
-        .lock()
-        .ok()
-        .map(|db| build_notion_status_from_db(&db).page_create_ready)
-        .unwrap_or(false);
-    if !notion_ready {
-        return Some("Notion is not connected yet for page creation.".to_string());
-    }
-
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::NotionPageCreate { request },
-    ))
+        Ok(PendingAgentAction::NotionPageCreate { request })
+    })
 }
 
 fn execute_dropbox_file_list_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_dropbox_file_list_request(prompt) {
-        return None;
-    }
-
-    let query = extract_dropbox_search_query(prompt);
-    let result = match list_dropbox_files_internal(db_arc, query.as_deref()) {
-        Ok(result) => result,
-        Err(error) => return Some(format!("I couldn't read Dropbox files right now: {error}")),
-    };
-    if result.files.is_empty() {
-        return Some(match query {
-            Some(query) => format!(
-                "I searched Dropbox for \"{query}\", but I couldn't find any matching files."
-            ),
-            None => {
-                "I connected to Dropbox, but I couldn't see any files in the root view.".to_string()
-            }
-        });
-    }
-
-    let shown = result
-        .files
-        .iter()
-        .take(6)
-        .map(|item| {
-            item.path_display
-                .clone()
-                .unwrap_or_else(|| item.name.clone())
+    read_connected(prompt, looks_like_dropbox_file_list_request, || {
+        let query = extract_dropbox_search_query(prompt);
+        let result = list_dropbox_files_internal(db_arc, query.as_deref())
+            .map_err(|error| format!("I couldn't read Dropbox files right now: {error}"))?;
+        if result.files.is_empty() {
+            return Err(match query {
+                Some(query) => format!(
+                    "I searched Dropbox for \"{query}\", but I couldn't find any matching files."
+                ),
+                None => "I connected to Dropbox, but I couldn't see any files in the root view.".to_string(),
+            });
+        }
+        let shown: Vec<_> = result
+            .files
+            .iter()
+            .take(6)
+            .map(|item| item.path_display.clone().unwrap_or_else(|| item.name.clone()))
+            .collect();
+        let (count, s) = (result.count, plural_s(result.count));
+        let files = listed(&shown, count, ", ");
+        Ok(match query {
+            Some(query) => format!("I found {count} Dropbox item{s} for \"{query}\": {files}."),
+            None => format!("I can currently see {count} Dropbox item{s}: {files}."),
         })
-        .collect::<Vec<_>>();
-    let remaining = result.count.saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(match query {
-        Some(query) => format!(
-            "I found {} Dropbox item{} for \"{query}\": {}{}.",
-            result.count,
-            if result.count == 1 { "" } else { "s" },
-            shown.join(", "),
-            suffix
-        ),
-        None => format!(
-            "I can currently see {} Dropbox item{}: {}{}.",
-            result.count,
-            if result.count == 1 { "" } else { "s" },
-            shown.join(", "),
-            suffix
-        ),
     })
 }
 
@@ -29018,57 +28802,19 @@ fn execute_dropbox_upload_prompt_action(
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_dropbox_upload_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let title = match extract_dropbox_upload_title(prompt) {
-        Some(title) => title,
-        None => {
-            return Some(
-                "I need the Dropbox file title too, for example: create a Dropbox note titled Weekly Plan with content Finish docs."
-                    .to_string(),
-            )
+    propose_action(app, operator_permissions, prompt, looks_like_dropbox_upload_request, || {
+        let request = DropboxTextUploadRequest {
+            title: extract_dropbox_upload_title(prompt)
+                .ok_or("I need the Dropbox file title too, for example: create a Dropbox note titled Weekly Plan with content Finish docs.")?,
+            content: extract_dropbox_upload_content(prompt)
+                .ok_or("I need the Dropbox file content too, for example: create a Dropbox note titled Weekly Plan with content Finish docs.")?,
+            path: extract_dropbox_upload_path(prompt),
+        };
+        if !connected_and(db_arc, |db| build_dropbox_status_from_db(db).upload_ready) {
+            return Err("Dropbox is not connected yet for uploads.".to_string());
         }
-    };
-    let content = match extract_dropbox_upload_content(prompt) {
-        Some(content) => content,
-        None => {
-            return Some(
-                "I need the Dropbox file content too, for example: create a Dropbox note titled Weekly Plan with content Finish docs."
-                    .to_string(),
-            )
-        }
-    };
-    let request = DropboxTextUploadRequest {
-        title,
-        content,
-        path: extract_dropbox_upload_path(prompt),
-    };
-
-    let dropbox_ready = db_arc
-        .lock()
-        .ok()
-        .map(|db| build_dropbox_status_from_db(&db).upload_ready)
-        .unwrap_or(false);
-    if !dropbox_ready {
-        return Some("Dropbox is not connected yet for uploads.".to_string());
-    }
-
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::DropboxTextUpload { request },
-    ))
+        Ok(PendingAgentAction::DropboxTextUpload { request })
+    })
 }
 
 fn execute_github_issue_prompt_action(
@@ -29077,57 +28823,19 @@ fn execute_github_issue_prompt_action(
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_github_issue_create_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let repo = match extract_github_repo_slug(prompt) {
-        Some(repo) => repo,
-        None => {
-            return Some(
-                "I need the GitHub repo in owner/repo form before I can create an issue."
-                    .to_string(),
-            )
+    propose_action(app, operator_permissions, prompt, looks_like_github_issue_create_request, || {
+        let request = GitHubIssueCreateRequest {
+            repo: extract_github_repo_slug(prompt)
+                .ok_or("I need the GitHub repo in owner/repo form before I can create an issue.")?,
+            title: extract_github_issue_title(prompt)
+                .ok_or("I need the GitHub issue title too, for example: create a GitHub issue in owner/repo titled Fix login bug.")?,
+            body: extract_github_issue_body(prompt),
+        };
+        if !connected_and(db_arc, |db| build_github_status_from_db(db).issue_ready) {
+            return Err("GitHub is not connected yet for issue creation.".to_string());
         }
-    };
-    let title = match extract_github_issue_title(prompt) {
-        Some(title) => title,
-        None => {
-            return Some(
-                "I need the GitHub issue title too, for example: create a GitHub issue in owner/repo titled Fix login bug."
-                    .to_string(),
-            )
-        }
-    };
-    let request = GitHubIssueCreateRequest {
-        repo: repo.clone(),
-        title,
-        body: extract_github_issue_body(prompt),
-    };
-
-    let github_ready = db_arc
-        .lock()
-        .ok()
-        .map(|db| build_github_status_from_db(&db).issue_ready)
-        .unwrap_or(false);
-    if !github_ready {
-        return Some("GitHub is not connected yet for issue creation.".to_string());
-    }
-
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::GitHubIssue { request },
-    ))
+        Ok(PendingAgentAction::GitHubIssue { request })
+    })
 }
 
 fn execute_restaurant_outreach_request(
