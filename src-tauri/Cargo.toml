@@ -172,7 +172,7 @@ name = "uia_probe"
 required-features = ["computer-use"]
 
 [patch.crates-io]
-# llama.cpp b13129 (79fb307, 2026-12-09) with llama-cpp-rs main 8057364c (0.1.162, not on crates.io yet):
+# llama.cpp b13604 with llama-cpp-rs main 8057364c (0.1.162, not on crates.io yet):
 # the sys crate packed with its own file list, the wrapper plus set_n_threads/with_no_host. Drop both once a
 # release carries this llama.cpp.
 llama-cpp-sys-2 = { path = "vendor/llama-cpp-sys-2" }

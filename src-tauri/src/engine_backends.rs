@@ -22,19 +22,16 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-/// The CUDA engine for this build's llama.cpp (b13129 / llama-cpp-sys-2 0.1.162),
-/// built by .github/workflows/build-cuda-engine.yml and served from
-/// models.greencube.app/engines/. A pack from another llama-cpp-sys-2 does not
-/// fit: after an upgrade, build and upload a new one, or set this to None and
-/// NVIDIA computers use Vulkan. The uploaded pack holds Windows libraries.
+/// The CUDA engine for this build's llama.cpp, built by build-cuda-engine.yml and
+/// served from models.greencube.app/engines/. A pack from another llama.cpp does not
+/// fit, and nothing in llama.cpp refuses it, so its folder ends with the version of
+/// llama-cpp-sys-2, which names the llama.cpp inside (`0.1.162-b13604`). None: NVIDIA
+/// computers use Vulkan, and scripts/check-release-version.mjs stops a release.
+/// The uploaded pack holds Windows libraries.
 #[cfg(not(windows))]
 pub static CUDA_PACK: Option<CudaPack> = None;
 #[cfg(windows)]
-pub static CUDA_PACK: Option<CudaPack> = Some(CudaPack {
-    folder: "cuda12-r2-llama-cpp-sys-2-0.1.162",
-    sha256: "85b69967cdb2992c8d1c8fa1f6cb9f929d51e8bd6cfc54e1ebcb5eb5fca70770",
-    bytes: 771_015_884,
-});
+pub static CUDA_PACK: Option<CudaPack> = None; // the pack for b13604 is not built yet
 
 pub struct CudaPack {
     /// Folder under C:\models\engines, and the zip's name on the server.
