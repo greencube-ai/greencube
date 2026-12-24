@@ -335,7 +335,7 @@ export default function CodingAgents({ visible = true }: { visible?: boolean }) 
   }
 
   return (
-    <div className="flex h-full flex-col items-center justify-center overflow-y-auto bg-cream px-6 py-10">
+    <div className="flex h-full flex-col items-center [justify-content:safe_center] overflow-y-auto bg-cream px-6 py-10">
       <div className="w-full max-w-[680px]">
         <h1 className="text-center text-[32px] text-ink" style={serif}>
           {t("Use your favourite coding agent with your model.")}

@@ -438,8 +438,6 @@ pub fn run() {
                 "Models directory: {}",
                 models::models_dir().display()
             );
-            // NVIDIA cards: fetch the CUDA engine once, used from the next start.
-            engine_backends::fetch_cuda_engine_in_background();
             log::info!(
                 "Acceleration: {}",
                 if crate::runtime::build_supports_metal() {

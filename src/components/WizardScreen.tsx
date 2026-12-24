@@ -4,14 +4,16 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { DownloadComplete, DownloadError, HardwareProfile, ModelStatus } from "../types";
 import { t, tr } from "../i18n";
+import ModelCatalog, { chatModels } from "./ModelCatalog";
 import TurtleMood from "./brand/TurtleMood";
 import TurtleRunner from "./brand/TurtleRunner";
+import { upgradeDismissKey } from "../lib/modelUpgrade";
 import { FIRST_TRY_READY_EVENT, firstTryCards, rememberPickedPrompt, type FirstTryKind } from "../lib/firstTry";
 import ThemeChoice from "../themes/ThemeChoice";
 
 // Setup, in three steps (designs 01 + 02, approved 2026-11-08):
-//   1. The engine: "This PC gets X", why, what it does, Download. A different
-//      one is a click away (Light / Balanced / Strong, plus Deep on big cards).
+//   1. The engine: "This PC gets X", why, what it does, Download. Every
+//      other one is a click away in the catalog, most popular first.
 //   2. The download: the turtle runs the real bytes; meanwhile three optional
 //      things (your name, a note from Hector, the first thing to try). Then the
 //      engine is warmed up here, so the first message doesn't pay for it.
@@ -65,26 +67,8 @@ const DEEP_SHOWN_FROM_VRAM_GB = 20;
 // Room kept free on the disk after a download, so Windows isn't left gasping.
 const DISK_MARGIN_BYTES = 1.5e9;
 
-
 function gb(bytes: number): string {
   return (bytes / 1e9).toFixed(1) + " GB";
-}
-
-function tierTitle(tier: Tier): string {
-  return tier === "light" ? t("Light") : tier === "balanced" ? t("Balanced") : tier === "strong" ? t("Strong") : t("Deep");
-}
-
-function tierText(tier: Tier): string {
-  switch (tier) {
-    case "light":
-      return t("Lightest. Leaves the most room for your other apps.");
-    case "balanced":
-      return t("More careful answers. Best on a 6 GB graphics card or 16 GB of memory.");
-    case "strong":
-      return t("Our larger engine. Needs a graphics card that can hold it.");
-    case "deep":
-      return t("Our biggest. Thinks longest, for the hardest questions. Optional, on top of your main one.");
-  }
 }
 
 /** Can this PC run this rung? Light and Balanced always run (Balanced is only
@@ -111,9 +95,8 @@ function pickedTier(hw: HardwareProfile, models: ModelStatus[]): Tier {
 export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: Props) {
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [models, setModels] = useState<ModelStatus[]>([]);
-  const [view, setView] = useState<"pick" | "ladder" | "own" | "download">("pick");
+  const [view, setView] = useState<"pick" | "catalog" | "own" | "download">("pick");
   const [focus, setFocus] = useState<OnboardingFocus>("everyday");
-  const [tier, setTier] = useState<Tier | null>(null);
   const [customPickId, setCustomPickId] = useState<string | null>(null);
   const [withDeep, setWithDeep] = useState(false);
   const [ready, setReady] = useState(false);
@@ -142,7 +125,6 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
   }, [models, ladder]);
 
   const best = hardware && models.length ? pickedTier(hardware, models) : null;
-  const chosen = tier ?? best;
   const everydayEngine = useMemo(() => {
     if (!hardware || !models.length) return undefined;
     const rawEveryday = models.find((m) => m.id === (hardware.everyday_model_id || hardware.recommended_model_id));
@@ -157,16 +139,14 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
     if (!hardware || !models.length) return undefined;
     return models.find((m) => m.id === hardware.coding_model_id);
   }, [hardware, models]);
-  const cpuFastMoeEngine = useMemo(() => {
-    if (!hardware?.cpu_fast_moe_id || !models.length) return undefined;
-    return models.find((m) => m.id === hardware.cpu_fast_moe_id);
-  }, [hardware, models]);
   const customEngine = customPickId ? models.find((m) => m.id === customPickId) : undefined;
   const focusEngine = focus === "coding" && codingEngine ? codingEngine : everydayEngine;
-  const engine = customEngine ?? (tier ? byTier[tier] : focusEngine) ?? (chosen ? byTier[chosen] : undefined);
+  const engine = customEngine ?? focusEngine ?? (best ? byTier[best] : undefined);
   const deepModel = byTier.deep && byTier.deep.id !== byTier.strong?.id ? byTier.deep : undefined;
   const deepShown = !!hardware && hardware.gpu_vram_gb >= DEEP_SHOWN_FROM_VRAM_GB && !!deepModel;
   const deepFits = !!hardware && deepShown && fits(deepModel, "deep", hardware);
+  // Deep comes along only with our own pick, never with one chosen from the catalog.
+  const extra = withDeep && deepFits && !customEngine ? deepModel : undefined;
 
   function startDownload(override?: ModelStatus) {
     const target = override ?? engine;
@@ -175,6 +155,9 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
     // Recorded before the download, so the machine fetches and later warms the
     // engine they actually chose.
     void invoke("set_active_model", { modelId: target.id }).catch(() => {});
+    // Choosing another engine here is the answer to "this one suits your PC better".
+    const suggested = models.find((m) => m.recommended);
+    if (suggested && suggested.id !== target.id) localStorage.setItem(upgradeDismissKey(suggested), "1");
     setView("download");
   }
 
@@ -191,8 +174,9 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
         <span className="w-[90px]" />
       </div>
 
-      <div key={view} className="relative z-[2] flex min-h-0 flex-1 animate-fade-up items-center justify-center overflow-y-auto px-10 pb-[70px]">
-        {!hardware || !engine || !chosen ? (
+      {/* safe: a page taller than the window starts at its top, instead of losing its title above it. */}
+      <div key={view} className="relative z-[2] flex min-h-0 flex-1 animate-fade-up [align-items:safe_center] justify-center overflow-y-auto px-10 pb-[70px]">
+        {!hardware || !engine || !best ? (
           <div className="flex flex-col items-center gap-3 text-[13.5px] text-ink-soft">
             <TurtleMood mood="calm" width={120} />
             {t("Looking at this PC…")}
@@ -206,50 +190,47 @@ export default function WizardScreen({ onDone, dlProgress, onDownloadStarted }: 
             focus={focus}
             onFocus={(next) => {
               setFocus(next);
-              setTier(null);
               setCustomPickId(null);
             }}
-            tier={chosen}
+            tier={best}
             deep={deepFits ? deepModel : undefined}
-            onDownload={() => startDownload()}
-            onOther={() => setView("ladder")}
-            onOwn={() => setView("own")}
-          />
-        ) : view === "ladder" ? (
-          <LadderView
-            hw={hardware}
-            models={models}
-            byTier={byTier}
-            cpuFastMoeEngine={cpuFastMoeEngine}
-            best={best!}
-            chosen={chosen}
-            customPickId={customPickId}
-            onChoose={(nextTier) => {
-              setCustomPickId(null);
-              setTier(nextTier);
-            }}
-            onChooseCatalog={(id) => setCustomPickId(id)}
-            deepShown={deepShown}
-            deepFits={deepFits}
             withDeep={withDeep}
             onDeep={setWithDeep}
+            modelCount={chatModels(models).length}
+            onDownload={() => startDownload()}
+            onOther={() => setView("catalog")}
+            onOwn={() => setView("own")}
+          />
+        ) : view === "catalog" ? (
+          <CatalogView
+            hw={hardware}
+            models={models}
+            recommendedIds={[everydayEngine?.id, codingEngine?.id].filter((id): id is string => !!id)}
             engine={engine}
+            extra={extra}
+            onChoose={setCustomPickId}
             onDownload={() => startDownload()}
             onOwn={() => setView("own")}
-            onBack={() => setView("pick")}
+            onBack={() => {
+              setCustomPickId(null);
+              setView("pick");
+            }}
           />
         ) : view === "own" ? (
           <BringOwnView
             models={models}
             onRefresh={refreshModels}
             onUseModel={(model) => startDownload(model)}
-            onBack={() => setView("pick")}
+            onBack={() => {
+              setCustomPickId(null);
+              setView("pick");
+            }}
           />
         ) : (
           <DownloadView
             hw={hardware}
             engine={engine}
-            deep={withDeep && deepFits ? deepModel : undefined}
+            deep={extra}
             dlProgress={dlProgress}
             onDownloadStarted={onDownloadStarted}
             onReady={() => setReady(true)}
@@ -276,6 +257,9 @@ function PickView({
   onFocus,
   tier,
   deep,
+  withDeep,
+  onDeep,
+  modelCount,
   onDownload,
   onOther,
   onOwn,
@@ -288,6 +272,9 @@ function PickView({
   onFocus: (next: OnboardingFocus) => void;
   tier: Tier;
   deep?: ModelStatus;
+  withDeep: boolean;
+  onDeep: (value: boolean) => void;
+  modelCount: number;
   onDownload: () => void;
   onOther: () => void;
   onOwn: () => void;
@@ -316,10 +303,10 @@ function PickView({
         <h1 className="m-0 text-[32px] leading-[1.15]" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
           {showTwoChoices
             ? tr("What will you use GreenCube for {most}?", {
-                most: <em className="text-[var(--m-sage-deep)]">{t("most")}</em>,
+                most: <span className="text-[var(--m-sage-deep)]">{t("most")}</span>,
               })
             : tr("This PC gets {engine}", {
-                engine: <em className="text-[var(--m-sage-deep)]">{engine.display_name}</em>,
+                engine: <span className="text-[var(--m-sage-deep)]">{engine.display_name}</span>,
               })}
         </h1>
         <p className="mt-2.5 text-[14.5px] leading-relaxed text-ink-soft">{lede}</p>
@@ -407,8 +394,14 @@ function PickView({
         )}
 
         <div className="mt-[22px] flex flex-wrap items-center gap-x-[18px] gap-y-2">
-          <DownloadButton engine={engine} onClick={onDownload} />
-          <LinkButton onClick={onOther}>{t("Choose another model")}</LinkButton>
+          <DownloadButton engine={engine} extra={withDeep ? deep : undefined} onClick={onDownload} />
+          <button
+            type="button"
+            onClick={onOther}
+            className="cursor-pointer rounded-[14px] border border-[var(--border)] bg-transparent px-4 py-2.5 text-[13.5px] text-ink transition-colors hover:border-[var(--border-strong)]"
+          >
+            {t("See all {count} models", { count: modelCount })}
+          </button>
           <LinkButton onClick={onOwn}>{t("Bring my own (.gguf)")}</LinkButton>
         </div>
         <p className="mt-3.5 text-[12px] leading-normal text-ink-faint">
@@ -417,7 +410,7 @@ function PickView({
                 deep: <b className="font-semibold text-ink-soft">{t("Deep")}</b>,
                 engine: deep.display_name,
                 size: gb(deep.size_bytes),
-                add: <LinkButton onClick={onOther}>{t("Add it")}</LinkButton>,
+                add: <LinkButton onClick={() => onDeep(!withDeep)}>{withDeep ? t("Remove") : t("Add it")}</LinkButton>,
               })
             : t("You can switch or add a second model any time in Settings.")}
         </p>
@@ -456,229 +449,48 @@ function WhatItDoes() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 1b: the ladder
+// Step 1b: the catalog
 // ---------------------------------------------------------------------------
 
-function LadderView({
+function CatalogView({
   hw,
   models,
-  byTier,
-  cpuFastMoeEngine,
-  best,
-  chosen,
-  customPickId,
-  onChoose,
-  onChooseCatalog,
-  deepShown,
-  deepFits,
-  withDeep,
-  onDeep,
+  recommendedIds,
   engine,
+  extra,
+  onChoose,
   onDownload,
   onOwn,
   onBack,
 }: {
   hw: HardwareProfile;
   models: ModelStatus[];
-  byTier: Record<Tier, ModelStatus | undefined>;
-  cpuFastMoeEngine?: ModelStatus;
-  best: Tier;
-  chosen: Tier;
-  customPickId: string | null;
-  onChoose: (tier: Tier) => void;
-  onChooseCatalog: (modelId: string) => void;
-  deepShown: boolean;
-  deepFits: boolean;
-  withDeep: boolean;
-  onDeep: (value: boolean) => void;
+  recommendedIds: string[];
   engine: ModelStatus;
+  extra?: ModelStatus;
+  onChoose: (modelId: string) => void;
   onDownload: () => void;
   onOwn: () => void;
   onBack: () => void;
 }) {
-  const [showCatalog, setShowCatalog] = useState(false);
-  const rungs = ladderForHardware(hw).filter((r) => r.tier !== "deep" || deepShown).filter((r) => byTier[r.tier]);
-  const rungIds = new Set(rungs.map((r) => byTier[r.tier]?.id).filter(Boolean));
-  const extraCatalog = models
-    .filter((m) => !m.vision_action && !m.vision_captioner && !m.id.startsWith("custom:") && !rungIds.has(m.id))
-    .sort((a, b) => a.size_bytes - b.size_bytes);
-  const haveCard = hw.gpu_vram_gb > 0 ? t("{count} GB", { count: hw.gpu_vram_gb }) : t("none");
   return (
-    <div className="w-full max-w-[940px]">
-      <div className="text-center">
-        <h1 className="m-0 text-[34px] leading-[1.15]" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
-          {t("Which one should answer you?")}
-        </h1>
-        <p className="mt-2.5 text-[14.5px] leading-relaxed text-ink-soft">
-          {t("Pick one of our recommendations, browse the full catalog, or bring your own .gguf file.")}
-        </p>
-      </div>
-      <div className="mt-[26px] grid gap-3.5" style={{ gridTemplateColumns: `repeat(${rungs.length}, 1fr)` }}>
-        {rungs.map(({ tier }) => {
-          const model = byTier[tier]!;
-          const isDeep = tier === "deep";
-          const ok = isDeep ? deepFits : fits(model, tier, hw);
-          const selected = ok && (isDeep ? withDeep : !customPickId && tier === chosen);
-          return (
-            <button
-              key={tier}
-              type="button"
-              disabled={!ok}
-              aria-pressed={selected}
-              onClick={() => (isDeep ? onDeep(!withDeep) : onChoose(tier))}
-              className={
-                "relative rounded-[18px] border px-[18px] pb-4 pt-[18px] text-left transition-spring " +
-                (!ok
-                  ? "cursor-default border-[var(--border)] bg-transparent opacity-55"
-                  : selected
-                    ? "-translate-y-[3px] cursor-pointer border-ink-rich bg-[var(--surface-card)] shadow-[var(--shadow-md)]"
-                    : "cursor-pointer border-[var(--border)] bg-transparent hover:-translate-y-0.5 hover:shadow-[var(--shadow-sm)]")
-              }
-            >
-              {tier === best && (
-                <span className="absolute -top-2.5 left-4 rounded-full bg-[var(--m-jasmine)] px-[9px] py-[3px] text-[11px] font-semibold text-[var(--m-jasmine-deep)]">
-                  {t("Best for this PC")}
-                </span>
-              )}
-              {isDeep && (
-                <span
-                  className="absolute -top-2.5 left-4 rounded-full px-[9px] py-[3px] text-[11px] font-semibold text-[var(--m-wisteria-deep)]"
-                  style={{ background: "color-mix(in srgb, var(--m-wisteria) 45%, var(--surface-card))" }}
-                >
-                  {t("Optional extra")}
-                </span>
-              )}
-              <span
-                aria-hidden="true"
-                className={
-                  "absolute right-4 top-4 grid h-5 w-5 place-items-center rounded-full border text-[11px] " +
-                  (selected ? "border-ink-rich bg-ink-rich text-white" : "border-[var(--border)] text-transparent")
-                }
-              >
-                ✓
-              </span>
-              <h3 className="m-0 mt-1 text-[26px]" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
-                {tierTitle(tier)}
-              </h3>
-              <div className="mt-1 text-[15.5px] font-semibold text-ink">{model.display_name}</div>
-              <div className="mt-px text-[12px] text-ink-faint">{gb(model.size_bytes)}</div>
-              <p className="mt-2.5 text-[13px] leading-snug text-ink-soft">
-                {isDeep && !model.native_vision
-                  ? t("Optional extra for the hardest questions. Text only (does not read photos).")
-                  : tierText(tier)}
-              </p>
-              {!ok && (
-                <div className="mt-3 border-t border-dashed border-[var(--border)] pt-[9px] text-[11.5px] text-ink-soft">
-                  {t("Needs a graphics card with {need} GB. This PC has {have}.", { need: model.min_vram_gb, have: haveCard })}
-                </div>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {cpuFastMoeEngine && (
-        <button
-          type="button"
-          onClick={() => onChooseCatalog(cpuFastMoeEngine.id)}
-          aria-pressed={customPickId === cpuFastMoeEngine.id}
-          className={
-            "mt-4 flex w-full items-center justify-between gap-4 rounded-[18px] border px-5 py-3.5 text-left transition-spring " +
-            (customPickId === cpuFastMoeEngine.id
-              ? "-translate-y-0.5 cursor-pointer border-ink-rich bg-[var(--surface-card)] shadow-[var(--shadow-md)]"
-              : "cursor-pointer border-[var(--border)] bg-transparent hover:-translate-y-0.5 hover:shadow-[var(--shadow-sm)]")
-          }
-        >
-          <div>
-            <div className="flex items-center gap-2">
-              <span
-                className="rounded-full px-[9px] py-[2px] text-[11px] font-semibold text-[var(--m-sage-deep)]"
-                style={{ background: "color-mix(in srgb, var(--m-sage) 26%, var(--surface-card))" }}
-              >
-                {t("Faster on laptops")}
-              </span>
-              <span className="text-[14.5px] font-semibold text-ink">{cpuFastMoeEngine.display_name}</span>
-              <span className="text-[12px] text-ink-faint">{gb(cpuFastMoeEngine.size_bytes)}</span>
-            </div>
-            <div className="mt-1 text-[12.5px] text-ink-soft">
-              {t("Answers quicker on laptops without a graphics card.")}
-            </div>
-          </div>
-          <span
-            aria-hidden="true"
-            className={
-              "grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[11px] " +
-              (customPickId === cpuFastMoeEngine.id
-                ? "border-ink-rich bg-ink-rich text-white"
-                : "border-[var(--border)] text-transparent")
-            }
-          >
-            ✓
-          </span>
-        </button>
-      )}
-
-      {extraCatalog.length > 0 && (
-        <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] px-5 py-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[13.5px] font-semibold text-ink">
-                {t("Full model catalog ({count} more)", { count: extraCatalog.length })}
-              </div>
-              <div className="text-[12px] text-ink-soft">
-                {t("Specialized models for coding, languages, and larger graphics cards.")}
-              </div>
-            </div>
-            <LinkButton onClick={() => setShowCatalog((v) => !v)}>
-              {showCatalog ? t("Hide catalog") : t("Browse all")}
-            </LinkButton>
-          </div>
-          {showCatalog && (
-            <div className="mt-3 grid max-h-[210px] grid-cols-2 gap-2 overflow-y-auto pr-1" style={{ scrollbarWidth: "thin" }}>
-              {extraCatalog.map((m) => {
-                const selected = customPickId === m.id;
-                const canRun = m.runs_here || m.min_ram_gb <= hw.total_ram_gb;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    disabled={!canRun}
-                    onClick={() => onChooseCatalog(m.id)}
-                    className={
-                      "rounded-xl border px-3.5 py-2.5 text-left transition-colors " +
-                      (!canRun
-                        ? "cursor-default border-[var(--divider)] opacity-50"
-                        : selected
-                          ? "cursor-pointer border-ink-rich bg-[var(--surface-sunken)]"
-                          : "cursor-pointer border-[var(--divider)] hover:border-[var(--border-strong)]")
-                    }
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[13px] font-semibold text-ink">
-                      <span className="truncate">{m.display_name}</span>
-                      <span className="shrink-0 text-[11.5px] font-normal text-ink-faint">{gb(m.size_bytes)}</span>
-                    </div>
-                    <div className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-ink-soft">
-                      {t(m.blurb)}
-                    </div>
-                    {!canRun && (
-                      <div className="mt-1 text-[11px] text-ink-faint">
-                        {t("Needs ~{ram} GB memory", { ram: m.min_ram_gb })}
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="mt-[22px] flex items-center justify-between gap-4">
+    <div className="flex h-full w-full max-w-[1040px] flex-col">
+      <h1 className="m-0 text-[34px] leading-[1.15]" style={{ fontFamily: "var(--serif)", fontWeight: 400 }}>
+        {t("All models")}
+      </h1>
+      <p className="mb-3.5 mt-1.5 text-[14.5px] text-ink-soft">
+        {t("Most popular first. You can switch any time in Settings.")}
+      </p>
+      <ModelCatalog models={models} hw={hw} recommendedIds={recommendedIds} selectedId={engine.id} onChoose={onChoose} />
+      <div className="flex items-center justify-between gap-4 border-t border-[var(--divider)] pt-4">
         <div className="flex items-center gap-5">
           <LinkButton onClick={onBack}>{t("Back")}</LinkButton>
-          <LinkButton onClick={onOwn}>{t("Bring my own (.gguf) →")}</LinkButton>
+          <LinkButton onClick={onOwn}>{t("Bring my own (.gguf)")}</LinkButton>
         </div>
-        <DownloadButton engine={engine} extra={withDeep && deepFits ? byTier.deep : undefined} onClick={onDownload} />
+        <div className="flex items-center gap-4">
+          <span className="text-[14px] font-semibold text-ink">{[engine, extra].map((m) => m?.display_name).filter(Boolean).join(" + ")}</span>
+          <DownloadButton engine={engine} extra={extra} onClick={onDownload} />
+        </div>
       </div>
     </div>
   );

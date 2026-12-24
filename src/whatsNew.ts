@@ -21,14 +21,13 @@ export interface WhatsNewEntry {
 }
 
 export const WHATS_NEW: WhatsNewEntry = {
-  version: "0.1.55",
-  headline: msg("Talk to it, code with it, and sign in with any email"),
+  version: "0.1.56",
+  headline: msg("Faster on NVIDIA cards, and more models to choose from"),
   items: [
-    msg("**Talk to GreenCube.** Press the mic and speak instead of typing, on engines that can hear. Any answer can be read aloud, and your voice never leaves your PC."),
-    msg("**Your coding agent, on your PC.** The Code tab sets up OpenCode, Pi or your own coding agent to run on a model on this PC."),
-    msg("**Sign in with any email.** We email you a 6-digit code to type in. No password to remember."),
-    msg("**Longer chats on laptops.** GreenCube now sizes the chat's memory to what your PC really has free, and fits models better on graphics cards, even two of them."),
-    msg("**Slide decks on every PC.** The smallest laptops can now make slide decks too."),
+    msg("**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start."),
+    msg("**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC."),
+    msg("**Your model stays yours.** GreenCube asks before it replaces the model you use."),
+    msg("**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app."),
   ],
 };
 
@@ -36,6 +35,7 @@ export const WHATS_NEW: WhatsNewEntry = {
 /// (0.1.43 straight to 0.1.46) is told what else changed since they last
 /// updated, one line each. Move WHATS_NEW here when writing the next one.
 export const EARLIER: { version: string; headline: string }[] = [
+  { version: "0.1.55", headline: msg("Talk to it, code with it, and sign in with any email") },
   { version: "0.1.54", headline: msg("Up to 2x faster replies, smarter models, and bring your own") },
   { version: "0.1.53", headline: msg("Easier to ask, however you type it") },
   { version: "0.1.52", headline: msg("Your email, WhatsApp and files, handled on your PC") },

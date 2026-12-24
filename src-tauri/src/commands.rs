@@ -14908,14 +14908,22 @@ fn uses_chatml_think_block(model_path_lower: &str) -> bool {
 /// names cannot keep up with engines people bring themselves — MiniCPM5 (2026)
 /// thinks this way and matched neither name (found 2026-09-28).
 pub(crate) fn wants_empty_think_block(model: Option<&LlamaModel>, model_path: &str, prompt: &str) -> bool {
-    if !prompt.ends_with("<|im_start|>assistant\n") {
-        return uses_chatml_think_block(&model_path.to_ascii_lowercase());
+    let template = model
+        .and_then(|model| model.chat_template(None).ok())
+        .and_then(|template| template.to_string().ok());
+    closes_think_block(template.as_deref(), model_path, prompt)
+}
+
+/// The template decides when there is one. A name alone says too much: Qwen3-Coder does not
+/// think, and after an empty think block it answered every message with nothing (2026-12-22).
+fn closes_think_block(template: Option<&str>, model_path: &str, prompt: &str) -> bool {
+    let known_by_name = uses_chatml_think_block(&model_path.to_ascii_lowercase());
+    match template {
+        Some(template) => {
+            template.contains("<think>") && (known_by_name || prompt.ends_with("<|im_start|>assistant\n"))
+        }
+        None => known_by_name,
     }
-    uses_chatml_think_block(&model_path.to_ascii_lowercase())
-        || model
-            .and_then(|model| model.chat_template(None).ok())
-            .and_then(|template| template.to_string().ok())
-            .is_some_and(|template| template.contains("<think>"))
 }
 
 /// One line per model, not one per reply: the embedded-template fallback is a
@@ -20629,6 +20637,9 @@ fn load_model_with_fallback(path: &str) -> Result<LoadedModel, String> {
     let loaded = runtime::load_model(path).map_err(|e| e.to_string())?;
     log::info!("Model load path selected: {}", loaded.acceleration.label());
     let use_gpu = !matches!(loaded.acceleration, runtime::AccelerationMode::Cpu);
+    if use_gpu || runtime::no_room_on_card() {
+        crate::cuda_check::model_loaded(path);
+    }
     crate::inference::load_mtp_companion(loaded.backend, &loaded.model, path, use_gpu);
     Ok(LoadedModel {
         backend: loaded.backend,
@@ -45930,6 +45941,9 @@ pub fn get_hardware_profile() -> HardwareProfile {
 /// The model the user chose in the composer's picker. Absent = automatic.
 const SELECTED_MODEL_SETTING: &str = "selected_model_id";
 
+/// Counts the person's picks, so a long download can tell whether they chose a model meanwhile.
+static MODEL_PICKS: AtomicU64 = AtomicU64::new(0);
+
 /// Folders the person asked GreenCube to look in for engines they already
 /// have, as a JSON list of paths.
 const MODEL_FOLDERS_SETTING: &str = "models.extra_folders";
@@ -46063,10 +46077,14 @@ pub fn set_active_model(
     // mostly a statement about how you want to work — someone who switches to
     // the quick engine wants the quick engine, not to re-pick it every time they
     // start a chat. Existing chats are untouched: each already carries its own.
-    *state
-        .dev_model_override
-        .lock()
-        .map_err(|e| format!("Lock error: {e}"))? = model_id.clone();
+    {
+        let mut picked = state
+            .dev_model_override
+            .lock()
+            .map_err(|e| format!("Lock error: {e}"))?;
+        *picked = model_id.clone();
+        MODEL_PICKS.fetch_add(1, Ordering::SeqCst);
+    }
 
     // None removes the row entirely, so "automatic" is the absence of a choice
     // rather than a magic empty string.
@@ -63608,13 +63626,11 @@ pub fn replace_model(
                             old_files_to_remove.push(part);
                         }
                     }
-                    // Only remove the old mmproj if the new model doesn't share the same one.
-                    if let Some(old_mm) = old_model.mmproj_filename {
-                        if new_model.mmproj_filename != Some(old_mm) {
-                            let mm = own_dir.join(old_mm);
-                            if mm.exists() {
-                                old_files_to_remove.push(mm);
-                            }
+                    let installed = |m: &models::ModelEntry| models::installed_path(m).is_some();
+                    if let Some(old_mm) = models::mmproj_only_for(old_model, new_model, installed) {
+                        let mm = own_dir.join(old_mm);
+                        if mm.exists() {
+                            old_files_to_remove.push(mm);
                         }
                     }
                 }
@@ -63655,6 +63671,7 @@ pub fn replace_model(
     let dev_override_arc = state.dev_model_override.clone();
     let db_arc = state.db.clone();
     let mid = new_model_id.clone();
+    let picks_before = MODEL_PICKS.load(Ordering::SeqCst);
 
     std::thread::spawn(move || {
         let _download_guard = download_gate()
@@ -63679,6 +63696,24 @@ pub fn replace_model(
             mtp_ref,
         ) {
             Ok(()) => {
+                let (switch, delete_old) = match dev_override_arc.lock() {
+                    Ok(mut picked) => {
+                        let during = MODEL_PICKS.load(Ordering::SeqCst) != picks_before;
+                        let after = models::after_replacing(
+                            picked.as_deref().filter(|_| during),
+                            old_model_id.as_deref(),
+                            &mid,
+                        );
+                        if after.0 {
+                            *picked = Some(mid.clone());
+                        }
+                        after
+                    }
+                    Err(_) => (false, false),
+                };
+                if !delete_old {
+                    old_files_to_remove.clear();
+                }
                 // Release resident engine if it currently holds one of the old files open.
                 if let Ok(mut guard) = loaded_arc.lock() {
                     let holds_old = guard.as_ref().is_some_and(|st| {
@@ -63700,11 +63735,10 @@ pub fn replace_model(
                         log::info!("Replaced and deleted old model file: {}", old_path.display());
                     }
                 }
-                if let Ok(mut ov) = dev_override_arc.lock() {
-                    *ov = Some(mid.clone());
-                }
-                if let Ok(db) = db_arc.lock() {
-                    let _ = db.set_app_setting_value(SELECTED_MODEL_SETTING, Some(&mid));
+                if switch {
+                    if let Ok(db) = db_arc.lock() {
+                        let _ = db.set_app_setting_value(SELECTED_MODEL_SETTING, Some(&mid));
+                    }
                 }
                 models::rescan_external_models();
                 app.emit(
@@ -63712,6 +63746,7 @@ pub fn replace_model(
                     serde_json::json!({
                         "model_id": mid,
                         "freed_bytes": freed_bytes,
+                        "active": switch,
                     }),
                 )
                 .ok();
@@ -64762,7 +64797,7 @@ pub fn image_reading_available() -> bool {
 }
 
 const VISION_UNSUPPORTED_MESSAGE: &str =
-    "Reading images needs a second model in memory, which this computer doesn't have room for. \
+    "PCs with 8 GB of memory or less can't read images. \
      Text and documents work normally.";
 
 /// Describe an image using the Moondream2 vision captioner.
@@ -72436,6 +72471,13 @@ SpaceX scrubs first launch attempt of its Starship Version 3 rocket.
         let chatml_end = "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n";
         assert!(super::wants_empty_think_block(None, "c:/models/qwen3.5-4b.gguf", chatml_end));
         assert!(!super::wants_empty_think_block(None, "c:/models/minicpm5-2b.gguf", chatml_end));
+        // The engine's own template outranks its name, both ways.
+        let thinks = Some("{{- '<think>\\n' }}");
+        let does_not = Some("{{- '<|im_start|>assistant\\n' }}");
+        assert!(!super::closes_think_block(does_not, "c:/models/qwen3-coder-30b.gguf", chatml_end));
+        assert!(super::closes_think_block(thinks, "c:/models/qwen3.5-4b.gguf", chatml_end));
+        assert!(super::closes_think_block(thinks, "c:/models/minicpm5-2b.gguf", chatml_end));
+        assert!(!super::closes_think_block(thinks, "c:/models/unknown.gguf", "<|turn>model\n"));
         // Never pushed onto a prompt that is not at a ChatML assistant turn.
         assert!(!super::wants_empty_think_block(None, "c:/models/gemma-4-e2b.gguf", "<|turn>model\n"));
     }

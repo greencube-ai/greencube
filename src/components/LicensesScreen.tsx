@@ -16,19 +16,10 @@ interface FontLicense {
   licenseUrl: string;
 }
 
-// Bundled typefaces. The OFL lets us embed, redistribute and sell these, on the
-// condition its notices ship with them — so they belong on this screen exactly
-// like the models do. (The marketing site's display face, General Sans, is NOT
-// here on purpose: its licence permits embedding only in read-only documents,
-// never shipping the files inside an app, so the app uses Geist — the site's own
-// declared fallback. See src/styles/fonts.css.)
+// The bundled typeface. The OFL lets us embed, redistribute and sell it, on the
+// condition its notice ships with it, so it belongs on this screen exactly like
+// the models do.
 const FONTS: FontLicense[] = [
-  {
-    name: "Geist",
-    author: "Vercel",
-    license: "SIL Open Font License 1.1",
-    licenseUrl: "https://github.com/vercel/geist-font/blob/main/LICENSE.txt",
-  },
   {
     name: "Literata",
     author: "The Literata Project Authors (TypeTogether)",
@@ -114,7 +105,7 @@ const MODELS: ModelLicense[] = [
     governance: msg("Provider policy"),
   },
   {
-    name: "Qwen3.5 4B / 9B, Qwen3 14B, Qwen2.5-Coder 32B, Qwen2.5-VL 3B / 7B",
+    name: "Qwen3.5 4B / 9B, Qwen3 14B, Qwen3.6 35B, Qwen3.8 27B, Qwen 4 35B, Qwen3-Coder 30B, Qwen2.5-Coder 32B, Qwen2.5-VL 3B / 7B",
     author: "Alibaba Cloud",
     license: "Apache License 2.0",
     licenseUrl: "https://huggingface.co/Qwen/Qwen3-14B/blob/main/LICENSE",
@@ -128,6 +119,46 @@ const MODELS: ModelLicense[] = [
     licenseUrl: "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B/blob/main/LICENSE",
     modelUrl: "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B",
     governance: msg("Commercial threshold"),
+  },
+  {
+    name: "Inkling 2 Mini",
+    author: "Thinking Machines Lab",
+    license: "Apache License 2.0",
+    licenseUrl: "https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/main/README.md",
+    modelUrl: "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+    governance: msg("GreenCube Direct"),
+  },
+  {
+    name: "Mellum 2",
+    author: "JetBrains",
+    license: "Apache License 2.0",
+    licenseUrl: "https://huggingface.co/JetBrains/Mellum2-12B-A2.5B-Instruct/blob/main/README.md",
+    modelUrl: "https://huggingface.co/JetBrains/Mellum2-12B-A2.5B-Instruct",
+    governance: msg("GreenCube Direct"),
+  },
+  {
+    name: "Ornith 1.5 9B / 35B",
+    author: "Ornith AI",
+    license: "MIT License",
+    licenseUrl: "https://huggingface.co/ornith-ai/Ornith-1.5-9B/blob/main/README.md",
+    modelUrl: "https://huggingface.co/ornith-ai",
+    governance: msg("GreenCube Direct"),
+  },
+  {
+    name: "gpt-oss 20B",
+    author: "OpenAI",
+    license: "Apache License 2.0",
+    licenseUrl: "https://huggingface.co/openai/gpt-oss-20b/blob/main/LICENSE",
+    modelUrl: "https://huggingface.co/openai/gpt-oss-20b",
+    governance: msg("GreenCube Direct"),
+  },
+  {
+    name: "MiniCPM5 2B",
+    author: "OpenBMB",
+    license: "Apache License 2.0",
+    licenseUrl: "https://huggingface.co/openbmb/MiniCPM5-2B/blob/main/README.md",
+    modelUrl: "https://huggingface.co/openbmb/MiniCPM5-2B",
+    governance: msg("GreenCube Direct"),
   },
   {
     name: "Moondream 2",

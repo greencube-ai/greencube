@@ -536,6 +536,141 @@ pub static MODELS: &[ModelEntry] = &[
         vision_action: true,
         mmproj_filename: Some("mmproj-Qwen_Qwen2.5-VL-7B-Instruct-f16.gguf"),
     },
+    // Popular models people can try (22 Dec 2026). See `only_to_try`: kept at the end, so
+    // everything that searches the catalog in order meets the measured engines first.
+    ModelEntry {
+        id: "minicpm5-2b",
+        blurb: "The smallest here. For very light PCs and quick questions.",
+        name: "MiniCPM5 2B (1.6 GB)",
+        display_name: "MiniCPM5 2B",
+        filename: "MiniCPM5-2B-Q4_K_M.gguf",
+        legacy_filenames: &[],
+        repo: "openbmb/MiniCPM5-2B-GGUF",
+        size_bytes: 1_561_318_368,
+        min_ram_gb: 0,
+        min_vram_gb: 4,
+        context_size: 131_072,
+        reasoning_pair_id: None,
+        coding_specialist: false,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
+    ModelEntry {
+        id: "ornith1.5-9b",
+        blurb: "A popular 9B all-rounder. Slower on a laptop.",
+        name: "Ornith 1.5 9B (5.8 GB)",
+        display_name: "Ornith 1.5 9B",
+        filename: "Ornith-1.5-9B-Q4_K_M.gguf",
+        legacy_filenames: &[],
+        repo: "ornith-ai/Ornith-1.5-9B-GGUF",
+        size_bytes: 5_780_090_816,
+        min_ram_gb: 0,
+        min_vram_gb: 8,
+        context_size: 262_144,
+        reasoning_pair_id: None,
+        coding_specialist: false,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
+    ModelEntry {
+        id: "qwen3.8-27b",
+        blurb: "One of the most downloaded models. Best on a 24 GB graphics card, slow without one.",
+        name: "Qwen3.8 27B (16.6 GB)",
+        display_name: "Qwen3.8 27B",
+        filename: "Qwen3.8-27B-UD-Q4_K_M.gguf",
+        legacy_filenames: &[],
+        repo: "unsloth/Qwen3.8-27B-GGUF",
+        size_bytes: 16_564_259_744,
+        min_ram_gb: 26,
+        min_vram_gb: 20,
+        context_size: 262_144,
+        reasoning_pair_id: None,
+        coding_specialist: false,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
+    ModelEntry {
+        id: "qwen3.6-35b-a3b",
+        blurb: "A big model that stays quick, because it only uses a small part of itself for each word.",
+        name: "Qwen3.6 35B-A3B MoE (17.7 GB)",
+        display_name: "Qwen3.6 35B",
+        filename: "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
+        legacy_filenames: &[],
+        repo: "unsloth/Qwen3.6-35B-A3B-GGUF",
+        size_bytes: 17_730_509_792,
+        min_ram_gb: 26,
+        min_vram_gb: 20,
+        context_size: 262_144,
+        reasoning_pair_id: None,
+        coding_specialist: false,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
+    ModelEntry {
+        id: "qwen3-coder-30b-a3b",
+        blurb: "A popular model for writing code. Needs a big graphics card or plenty of memory.",
+        name: "Qwen3-Coder 30B-A3B MoE Instruct (17.7 GB)",
+        display_name: "Qwen3-Coder 30B",
+        filename: "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf",
+        legacy_filenames: &[],
+        repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+        size_bytes: 17_665_334_432,
+        min_ram_gb: 26,
+        min_vram_gb: 20,
+        context_size: 262_144,
+        reasoning_pair_id: None,
+        coding_specialist: true,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
+    ModelEntry {
+        id: "gpt-oss-20b",
+        blurb: "OpenAI's open model. It always thinks a little before it answers.",
+        name: "gpt-oss 20B MoE (12.1 GB)",
+        display_name: "gpt-oss 20B",
+        filename: "gpt-oss-20b-MXFP4.gguf",
+        legacy_filenames: &[],
+        repo: "ggml-org/gpt-oss-20b-GGUF",
+        size_bytes: 12_109_566_624,
+        min_ram_gb: 20,
+        min_vram_gb: 16,
+        context_size: 131_072,
+        reasoning_pair_id: None,
+        coding_specialist: false,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
+    ModelEntry {
+        id: "ornith1.5-35b-a3b",
+        blurb: "The big Ornith. For PCs with a 24 GB graphics card or lots of memory.",
+        name: "Ornith 1.5 35B-A3B MoE (21.7 GB)",
+        display_name: "Ornith 1.5 35B",
+        filename: "Ornith-1.5-35B-Q4_K_M.gguf",
+        legacy_filenames: &[],
+        repo: "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+        size_bytes: 21_713_463_040,
+        min_ram_gb: 34,
+        min_vram_gb: 24,
+        context_size: 262_144,
+        reasoning_pair_id: None,
+        coding_specialist: false,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
 ];
 
 /// Platform-aware models directory.
@@ -592,6 +727,30 @@ pub fn extra_split_parts(model: &ModelEntry) -> &'static [(&'static str, &'stati
     }
 }
 
+/// What happens once `new` is ready to replace `old`: (use the new one, delete the old one).
+/// A model `picked` during the download is the newer wish, so it stays, and its file with it.
+pub fn after_replacing(picked: Option<&str>, old: Option<&str>, new: &str) -> (bool, bool) {
+    match picked {
+        Some(id) if id != new => (false, Some(id) != old),
+        _ => (true, true),
+    }
+}
+
+/// The picture file that goes away with `old` when `new` replaces it: none if `new` or
+/// another installed model reads pictures with the same file.
+pub fn mmproj_only_for(
+    old: &ModelEntry,
+    new: &ModelEntry,
+    is_installed: impl Fn(&ModelEntry) -> bool,
+) -> Option<&'static str> {
+    let file = old.mmproj_filename?;
+    let still_needed = new.mmproj_filename == Some(file)
+        || MODELS
+            .iter()
+            .any(|m| m.id != old.id && m.mmproj_filename == Some(file) && is_installed(m));
+    (!still_needed).then_some(file)
+}
+
 /// Companion MTP speculative decoding helper (local filename, public ungated HF URL, exact bytes).
 /// Auto-downloaded silently alongside Gemma 4 models (R2 CDN first, then public HF fallback)
 /// for +34% to +68% faster writing speed with zero quality loss.
@@ -633,6 +792,23 @@ pub fn is_mixture_of_experts(model: &ModelEntry) -> bool {
     matches!(
         model.id,
         "gemma4-26b-moe" | "inkling2-mini" | "qwen4-35b-a3b" | "lfm2.5-8b-a1b" | "mellum2-12b"
+            | "qwen3.6-35b-a3b" | "qwen3-coder-30b-a3b" | "gpt-oss-20b"
+            | "ornith1.5-35b-a3b"
+    )
+}
+
+/// In the catalog because many people want to try it, not because we measured it: checked to
+/// load and answer, never suggested by the recommender. Measure one before taking it off this list.
+pub fn only_to_try(model: &ModelEntry) -> bool {
+    matches!(
+        model.id,
+        "minicpm5-2b"
+            | "ornith1.5-9b"
+            | "qwen3.8-27b"
+            | "qwen3.6-35b-a3b"
+            | "qwen3-coder-30b-a3b"
+            | "gpt-oss-20b"
+            | "ornith1.5-35b-a3b"
     )
 }
 
@@ -996,7 +1172,7 @@ pub fn recommended_model_for_hw(total_ram_gb: u64, gpu_vram_gb: u64) -> &'static
 
     let mut ram_best_idx = 0usize;
     for (i, model) in MODELS.iter().enumerate() {
-        if model.coding_specialist || model.vision_captioner || model.vision_action {
+        if model.coding_specialist || model.vision_captioner || model.vision_action || only_to_try(model) {
             continue;
         }
         // Never recommend something we cannot deliver: a 4-5 GB VRAM machine
@@ -1014,7 +1190,7 @@ pub fn recommended_model_for_hw(total_ram_gb: u64, gpu_vram_gb: u64) -> &'static
     let vram_best_idx = if gpu_vram_gb > 0 {
         let mut best = 0usize;
         for (i, model) in MODELS.iter().enumerate() {
-            if model.coding_specialist || model.vision_captioner || model.vision_action {
+            if model.coding_specialist || model.vision_captioner || model.vision_action || only_to_try(model) {
                 continue;
             }
             if !model_available_on_cdn(model.id) {
@@ -1582,7 +1758,7 @@ pub struct ModelLegalProfile {
 /// has been deliberately classified and added to the distribution notices.
 pub fn legal_profile(model_id: &str) -> Option<ModelLegalProfile> {
     let profile = match model_id {
-        "phi4-mini" => ModelLegalProfile {
+        "phi4-mini" | "ornith1.5-9b" | "ornith1.5-35b-a3b" => ModelLegalProfile {
             license: "MIT",
             governance: "greencube-direct",
         },
@@ -1599,6 +1775,11 @@ pub fn legal_profile(model_id: &str) -> Option<ModelLegalProfile> {
         | "qwen3-14b"
         | "qwen4-35b-a3b"
         | "qwen25-coder-32b"
+        | "qwen3.8-27b"
+        | "qwen3.6-35b-a3b"
+        | "qwen3-coder-30b-a3b"
+        | "minicpm5-2b"
+        | "gpt-oss-20b"
         | "qwen25-vl-3b-action"
         | "qwen25-vl-7b-action"
         | "gemma4-e2b"
@@ -1829,7 +2010,8 @@ mod tests {
         for model in MODELS {
             let looks_moe = model.id.contains("moe")
                 || model.id.contains("a1b")
-                || model.name.contains("-A");
+                || model.name.contains("-A")
+                || model.name.contains("MoE");
             assert_eq!(
                 looks_moe,
                 is_mixture_of_experts(model),
@@ -2186,6 +2368,53 @@ mod tests {
         assert!(statuses.iter().any(|status| status.id == "gemma4-e4b"));
         assert!(statuses.iter().any(|status| status.id == "qwen3.5-4b"));
         assert!(statuses.iter().any(|status| status.id == "llama3.2-3b"));
+    }
+
+    /// A model added for people to try never becomes anybody's recommendation.
+    #[test]
+    fn a_model_picked_during_a_replacement_stays() {
+        let after = |picked| after_replacing(picked, Some("old"), "new");
+        assert_eq!(after(None), (true, true));
+        assert_eq!(after(Some("new")), (true, true));
+        assert_eq!(after(Some("third")), (false, true));
+        // Back to the one being replaced: its file must still be there.
+        assert_eq!(after(Some("old")), (false, false));
+        // A newer file of the same model: the old file goes either way.
+        assert_eq!(after_replacing(Some("same"), Some("same"), "same"), (true, true));
+        assert_eq!(after_replacing(Some("third"), None, "same"), (false, true));
+    }
+
+    #[test]
+    fn a_picture_file_another_installed_model_needs_is_kept() {
+        let shared = MODELS
+            .iter()
+            .filter_map(|m| m.mmproj_filename)
+            .find(|file| MODELS.iter().filter(|m| m.mmproj_filename == Some(*file)).count() > 1)
+            .expect("two models share a picture file");
+        let both: Vec<_> = MODELS.iter().filter(|m| m.mmproj_filename == Some(shared)).collect();
+        let without = MODELS.iter().find(|m| m.mmproj_filename.is_none()).unwrap();
+        assert_eq!(mmproj_only_for(both[0], without, |m| m.id == both[1].id), None);
+        assert_eq!(mmproj_only_for(both[0], both[1], |_| false), None);
+        // The one being replaced is still installed at that moment and does not count.
+        assert_eq!(mmproj_only_for(both[0], without, |m| m.id == both[0].id), Some(shared));
+        assert_eq!(mmproj_only_for(without, both[0], |_| false), None);
+    }
+
+    #[test]
+    fn a_model_only_to_try_is_never_recommended() {
+        assert!(MODELS.iter().any(only_to_try));
+        for ram in 4..=256u64 {
+            for vram in 0..=96u64 {
+                for pick in [recommended_model_for_hw(ram, vram), recommended_coding_model_for_hw(ram, vram)]
+                    .into_iter()
+                    .chain(cpu_fast_moe_for_hw(ram, vram, 16))
+                {
+                    assert!(!only_to_try(pick), "{} was recommended for {ram} GB + {vram} GB", pick.id);
+                }
+            }
+        }
+        let first = MODELS.iter().position(only_to_try).unwrap();
+        assert!(MODELS[first..].iter().all(only_to_try), "models to try stay at the end of the catalog");
     }
 
     #[test]

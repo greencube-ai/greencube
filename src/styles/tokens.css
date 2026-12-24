@@ -6,12 +6,11 @@
      settled this: forest is now ink (#1A1A1A) and moss is the accent (#7E8A5A),
      both already correct below. A dead token with a wrong value is a trap. */
 
-  /* Type — named after greencube.app's own tokens so the two stay in step.
-     --display is Geist rather than the site's General Sans: see fonts.css, its
-     licence forbids shipping the files inside an app. Geist is the site stack's
-     own declared fallback, so the brand voice is intact. */
-  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --display: "Geist", -apple-system, system-ui, sans-serif;
+  /* Type: one typeface everywhere, Literata. --sans and --display keep their
+     names, because the whole app asks for them. For the alphabets Literata does
+     not have (Arabic, Hindi, Chinese...) text falls back to the system's own. */
+  --sans: "Literata", "Segoe UI", system-ui, sans-serif;
+  --display: var(--sans);
   --serif: "Literata", Georgia, "Times New Roman", serif;
 
   /* Cream — the soul of the surface. Matches the site's --paper exactly. */

@@ -166,7 +166,13 @@ export default function AccountPage() {
       setCodeDraft("");
       if (result.email) void check(result.email);
     } catch (error) {
-      setProblem({ text: t("That code didn't work. Check it and try again."), detail: rawError(error) });
+      const detail = rawError(error);
+      setProblem({
+        text: /fetch|network/i.test(detail ?? "")
+          ? t("Still can't reach us. Check your internet and try again in a moment.")
+          : t("That code didn't work. Check it and try again."),
+        detail,
+      });
     } finally {
       setBusy(false);
     }
@@ -290,18 +296,19 @@ export default function AccountPage() {
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     value={codeDraft}
-                    onChange={(event) => setCodeDraft(event.target.value)}
+                    disabled={busy}
+                    onChange={(event) => setCodeDraft(event.target.value.replace(/\s/g, ""))}
                     onKeyDown={(event) => event.key === "Enter" && void handleVerifyCode()}
                     placeholder="123456"
                     aria-label={t("Code")}
                     className="w-[120px] rounded-[10px] border border-[var(--border)] bg-white px-3 py-2 text-[13px] tracking-[0.2em] text-ink outline-none focus:border-[var(--border-selected)]"
                   />
-                  <Btn kind="main" onClick={() => void handleVerifyCode()} disabled={busy || codeDraft.trim().length < 6}>
+                  <Btn kind="main" onClick={() => void handleVerifyCode()} disabled={busy || codeDraft.length < 6}>
                     {busy ? t("Checking…") : t("Sign in")}
                   </Btn>
                 </div>
                 <div className="mt-2">
-                  <LinkBtn onClick={() => { setStage("email"); setCodeDraft(""); setProblem(null); }}>
+                  <LinkBtn disabled={busy} onClick={() => { setStage("email"); setCodeDraft(""); setProblem(null); }}>
                     {t("Use a different email")}
                   </LinkBtn>
                 </div>
@@ -315,6 +322,7 @@ export default function AccountPage() {
                     type="email"
                     autoComplete="email"
                     value={emailDraft}
+                    disabled={busy}
                     onChange={(event) => setEmailDraft(event.target.value)}
                     onKeyDown={(event) => event.key === "Enter" && void handleSendCode()}
                     placeholder={t("you@example.com")}
@@ -326,7 +334,7 @@ export default function AccountPage() {
                   </Btn>
                 </div>
                 <div className="mt-2">
-                  <LinkBtn onClick={() => { setStage("idle"); setProblem(null); }}>{t("Back")}</LinkBtn>
+                  <LinkBtn disabled={busy} onClick={() => { setStage("idle"); setProblem(null); }}>{t("Back")}</LinkBtn>
                 </div>
               </>
             ) : (
