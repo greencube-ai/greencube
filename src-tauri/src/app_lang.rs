@@ -108,8 +108,9 @@ const ENGLISH_EVERYDAY: &[&str] = &[
 /// Catalan nouns in "-ció" ("la informació"), told from Spanish past tenses, which end the same
 /// ("nació", "creció"). Some endings are never or hardly ever a Spanish verb; the rest count
 /// where a noun stands. Spanish puts "la" before a verb too ("la conoció").
-fn catalan_noun(before: Option<&str>, word: &str) -> bool {
-    if ["cions", "cció", "pció", "tució", "bució", "cució"].iter().any(|e| word.ends_with(e)) || (word.ends_with("ació") && word.chars().count() > 7) {
+/// `surely_not_spanish`: the app is in Catalan and nothing in the message is only Spanish.
+fn catalan_noun(before: Option<&str>, word: &str, surely_not_spanish: bool) -> bool {
+    if ["cions", "cció", "pció", "tució", "bució", "cució"].iter().any(|e| word.ends_with(e)) || (word.ends_with("ació") && word.chars().count() > 7 && !matches!(word, "desgració" | "congració" | "complació")) {
         return true;
     }
     if !word.ends_with("ció") {
@@ -119,6 +120,7 @@ fn catalan_noun(before: Option<&str>, word: &str) -> bool {
         return true;
     }
     match before {
+        Some("la" | "nostra" | "vostra") if surely_not_spanish && !word.ends_with("eció") && !word.ends_with("oció") => true,
         Some("la") => word.ends_with("ació") || word.ends_with("ució"),
         Some(w) => matches!(w, "l" | "d" | "una" | "d'una" | "de" | "en" | "sobre" | "sense" | "cada" | "bona" | "gran" | "nova") || MARKS.iter().any(|(lang, list)| *lang == Lang::Ca && list.contains(&w)),
         None => false,
@@ -133,6 +135,10 @@ pub fn of(message: &str) -> Lang {
 fn of_in(message: &str, ui: Option<Lang>) -> Lang {
     let lower = crate::text_safe::lower(&message);
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-' && c != '·').filter(|w| !w.is_empty()).collect();
+    let score = |list: &[&str]| words.iter().filter(|w| list.contains(w)).count();
+    let only_spanish_words = score(&["los", "las", "por", "para", "con", "pero", "está", "también", "hay", "muy", "sus", "cuando", "donde", "como", "y", "cuándo", "dónde", "cómo", "quién", "qué", "cuál"]);
+    let catalan_app = ui == Some(Lang::Ca);
+    let surely_not_spanish = catalan_app && only_spanish_words == 0 && !lower.contains(['ñ', '¿', '¡']);
     // Word endings only one language has: "presentació", "motivació" (Catalan; Spanish
     // writes -ción), "apresentação" (Portuguese). A French "fais-moi une présentation de 6
     // diapos sur la photosynthèse" was answered in Spanish (blind conversations, 11-11).
@@ -141,7 +147,7 @@ fn of_in(message: &str, ui: Option<Lang>) -> Lang {
             .iter()
             .enumerate()
             .filter(|(i, w)| match lang {
-                Lang::Ca => catalan_noun(i.checked_sub(1).map(|before| words[before]), w),
+                Lang::Ca => catalan_noun(i.checked_sub(1).map(|before| words[before]), w, surely_not_spanish),
                 // Typed without accents too: "faz slides sobre a revolucao industrial" read
                 // English Wikipedia and got the Carnation Revolution (meaning set, 16 Nov).
                 // Long words only: "cacao" is Spanish and English.
@@ -171,7 +177,6 @@ fn of_in(message: &str, ui: Option<Lang>) -> Lang {
         })
         .count();
     let catalan_past = catalan_past + words.iter().filter(|w| ["-ho", "-li", "-hi", "-ne", "-me'n", "-te'n", "-se'n", "-nos-en"].iter().any(|e| w.ends_with(e) && w.chars().count() > 5)).count();
-    let score = |list: &[&str]| words.iter().filter(|w| list.contains(w)).count();
     let best = MARKS
         .iter()
         .map(|(lang, list)| (*lang, score(list) + 2 * ending(*lang) + if *lang == Lang::Fr { french_endings } else { 0 } + if *lang == Lang::Ca { catalan_past } else { 0 }))
@@ -179,12 +184,12 @@ fn of_in(message: &str, ui: Option<Lang>) -> Lang {
     let spanish = crate::commands::reads_as_spanish(message);
     // A long text has a few marks of every language: a Spanish contract read as Italian,
     // then French (robot, 14 Nov). Read as Spanish, another language must beat Spanish's
-    // own words. Catalan shares many of them, so it must beat only those it never writes.
+    // own words. Catalan shares many of them, so it must beat only those it never writes;
+    // in a Catalan app not even those, or a pasted Spanish text decides over the request.
     let spanish_words = score(&["el", "los", "las", "del", "que", "por", "para", "con", "pero", "está", "también", "son", "hay", "muy", "sus", "este", "esta", "cuando", "donde", "como", "una"]);
-    let only_spanish_words = score(&["los", "las", "por", "para", "con", "pero", "está", "también", "hay", "muy", "sus", "cuando", "donde", "como", "y", "cuándo", "dónde", "cómo", "quién", "qué", "cuál"]);
     match best {
         // Two marks, or one with a letter only that language uses.
-        Some((lang, s)) if s >= 2 && !(spanish && s <= if lang == Lang::Ca { only_spanish_words } else { spanish_words }) && !(spanish && lang == Lang::It && s < 3) => lang,
+        Some((lang, s)) if s >= 2 && !(spanish && s <= match lang { Lang::Ca if catalan_app => 0, Lang::Ca => only_spanish_words, _ => spanish_words }) && !(spanish && lang == Lang::It && s < 3) => lang,
         Some((Lang::Ca, 1)) if lower.contains("ç") || lower.contains("l·l") || lower.contains("à") => Lang::Ca,
         Some((Lang::Pt, 1)) if lower.contains("ã") || lower.contains("õ") => Lang::Pt,
         _ if spanish => Lang::Es,
@@ -866,6 +871,10 @@ mod tests {
         ] {
             assert_eq!(of_in(catalan, None), Lang::Ca, "{catalan}");
         }
+        for catalan in ["la posició de cada peça", "escriu aquest text més curt: Los pedidos salen por la mañana y llegan muy tarde."] {
+            assert_eq!(of_in(catalan, Some(Lang::Ca)), Lang::Ca, "{catalan}");
+        }
+        assert_eq!(of_in("¿Quién la conoció?", Some(Lang::Ca)), Lang::Es);
     }
 
     #[test]
