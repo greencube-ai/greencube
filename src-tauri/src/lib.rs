@@ -110,6 +110,7 @@ pub mod capture {
 }
 
 pub mod commands;
+mod connections;
 pub mod db;
 pub mod first_run;
 pub mod hardware;

@@ -1,6 +1,7 @@
 use crate::llm_text::ModelText;
 use std::cell::Cell;
 use crate::no_window::NoConsoleWindow;
+use crate::connections::*;
 use crate::web_search::*;
 use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
@@ -24,60 +25,6 @@ const OPERATOR_BROWSER_AUTOMATION: &str = "browser-automation";
 const OPERATOR_OUTBOUND_ACTIONS: &str = "outbound-actions";
 const OPERATOR_DESTRUCTIVE_ACTIONS: &str = "destructive-actions";
 const OPERATOR_GENERAL_DESKTOP: &str = "general-desktop";
-const GOOGLE_CLIENT_ID_SETTING: &str = "google.client_id";
-const GOOGLE_CLIENT_SECRET_SETTING: &str = "google.client_secret";
-const GOOGLE_ACCESS_TOKEN_SETTING: &str = "google.access_token";
-const GOOGLE_REFRESH_TOKEN_SETTING: &str = "google.refresh_token";
-const GOOGLE_GRANTED_SCOPES_SETTING: &str = "google.granted_scopes";
-const GOOGLE_ACCESS_TOKEN_EXPIRES_AT_SETTING: &str = "google.access_token_expires_at";
-const GOOGLE_ACCOUNT_EMAIL_SETTING: &str = "google.account_email";
-const GOOGLE_PLACES_API_KEY_SETTING: &str = "google.places_api_key";
-const GOOGLE_CONNECTED_AT_SETTING: &str = "google.connected_at";
-const GOOGLE_LAST_TOKEN_REFRESHED_AT_SETTING: &str = "google.last_token_refreshed_at";
-const MICROSOFT_365_TENANT_ID_SETTING: &str = "microsoft365.tenant_id";
-const MICROSOFT_365_CLIENT_ID_SETTING: &str = "microsoft365.client_id";
-const MICROSOFT_365_CLIENT_SECRET_SETTING: &str = "microsoft365.client_secret";
-const MICROSOFT_365_ACCESS_TOKEN_SETTING: &str = "microsoft365.access_token";
-const MICROSOFT_365_REFRESH_TOKEN_SETTING: &str = "microsoft365.refresh_token";
-const MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING: &str = "microsoft365.access_token_expires_at";
-const MICROSOFT_365_ACCOUNT_EMAIL_SETTING: &str = "microsoft365.account_email";
-const MICROSOFT_365_CONNECTED_AT_SETTING: &str = "microsoft365.connected_at";
-const MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING: &str = "microsoft365.last_token_refreshed_at";
-const GITHUB_CLIENT_ID_SETTING: &str = "github.client_id";
-const GITHUB_CLIENT_SECRET_SETTING: &str = "github.client_secret";
-const GITHUB_ACCESS_TOKEN_SETTING: &str = "github.access_token";
-const GITHUB_ACCOUNT_LOGIN_SETTING: &str = "github.account_login";
-const GITHUB_CONNECTED_AT_SETTING: &str = "github.connected_at";
-const NOTION_CLIENT_ID_SETTING: &str = "notion.client_id";
-const NOTION_CLIENT_SECRET_SETTING: &str = "notion.client_secret";
-const NOTION_ACCESS_TOKEN_SETTING: &str = "notion.access_token";
-const NOTION_REFRESH_TOKEN_SETTING: &str = "notion.refresh_token";
-const NOTION_WORKSPACE_NAME_SETTING: &str = "notion.workspace_name";
-const NOTION_WORKSPACE_ID_SETTING: &str = "notion.workspace_id";
-const NOTION_ACCOUNT_NAME_SETTING: &str = "notion.account_name";
-const NOTION_CONNECTED_AT_SETTING: &str = "notion.connected_at";
-const NOTION_LAST_TOKEN_REFRESHED_AT_SETTING: &str = "notion.last_token_refreshed_at";
-const DROPBOX_CLIENT_ID_SETTING: &str = "dropbox.client_id";
-const DROPBOX_CLIENT_SECRET_SETTING: &str = "dropbox.client_secret";
-const DROPBOX_ACCESS_TOKEN_SETTING: &str = "dropbox.access_token";
-const DROPBOX_REFRESH_TOKEN_SETTING: &str = "dropbox.refresh_token";
-const DROPBOX_ACCOUNT_EMAIL_SETTING: &str = "dropbox.account_email";
-const DROPBOX_ACCOUNT_NAME_SETTING: &str = "dropbox.account_name";
-const DROPBOX_CONNECTED_AT_SETTING: &str = "dropbox.connected_at";
-const DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING: &str = "dropbox.last_token_refreshed_at";
-const SLACK_CLIENT_ID_SETTING: &str = "slack.client_id";
-const SLACK_CLIENT_SECRET_SETTING: &str = "slack.client_secret";
-const SLACK_SIGNING_SECRET_SETTING: &str = "slack.signing_secret";
-const SLACK_BOT_TOKEN_SETTING: &str = "slack.bot_token";
-const SLACK_WORKSPACE_NAME_SETTING: &str = "slack.workspace_name";
-const SLACK_TEAM_ID_SETTING: &str = "slack.team_id";
-const SLACK_CONNECTED_AT_SETTING: &str = "slack.connected_at";
-const APPLE_ID_SETTING: &str = "apple.apple_id";
-const APPLE_APP_SPECIFIC_PASSWORD_SETTING: &str = "apple.app_specific_password";
-const APPLE_ACCOUNT_EMAIL_SETTING: &str = "apple.account_email";
-const APPLE_CONNECTED_AT_SETTING: &str = "apple.connected_at";
-const APPLE_PROTOCOL_VALIDATION_SETTING: &str = "apple.protocol_validation";
-const APPLE_PROTOCOL_VALIDATION_VERSION: &str = "caldav+carddav+imap:v1";
 const DIRECT_MODE_SETTING: &str = "privacy.direct_mode";
 const DIRECT_MODE_MATURE_SETTING: &str = "privacy.direct_mode_mature";
 const DIRECT_MODE_AGE_CONFIRMED_SETTING: &str = "privacy.direct_mode_age_confirmed";
@@ -20968,119 +20915,6 @@ pub struct LiveSearchEvalSummary {
     pub cases: Vec<LiveSearchEvalCaseResult>,
 }
 
-#[derive(Serialize)]
-pub struct GoogleWorkspaceStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub access_token_configured: bool,
-    pub refresh_token_configured: bool,
-    pub access_token_expires_at: Option<i64>,
-    pub account_email: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub last_token_refresh_at: Option<i64>,
-    pub gmail_ready: bool,
-    pub calendar_ready: bool,
-    pub places_api_key_configured: bool,
-    pub places_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct Microsoft365Status {
-    pub tenant_id_configured: bool,
-    pub client_id_configured: bool,
-    pub access_token_configured: bool,
-    pub refresh_token_configured: bool,
-    pub access_token_expires_at: Option<i64>,
-    pub account_email: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub last_token_refresh_at: Option<i64>,
-    pub mail_ready: bool,
-    pub calendar_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct GitHubStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub access_token_configured: bool,
-    pub account_login: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub repo_ready: bool,
-    pub issue_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct NotionStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub access_token_configured: bool,
-    pub refresh_token_configured: bool,
-    pub workspace_name: Option<String>,
-    pub workspace_id: Option<String>,
-    pub account_name: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub last_token_refresh_at: Option<i64>,
-    pub search_ready: bool,
-    pub page_create_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct DropboxStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub access_token_configured: bool,
-    pub refresh_token_configured: bool,
-    pub account_email: Option<String>,
-    pub account_name: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub last_token_refresh_at: Option<i64>,
-    pub file_list_ready: bool,
-    pub upload_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct SlackStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub signing_secret_configured: bool,
-    pub bot_token_configured: bool,
-    pub workspace_name: Option<String>,
-    pub team_id: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub message_ready: bool,
-    pub channel_lookup_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct AppleICloudStatus {
-    pub apple_id_configured: bool,
-    pub app_specific_password_configured: bool,
-    pub native_macos_available: bool,
-    pub requires_app_specific_password: bool,
-    pub account_email: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub mail_ready: bool,
-    pub mail_send_ready: bool,
-    pub calendar_ready: bool,
-    pub contacts_ready: bool,
-    pub reminders_ready: bool,
-    pub drive_ready: bool,
-}
-
 #[derive(Deserialize)]
 pub struct GoogleWorkspaceConfigInput {
     pub client_id: Option<String>,
@@ -21096,33 +20930,6 @@ pub struct GoogleWorkspaceConfigInput {
 pub struct GoogleWorkspaceDisconnectResult {
     pub disconnected: bool,
     pub status: GoogleWorkspaceStatus,
-}
-
-#[derive(Serialize, Clone)]
-pub struct AppIntegrationSetupField {
-    pub key: String,
-    pub label: String,
-    pub required: bool,
-    pub secret: bool,
-    pub placeholder: String,
-}
-
-#[derive(Serialize, Clone)]
-pub struct AppIntegrationStatus {
-    pub id: String,
-    pub title: String,
-    pub category: String,
-    pub status: String,
-    pub auth_kind: String,
-    pub summary: String,
-    pub detail: String,
-    pub connected_account: Option<String>,
-    pub remembered_on_device: bool,
-    pub requires_owner_setup: bool,
-    pub owner_setup_complete: bool,
-    pub user_sign_in_required: bool,
-    pub owner_setup_fields: Vec<AppIntegrationSetupField>,
-    pub supported_actions: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -21472,86 +21279,6 @@ pub struct RestaurantOutreachLead {
     pub email: Option<String>,
     pub source_url: Option<String>,
     pub status: String,
-}
-
-#[derive(Clone, Default)]
-struct GoogleWorkspaceCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    access_token_expires_at: Option<i64>,
-    account_email: Option<String>,
-    places_api_key: Option<String>,
-    connected_at: Option<i64>,
-    last_token_refresh_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct Microsoft365Credentials {
-    tenant_id: Option<String>,
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    access_token_expires_at: Option<i64>,
-    account_email: Option<String>,
-    connected_at: Option<i64>,
-    last_token_refresh_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct GitHubCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    account_login: Option<String>,
-    connected_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct NotionCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    workspace_name: Option<String>,
-    workspace_id: Option<String>,
-    account_name: Option<String>,
-    connected_at: Option<i64>,
-    last_token_refresh_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct DropboxCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    account_email: Option<String>,
-    account_name: Option<String>,
-    connected_at: Option<i64>,
-    last_token_refresh_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct SlackCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    signing_secret: Option<String>,
-    bot_token: Option<String>,
-    workspace_name: Option<String>,
-    team_id: Option<String>,
-    connected_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct AppleICloudCredentials {
-    apple_id: Option<String>,
-    app_specific_password: Option<String>,
-    account_email: Option<String>,
-    connected_at: Option<i64>,
-    protocols_validated: bool,
 }
 
 #[derive(Clone)]
@@ -22282,294 +22009,6 @@ fn rank_and_diversify_search_results(
     selected
 }
 
-fn configured_nonempty_env(keys: &[&str]) -> Option<String> {
-    keys.iter()
-        .find_map(|key| std::env::var(key).ok())
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-fn configured_nonempty_embedded(value: Option<&'static str>) -> Option<String> {
-    value
-        .map(|raw| raw.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-#[cfg(debug_assertions)]
-fn configured_local_integration_value(key: &str) -> Option<String> {
-    let manifest_path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("google_workspace.config.json");
-    let contents = std::fs::read_to_string(manifest_path).ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&contents).ok()?;
-    parsed
-        .get(key)
-        .and_then(|value| value.as_str())
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-#[cfg(not(debug_assertions))]
-fn configured_local_integration_value(_key: &str) -> Option<String> {
-    // Release builds must never reach back into the build machine's ignored
-    // owner configuration. Production credentials belong in user settings or
-    // a server-side OAuth/token broker, not beside the source tree.
-    None
-}
-
-fn embedded_google_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GOOGLE_CLIENT_ID"))
-}
-
-fn embedded_google_places_api_key() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GOOGLE_PLACES_API_KEY"))
-}
-
-fn configured_google_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID"])
-        .or_else(embedded_google_client_id)
-        .or_else(|| configured_local_integration_value("client_id"))
-        .or_else(|| configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GMAIL_CLIENT_ID")))
-}
-
-fn configured_google_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET"])
-        // The "Desktop app" client built into the installer, with the client ID above (build.rs).
-        .or_else(|| configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GMAIL_CLIENT_SECRET")))
-        .or_else(|| configured_local_integration_value("client_secret"))
-}
-
-/// Google's sign-in can be offered: a client is built in or set.
-pub(crate) fn google_sign_in_available() -> bool {
-    configured_google_client_id().is_some()
-}
-
-fn configured_google_places_api_key() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_GOOGLE_PLACES_API_KEY",
-        "GOOGLE_PLACES_API_KEY",
-        "GREENCUBE_GOOGLE_MAPS_API_KEY",
-        "GOOGLE_MAPS_API_KEY",
-    ])
-    .or_else(embedded_google_places_api_key)
-    .or_else(|| configured_local_integration_value("places_api_key"))
-}
-
-fn configured_google_access_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_ACCESS_TOKEN", "GOOGLE_ACCESS_TOKEN"])
-}
-
-fn configured_google_refresh_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_REFRESH_TOKEN", "GOOGLE_REFRESH_TOKEN"])
-}
-
-fn configured_google_account_email() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_ACCOUNT_EMAIL", "GOOGLE_ACCOUNT_EMAIL"])
-}
-
-fn configured_google_access_token_expires_at() -> Option<i64> {
-    configured_nonempty_env(&[
-        "GREENCUBE_GOOGLE_ACCESS_TOKEN_EXPIRES_AT",
-        "GOOGLE_ACCESS_TOKEN_EXPIRES_AT",
-    ])
-    .and_then(|value| value.parse::<i64>().ok())
-}
-
-fn embedded_microsoft_365_tenant_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_MICROSOFT_365_TENANT_ID"))
-}
-
-fn embedded_microsoft_365_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_MICROSOFT_365_CLIENT_ID"))
-}
-
-fn embedded_github_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GITHUB_CLIENT_ID"))
-}
-
-fn embedded_notion_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_NOTION_CLIENT_ID"))
-}
-
-fn embedded_dropbox_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_DROPBOX_CLIENT_ID"))
-}
-
-fn embedded_slack_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_SLACK_CLIENT_ID"))
-}
-
-fn configured_microsoft_365_tenant_id() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_TENANT_ID",
-        "MICROSOFT_365_TENANT_ID",
-        "GREENCUBE_MICROSOFT_TENANT_ID",
-        "MICROSOFT_TENANT_ID",
-    ])
-    .or_else(embedded_microsoft_365_tenant_id)
-    .or_else(|| configured_local_integration_value("microsoft_365_tenant_id"))
-    .or_else(|| Some("common".to_string()))
-}
-
-fn configured_microsoft_365_client_id() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_CLIENT_ID",
-        "MICROSOFT_365_CLIENT_ID",
-        "GREENCUBE_MICROSOFT_CLIENT_ID",
-        "MICROSOFT_CLIENT_ID",
-    ])
-    .or_else(embedded_microsoft_365_client_id)
-    .or_else(|| configured_local_integration_value("microsoft_365_client_id"))
-}
-
-fn configured_microsoft_365_client_secret() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_CLIENT_SECRET",
-        "MICROSOFT_365_CLIENT_SECRET",
-        "GREENCUBE_MICROSOFT_CLIENT_SECRET",
-        "MICROSOFT_CLIENT_SECRET",
-    ])
-    .or_else(|| configured_local_integration_value("microsoft_365_client_secret"))
-}
-
-fn configured_microsoft_365_access_token() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_ACCESS_TOKEN",
-        "MICROSOFT_365_ACCESS_TOKEN",
-    ])
-}
-
-fn configured_microsoft_365_refresh_token() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_REFRESH_TOKEN",
-        "MICROSOFT_365_REFRESH_TOKEN",
-    ])
-}
-
-fn configured_microsoft_365_account_email() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_ACCOUNT_EMAIL",
-        "MICROSOFT_365_ACCOUNT_EMAIL",
-    ])
-}
-
-fn configured_microsoft_365_access_token_expires_at() -> Option<i64> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT",
-        "MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT",
-    ])
-    .and_then(|value| value.parse::<i64>().ok())
-}
-
-fn configured_github_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GITHUB_CLIENT_ID", "GITHUB_CLIENT_ID"])
-        .or_else(embedded_github_client_id)
-        .or_else(|| configured_local_integration_value("github_client_id"))
-}
-
-fn configured_github_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GITHUB_CLIENT_SECRET", "GITHUB_CLIENT_SECRET"])
-        .or_else(|| configured_local_integration_value("github_client_secret"))
-}
-
-fn configured_github_access_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GITHUB_ACCESS_TOKEN", "GITHUB_ACCESS_TOKEN"])
-}
-
-fn configured_github_account_login() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GITHUB_ACCOUNT_LOGIN", "GITHUB_ACCOUNT_LOGIN"])
-}
-
-fn configured_notion_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_CLIENT_ID", "NOTION_CLIENT_ID"])
-        .or_else(embedded_notion_client_id)
-        .or_else(|| configured_local_integration_value("notion_client_id"))
-}
-
-fn configured_notion_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_CLIENT_SECRET", "NOTION_CLIENT_SECRET"])
-        .or_else(|| configured_local_integration_value("notion_client_secret"))
-}
-
-fn configured_notion_access_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_ACCESS_TOKEN", "NOTION_ACCESS_TOKEN"])
-}
-
-fn configured_notion_refresh_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_REFRESH_TOKEN", "NOTION_REFRESH_TOKEN"])
-}
-
-fn configured_notion_workspace_name() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_WORKSPACE_NAME", "NOTION_WORKSPACE_NAME"])
-}
-
-fn configured_notion_workspace_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_WORKSPACE_ID", "NOTION_WORKSPACE_ID"])
-}
-
-fn configured_notion_account_name() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_ACCOUNT_NAME", "NOTION_ACCOUNT_NAME"])
-}
-
-fn configured_dropbox_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_CLIENT_ID", "DROPBOX_CLIENT_ID"])
-        .or_else(embedded_dropbox_client_id)
-        .or_else(|| configured_local_integration_value("dropbox_client_id"))
-}
-
-fn configured_dropbox_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_CLIENT_SECRET", "DROPBOX_CLIENT_SECRET"])
-        .or_else(|| configured_local_integration_value("dropbox_client_secret"))
-}
-
-fn configured_dropbox_access_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_ACCESS_TOKEN", "DROPBOX_ACCESS_TOKEN"])
-}
-
-fn configured_dropbox_refresh_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_REFRESH_TOKEN", "DROPBOX_REFRESH_TOKEN"])
-}
-
-fn configured_dropbox_account_email() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_ACCOUNT_EMAIL", "DROPBOX_ACCOUNT_EMAIL"])
-}
-
-fn configured_dropbox_account_name() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_ACCOUNT_NAME", "DROPBOX_ACCOUNT_NAME"])
-}
-
-fn configured_slack_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SLACK_CLIENT_ID", "SLACK_CLIENT_ID"])
-        .or_else(embedded_slack_client_id)
-        .or_else(|| configured_local_integration_value("slack_client_id"))
-}
-
-fn configured_slack_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SLACK_CLIENT_SECRET", "SLACK_CLIENT_SECRET"])
-        .or_else(|| configured_local_integration_value("slack_client_secret"))
-}
-
-fn configured_slack_signing_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SLACK_SIGNING_SECRET", "SLACK_SIGNING_SECRET"])
-        .or_else(|| configured_local_integration_value("slack_signing_secret"))
-}
-
-fn configured_slack_bot_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SLACK_BOT_TOKEN", "SLACK_BOT_TOKEN"])
-        .or_else(|| configured_local_integration_value("slack_bot_token"))
-}
-
-fn load_nonempty_setting(db: &db::Db, key: &str) -> Option<String> {
-    db.get_app_setting_value(key)
-        .ok()
-        .flatten()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-fn load_i64_setting(db: &db::Db, key: &str) -> Option<i64> {
-    load_nonempty_setting(db, key).and_then(|value| value.parse::<i64>().ok())
-}
-
 fn resolve_refresh_token(
     existing_refresh_token: Option<String>,
     token_exchange_refresh_token: Option<String>,
@@ -22577,13 +22016,6 @@ fn resolve_refresh_token(
     token_exchange_refresh_token
         .filter(|value| !value.trim().is_empty())
         .or(existing_refresh_token.filter(|value| !value.trim().is_empty()))
-}
-
-/// A Google token as saved: sealed with Windows' per-user protection (`secret_store`). One
-/// saved before that was plain text and still reads.
-fn load_google_token(db: &db::Db, key: &str) -> Option<String> {
-    let saved = load_nonempty_setting(db, key)?;
-    Some(crate::secret_store::reveal(&saved).unwrap_or(saved))
 }
 
 /// A Google token, sealed before it is saved.
@@ -22598,457 +22030,6 @@ fn persist_google_token(db: &db::Db, key: &str, value: Option<&str>) -> Result<(
         }
         None => persist_optional_setting(db, key, value),
     }
-}
-
-fn load_google_workspace_credentials_from_db(db: &db::Db) -> GoogleWorkspaceCredentials {
-    GoogleWorkspaceCredentials {
-        client_id: load_nonempty_setting(db, GOOGLE_CLIENT_ID_SETTING)
-            .or_else(configured_google_client_id),
-        client_secret: load_nonempty_setting(db, GOOGLE_CLIENT_SECRET_SETTING)
-            .or_else(configured_google_client_secret),
-        access_token: load_google_token(db, GOOGLE_ACCESS_TOKEN_SETTING)
-            .or_else(configured_google_access_token),
-        refresh_token: load_google_token(db, GOOGLE_REFRESH_TOKEN_SETTING)
-            .or_else(configured_google_refresh_token),
-        access_token_expires_at: load_i64_setting(db, GOOGLE_ACCESS_TOKEN_EXPIRES_AT_SETTING)
-            .or_else(configured_google_access_token_expires_at),
-        account_email: load_nonempty_setting(db, GOOGLE_ACCOUNT_EMAIL_SETTING)
-            .or_else(configured_google_account_email),
-        places_api_key: load_nonempty_setting(db, GOOGLE_PLACES_API_KEY_SETTING)
-            .or_else(configured_google_places_api_key),
-        connected_at: load_i64_setting(db, GOOGLE_CONNECTED_AT_SETTING),
-        last_token_refresh_at: load_i64_setting(db, GOOGLE_LAST_TOKEN_REFRESHED_AT_SETTING),
-    }
-}
-
-fn load_google_workspace_credentials(
-    db_arc: &Arc<Mutex<db::Db>>,
-) -> Result<GoogleWorkspaceCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_google_workspace_credentials_from_db(&db))
-}
-
-fn load_microsoft_365_credentials_from_db(db: &db::Db) -> Microsoft365Credentials {
-    Microsoft365Credentials {
-        tenant_id: load_nonempty_setting(db, MICROSOFT_365_TENANT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("microsoft-365", "tenant_id"),
-                )
-            })
-            .or_else(configured_microsoft_365_tenant_id),
-        client_id: load_nonempty_setting(db, MICROSOFT_365_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("microsoft-365", "client_id"),
-                )
-            })
-            .or_else(configured_microsoft_365_client_id),
-        client_secret: load_nonempty_setting(db, MICROSOFT_365_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("microsoft-365", "client_secret"),
-                )
-            })
-            .or_else(configured_microsoft_365_client_secret),
-        access_token: load_nonempty_setting(db, MICROSOFT_365_ACCESS_TOKEN_SETTING)
-            .or_else(configured_microsoft_365_access_token),
-        refresh_token: load_nonempty_setting(db, MICROSOFT_365_REFRESH_TOKEN_SETTING)
-            .or_else(configured_microsoft_365_refresh_token),
-        access_token_expires_at: load_i64_setting(
-            db,
-            MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING,
-        )
-        .or_else(configured_microsoft_365_access_token_expires_at),
-        account_email: load_nonempty_setting(db, MICROSOFT_365_ACCOUNT_EMAIL_SETTING)
-            .or_else(configured_microsoft_365_account_email),
-        connected_at: load_i64_setting(db, MICROSOFT_365_CONNECTED_AT_SETTING),
-        last_token_refresh_at: load_i64_setting(db, MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING),
-    }
-}
-
-fn load_microsoft_365_credentials(
-    db_arc: &Arc<Mutex<db::Db>>,
-) -> Result<Microsoft365Credentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_microsoft_365_credentials_from_db(&db))
-}
-
-fn load_github_credentials_from_db(db: &db::Db) -> GitHubCredentials {
-    GitHubCredentials {
-        client_id: load_nonempty_setting(db, GITHUB_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("github", "client_id"))
-            })
-            .or_else(configured_github_client_id),
-        client_secret: load_nonempty_setting(db, GITHUB_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("github", "client_secret"),
-                )
-            })
-            .or_else(configured_github_client_secret),
-        access_token: load_nonempty_setting(db, GITHUB_ACCESS_TOKEN_SETTING)
-            .or_else(configured_github_access_token),
-        account_login: load_nonempty_setting(db, GITHUB_ACCOUNT_LOGIN_SETTING)
-            .or_else(configured_github_account_login),
-        connected_at: load_i64_setting(db, GITHUB_CONNECTED_AT_SETTING),
-    }
-}
-
-fn load_github_credentials(db_arc: &Arc<Mutex<db::Db>>) -> Result<GitHubCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_github_credentials_from_db(&db))
-}
-
-fn load_notion_credentials_from_db(db: &db::Db) -> NotionCredentials {
-    NotionCredentials {
-        client_id: load_nonempty_setting(db, NOTION_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("notion", "client_id"))
-            })
-            .or_else(configured_notion_client_id),
-        client_secret: load_nonempty_setting(db, NOTION_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("notion", "client_secret"),
-                )
-            })
-            .or_else(configured_notion_client_secret),
-        access_token: load_nonempty_setting(db, NOTION_ACCESS_TOKEN_SETTING)
-            .or_else(configured_notion_access_token),
-        refresh_token: load_nonempty_setting(db, NOTION_REFRESH_TOKEN_SETTING)
-            .or_else(configured_notion_refresh_token),
-        workspace_name: load_nonempty_setting(db, NOTION_WORKSPACE_NAME_SETTING)
-            .or_else(configured_notion_workspace_name),
-        workspace_id: load_nonempty_setting(db, NOTION_WORKSPACE_ID_SETTING)
-            .or_else(configured_notion_workspace_id),
-        account_name: load_nonempty_setting(db, NOTION_ACCOUNT_NAME_SETTING)
-            .or_else(configured_notion_account_name),
-        connected_at: load_i64_setting(db, NOTION_CONNECTED_AT_SETTING),
-        last_token_refresh_at: load_i64_setting(db, NOTION_LAST_TOKEN_REFRESHED_AT_SETTING),
-    }
-}
-
-fn load_notion_credentials(db_arc: &Arc<Mutex<db::Db>>) -> Result<NotionCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_notion_credentials_from_db(&db))
-}
-
-fn load_dropbox_credentials_from_db(db: &db::Db) -> DropboxCredentials {
-    DropboxCredentials {
-        client_id: load_nonempty_setting(db, DROPBOX_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("dropbox", "client_id"))
-            })
-            .or_else(configured_dropbox_client_id),
-        client_secret: load_nonempty_setting(db, DROPBOX_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("dropbox", "client_secret"),
-                )
-            })
-            .or_else(configured_dropbox_client_secret),
-        access_token: load_nonempty_setting(db, DROPBOX_ACCESS_TOKEN_SETTING)
-            .or_else(configured_dropbox_access_token),
-        refresh_token: load_nonempty_setting(db, DROPBOX_REFRESH_TOKEN_SETTING)
-            .or_else(configured_dropbox_refresh_token),
-        account_email: load_nonempty_setting(db, DROPBOX_ACCOUNT_EMAIL_SETTING)
-            .or_else(configured_dropbox_account_email),
-        account_name: load_nonempty_setting(db, DROPBOX_ACCOUNT_NAME_SETTING)
-            .or_else(configured_dropbox_account_name),
-        connected_at: load_i64_setting(db, DROPBOX_CONNECTED_AT_SETTING),
-        last_token_refresh_at: load_i64_setting(db, DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING),
-    }
-}
-
-fn load_dropbox_credentials(db_arc: &Arc<Mutex<db::Db>>) -> Result<DropboxCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_dropbox_credentials_from_db(&db))
-}
-
-fn load_slack_credentials_from_db(db: &db::Db) -> SlackCredentials {
-    SlackCredentials {
-        client_id: load_nonempty_setting(db, SLACK_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("slack", "client_id"))
-            })
-            .or_else(configured_slack_client_id),
-        client_secret: load_nonempty_setting(db, SLACK_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("slack", "client_secret"))
-            })
-            .or_else(configured_slack_client_secret),
-        signing_secret: load_nonempty_setting(db, SLACK_SIGNING_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("slack", "signing_secret"),
-                )
-            })
-            .or_else(configured_slack_signing_secret),
-        bot_token: load_nonempty_setting(db, SLACK_BOT_TOKEN_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("slack", "bot_token"))
-            })
-            .or_else(configured_slack_bot_token),
-        workspace_name: load_nonempty_setting(db, SLACK_WORKSPACE_NAME_SETTING),
-        team_id: load_nonempty_setting(db, SLACK_TEAM_ID_SETTING),
-        connected_at: load_i64_setting(db, SLACK_CONNECTED_AT_SETTING),
-    }
-}
-
-fn load_slack_credentials(db_arc: &Arc<Mutex<db::Db>>) -> Result<SlackCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_slack_credentials_from_db(&db))
-}
-
-fn load_apple_icloud_credentials_from_db(db: &db::Db) -> AppleICloudCredentials {
-    AppleICloudCredentials {
-        apple_id: load_nonempty_setting(db, APPLE_ID_SETTING),
-        app_specific_password: load_nonempty_setting(db, APPLE_APP_SPECIFIC_PASSWORD_SETTING),
-        account_email: load_nonempty_setting(db, APPLE_ACCOUNT_EMAIL_SETTING),
-        connected_at: load_i64_setting(db, APPLE_CONNECTED_AT_SETTING),
-        protocols_validated: load_nonempty_setting(db, APPLE_PROTOCOL_VALIDATION_SETTING)
-            .as_deref()
-            == Some(APPLE_PROTOCOL_VALIDATION_VERSION),
-    }
-}
-
-fn build_google_workspace_status_from_credentials(
-    credentials: &GoogleWorkspaceCredentials,
-) -> GoogleWorkspaceStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let refresh_token_configured = credentials.refresh_token.is_some();
-    let places_api_key_configured = credentials.places_api_key.is_some();
-    let signed_in = client_id_configured && (access_token_configured || refresh_token_configured);
-    let remembered_on_device = signed_in && refresh_token_configured;
-    let writable_ready = signed_in;
-
-    GoogleWorkspaceStatus {
-        client_id_configured,
-        client_secret_configured,
-        access_token_configured,
-        refresh_token_configured,
-        access_token_expires_at: credentials.access_token_expires_at,
-        account_email: credentials.account_email.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        last_token_refresh_at: credentials.last_token_refresh_at,
-        gmail_ready: writable_ready,
-        calendar_ready: writable_ready,
-        places_api_key_configured,
-        places_ready: places_api_key_configured,
-    }
-}
-
-pub(crate) fn build_google_workspace_status_from_db(db: &db::Db) -> GoogleWorkspaceStatus {
-    let credentials = load_google_workspace_credentials_from_db(db);
-    build_google_workspace_status_from_credentials(&credentials)
-}
-
-fn build_microsoft_365_status_from_credentials(
-    credentials: &Microsoft365Credentials,
-) -> Microsoft365Status {
-    let tenant_id_configured = credentials.tenant_id.is_some();
-    let client_id_configured = credentials.client_id.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let refresh_token_configured = credentials.refresh_token.is_some();
-    let signed_in = client_id_configured && (access_token_configured || refresh_token_configured);
-    let remembered_on_device = signed_in && refresh_token_configured;
-    let writable_ready = signed_in;
-
-    Microsoft365Status {
-        tenant_id_configured,
-        client_id_configured,
-        access_token_configured,
-        refresh_token_configured,
-        access_token_expires_at: credentials.access_token_expires_at,
-        account_email: credentials.account_email.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        last_token_refresh_at: credentials.last_token_refresh_at,
-        mail_ready: writable_ready,
-        calendar_ready: writable_ready,
-    }
-}
-
-pub(crate) fn build_microsoft_365_status_from_db(db: &db::Db) -> Microsoft365Status {
-    let credentials = load_microsoft_365_credentials_from_db(db);
-    build_microsoft_365_status_from_credentials(&credentials)
-}
-
-fn build_github_status_from_credentials(credentials: &GitHubCredentials) -> GitHubStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let signed_in = client_id_configured && access_token_configured;
-    let remembered_on_device = signed_in;
-    let repo_ready = signed_in;
-    let issue_ready = signed_in;
-
-    GitHubStatus {
-        client_id_configured,
-        client_secret_configured,
-        access_token_configured,
-        account_login: credentials.account_login.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        repo_ready,
-        issue_ready,
-    }
-}
-
-fn build_github_status_from_db(db: &db::Db) -> GitHubStatus {
-    let credentials = load_github_credentials_from_db(db);
-    build_github_status_from_credentials(&credentials)
-}
-
-fn build_notion_status_from_credentials(credentials: &NotionCredentials) -> NotionStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let refresh_token_configured = credentials.refresh_token.is_some();
-    let signed_in = client_id_configured && (access_token_configured || refresh_token_configured);
-    let remembered_on_device = signed_in && refresh_token_configured;
-    let writable_ready = signed_in;
-
-    NotionStatus {
-        client_id_configured,
-        client_secret_configured,
-        access_token_configured,
-        refresh_token_configured,
-        workspace_name: credentials.workspace_name.clone(),
-        workspace_id: credentials.workspace_id.clone(),
-        account_name: credentials.account_name.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        last_token_refresh_at: credentials.last_token_refresh_at,
-        search_ready: writable_ready,
-        page_create_ready: writable_ready,
-    }
-}
-
-fn build_notion_status_from_db(db: &db::Db) -> NotionStatus {
-    let credentials = load_notion_credentials_from_db(db);
-    build_notion_status_from_credentials(&credentials)
-}
-
-fn build_dropbox_status_from_credentials(credentials: &DropboxCredentials) -> DropboxStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let refresh_token_configured = credentials.refresh_token.is_some();
-    let signed_in = client_id_configured && (access_token_configured || refresh_token_configured);
-    let remembered_on_device = signed_in && refresh_token_configured;
-    let writable_ready = signed_in;
-
-    DropboxStatus {
-        client_id_configured,
-        client_secret_configured,
-        access_token_configured,
-        refresh_token_configured,
-        account_email: credentials.account_email.clone(),
-        account_name: credentials.account_name.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        last_token_refresh_at: credentials.last_token_refresh_at,
-        file_list_ready: writable_ready,
-        upload_ready: writable_ready,
-    }
-}
-
-fn build_dropbox_status_from_db(db: &db::Db) -> DropboxStatus {
-    let credentials = load_dropbox_credentials_from_db(db);
-    build_dropbox_status_from_credentials(&credentials)
-}
-
-fn build_slack_status_from_credentials(credentials: &SlackCredentials) -> SlackStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let signing_secret_configured = credentials.signing_secret.is_some();
-    let bot_token_configured = credentials.bot_token.is_some();
-    let signed_in = bot_token_configured;
-    let remembered_on_device = signed_in;
-
-    SlackStatus {
-        client_id_configured,
-        client_secret_configured,
-        signing_secret_configured,
-        bot_token_configured,
-        workspace_name: credentials.workspace_name.clone(),
-        team_id: credentials.team_id.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        message_ready: bot_token_configured,
-        channel_lookup_ready: bot_token_configured,
-    }
-}
-
-fn build_slack_status_from_db(db: &db::Db) -> SlackStatus {
-    let credentials = load_slack_credentials_from_db(db);
-    build_slack_status_from_credentials(&credentials)
-}
-
-fn build_apple_icloud_status_from_credentials(
-    credentials: &AppleICloudCredentials,
-) -> AppleICloudStatus {
-    build_apple_icloud_status_from_credentials_with_native(credentials, cfg!(target_os = "macos"))
-}
-
-fn build_apple_icloud_status_from_credentials_with_native(
-    credentials: &AppleICloudCredentials,
-    native_macos_available: bool,
-) -> AppleICloudStatus {
-    let apple_id_configured = credentials.apple_id.is_some();
-    let app_specific_password_configured = credentials.app_specific_password.is_some();
-    let protocol_ready =
-        apple_id_configured && app_specific_password_configured && credentials.protocols_validated;
-    let signed_in = protocol_ready;
-    let remembered_on_device = signed_in;
-
-    AppleICloudStatus {
-        apple_id_configured,
-        app_specific_password_configured,
-        native_macos_available,
-        requires_app_specific_password: true,
-        account_email: credentials
-            .account_email
-            .clone()
-            .or_else(|| credentials.apple_id.clone()),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        mail_ready: protocol_ready,
-        // iCloud protocol credentials currently power read-only IMAP. The
-        // native macOS sender exists, but cfg!(macOS) alone cannot prove that
-        // Mail has an account or that Automation permission was granted.
-        mail_send_ready: false,
-        calendar_ready: protocol_ready,
-        contacts_ready: protocol_ready,
-        reminders_ready: protocol_ready,
-        // There is no iCloud Drive protocol/native adapter in this build.
-        drive_ready: false,
-    }
-}
-
-fn build_apple_icloud_status_from_db(db: &db::Db) -> AppleICloudStatus {
-    let credentials = load_apple_icloud_credentials_from_db(db);
-    build_apple_icloud_status_from_credentials(&credentials)
 }
 
 // ---------------------------------------------------------------------------
@@ -23292,584 +22273,6 @@ fn operator_permission_effectively_allowed(
     permissions.contains(OPERATOR_GENERAL_DESKTOP) || permissions.contains(permission_id)
 }
 
-#[derive(Clone)]
-struct PlannedAppIntegrationBlueprint {
-    id: &'static str,
-    title: &'static str,
-    category: &'static str,
-    auth_kind: &'static str,
-    summary: &'static str,
-    detail: &'static str,
-    requires_owner_setup: bool,
-    user_sign_in_required: bool,
-    owner_setup_fields: Vec<AppIntegrationSetupField>,
-    supported_actions: Vec<&'static str>,
-}
-
-fn setup_field(
-    key: &str,
-    label: &str,
-    secret: bool,
-    placeholder: &str,
-) -> AppIntegrationSetupField {
-    setup_field_with_required(key, label, true, secret, placeholder)
-}
-
-fn setup_field_with_required(
-    key: &str,
-    label: &str,
-    required: bool,
-    secret: bool,
-    placeholder: &str,
-) -> AppIntegrationSetupField {
-    AppIntegrationSetupField {
-        key: key.to_string(),
-        label: label.to_string(),
-        required,
-        secret,
-        placeholder: placeholder.to_string(),
-    }
-}
-
-fn common_oauth_owner_setup_fields() -> Vec<AppIntegrationSetupField> {
-    vec![
-        setup_field(
-            "client_id",
-            "Client ID",
-            false,
-            "Provider OAuth app client ID",
-        ),
-        setup_field(
-            "client_secret",
-            "Client secret",
-            true,
-            "Provider OAuth app client secret",
-        ),
-        setup_field_with_required(
-            "redirect_uri",
-            "Redirect URI",
-            false,
-            false,
-            "http://127.0.0.1:<port>/oauth/callback",
-        ),
-    ]
-}
-
-fn scaffolded_blueprint(
-    id: &'static str,
-    title: &'static str,
-    category: &'static str,
-    auth_kind: &'static str,
-    summary: &'static str,
-    detail: &'static str,
-    supported_actions: Vec<&'static str>,
-) -> PlannedAppIntegrationBlueprint {
-    PlannedAppIntegrationBlueprint {
-        id,
-        title,
-        category,
-        auth_kind,
-        summary,
-        detail,
-        requires_owner_setup: true,
-        user_sign_in_required: auth_kind == "oauth",
-        owner_setup_fields: match auth_kind {
-            "api-key" => vec![setup_field("api_key", "API key", true, "provider API key")],
-            "webhook" => vec![
-                setup_field("webhook_url", "Webhook URL", false, "https://..."),
-                setup_field_with_required(
-                    "signing_secret",
-                    "Signing secret",
-                    false,
-                    true,
-                    "webhook signing secret",
-                ),
-            ],
-            _ => common_oauth_owner_setup_fields(),
-        },
-        supported_actions,
-    }
-}
-
-fn additional_scaffolded_integration_blueprints() -> Vec<PlannedAppIntegrationBlueprint> {
-    vec![
-        scaffolded_blueprint("gmail", "Gmail", "communication", "oauth", "Email search, drafting, and send workflows.", "Dedicated Gmail provider scaffold layered on top of the Google Workspace auth path.", vec!["search email", "draft replies", "send messages"]),
-        scaffolded_blueprint("google-calendar", "Google Calendar", "calendar", "oauth", "Scheduling, availability, and event changes.", "Dedicated Google Calendar provider scaffold for calendar-native workflows.", vec!["find availability", "create events", "move meetings"]),
-        scaffolded_blueprint("whatsapp-business", "WhatsApp Business", "communication", "api-key", "WhatsApp customer and personal messaging workflows.", "WhatsApp Business Cloud API scaffold for message sends, templates, and contact workflows.", vec!["send WhatsApp messages", "use approved templates", "notify contacts"]),
-        scaffolded_blueprint("telegram", "Telegram", "communication", "api-key", "Bot chats, channel messages, and alerts.", "Telegram bot scaffold for lightweight chat automations.", vec!["send bot messages", "read updates", "route alerts"]),
-        scaffolded_blueprint("linear", "Linear", "project-management", "oauth", "Issues, cycles, and product work.", "Linear provider scaffold for issue triage and roadmap workflows.", vec!["read issues", "create tasks", "update cycles"]),
-        scaffolded_blueprint("asana", "Asana", "project-management", "oauth", "Projects, tasks, and team status.", "Asana provider scaffold for task and project operations.", vec!["create tasks", "update projects", "summarize work"]),
-        scaffolded_blueprint("trello", "Trello", "project-management", "oauth", "Boards, cards, and checklists.", "Trello provider scaffold for board workflows.", vec!["move cards", "create checklists", "summarize boards"]),
-        scaffolded_blueprint("monday", "Monday.com", "project-management", "api-key", "Boards, items, and team operations.", "Monday.com provider scaffold for board and item workflows.", vec!["read boards", "update items", "create tasks"]),
-        scaffolded_blueprint("clickup", "ClickUp", "project-management", "oauth", "Tasks, docs, goals, and spaces.", "ClickUp provider scaffold for workspace task management.", vec!["create tasks", "update statuses", "search docs"]),
-        scaffolded_blueprint("airtable", "Airtable", "database", "oauth", "Bases, tables, and lightweight apps.", "Airtable provider scaffold for structured records and automations.", vec!["read records", "create rows", "update tables"]),
-        scaffolded_blueprint("postgres", "PostgreSQL", "database", "api-key", "Local or hosted relational data access.", "PostgreSQL connector scaffold for controlled query workflows.", vec!["run safe queries", "inspect schemas", "summarize tables"]),
-        scaffolded_blueprint("mysql", "MySQL", "database", "api-key", "MySQL and MariaDB database workflows.", "MySQL connector scaffold for controlled data access.", vec!["inspect schemas", "run reports", "summarize rows"]),
-        scaffolded_blueprint("mongodb", "MongoDB", "database", "api-key", "Collections, documents, and Atlas workflows.", "MongoDB provider scaffold for document database access.", vec!["search collections", "summarize documents", "update records"]),
-        scaffolded_blueprint("supabase", "Supabase", "developer", "api-key", "Projects, tables, auth, and storage.", "Supabase provider scaffold for backend project workflows.", vec!["query tables", "inspect auth", "manage storage"]),
-        scaffolded_blueprint("firebase", "Firebase", "developer", "api-key", "Firestore, auth, hosting, and functions.", "Firebase provider scaffold for app backend workflows.", vec!["read Firestore", "inspect auth", "manage deploys"]),
-        scaffolded_blueprint("vercel", "Vercel", "developer", "api-key", "Deployments, projects, domains, and logs.", "Vercel provider scaffold for frontend deployment workflows.", vec!["read deploys", "inspect logs", "manage domains"]),
-        scaffolded_blueprint("netlify", "Netlify", "developer", "api-key", "Sites, deploys, forms, and functions.", "Netlify provider scaffold for deployment workflows.", vec!["read deploys", "inspect forms", "manage sites"]),
-        scaffolded_blueprint("gitlab", "GitLab", "developer", "oauth", "Repos, issues, pipelines, and merge requests.", "GitLab provider scaffold for developer workflows.", vec!["read repositories", "create issues", "inspect pipelines"]),
-        scaffolded_blueprint("bitbucket", "Bitbucket", "developer", "oauth", "Repos, pull requests, and pipelines.", "Bitbucket provider scaffold for source control workflows.", vec!["read repos", "create pull requests", "inspect builds"]),
-        scaffolded_blueprint("sentry", "Sentry", "observability", "api-key", "Errors, releases, and issue triage.", "Sentry provider scaffold for production debugging.", vec!["read issues", "summarize errors", "triage releases"]),
-        scaffolded_blueprint("datadog", "Datadog", "observability", "api-key", "Metrics, logs, monitors, and incidents.", "Datadog provider scaffold for observability workflows.", vec!["query logs", "inspect monitors", "summarize incidents"]),
-        scaffolded_blueprint("new-relic", "New Relic", "observability", "api-key", "APM, logs, traces, and alerts.", "New Relic provider scaffold for application monitoring.", vec!["inspect traces", "query logs", "summarize alerts"]),
-        scaffolded_blueprint("pagerduty", "PagerDuty", "operations", "api-key", "Incidents, schedules, and escalation policies.", "PagerDuty provider scaffold for on-call operations.", vec!["read incidents", "check schedules", "route escalations"]),
-        scaffolded_blueprint("google-drive", "Google Drive", "files", "oauth", "Drive files, folders, and sharing.", "Google Drive provider scaffold for document and file workflows.", vec!["search files", "read documents", "share folders"]),
-        scaffolded_blueprint("box", "Box", "files", "oauth", "Enterprise files, folders, and sharing.", "Box provider scaffold for file workflows.", vec!["search files", "upload documents", "manage sharing"]),
-        scaffolded_blueprint("onedrive", "OneDrive", "files", "oauth", "Microsoft file access and sharing.", "OneDrive provider scaffold layered on Microsoft Graph.", vec!["search files", "read documents", "share links"]),
-        scaffolded_blueprint("google-sheets", "Google Sheets", "productivity", "oauth", "Spreadsheets, ranges, and reporting.", "Google Sheets provider scaffold for spreadsheet workflows.", vec!["read sheets", "update ranges", "create reports"]),
-        scaffolded_blueprint("excel-online", "Excel Online", "productivity", "oauth", "Workbooks, tables, and calculations.", "Excel Online provider scaffold layered on Microsoft Graph.", vec!["read workbooks", "update tables", "create reports"]),
-        scaffolded_blueprint("figma", "Figma", "design", "oauth", "Files, comments, components, and design handoff.", "Figma provider scaffold for product design workflows.", vec!["read files", "summarize comments", "inspect components"]),
-        scaffolded_blueprint("canva", "Canva", "design", "oauth", "Design assets, templates, and exports.", "Canva provider scaffold for content workflows.", vec!["find designs", "create exports", "manage assets"]),
-        scaffolded_blueprint("mailchimp", "Mailchimp", "marketing", "oauth", "Audiences, campaigns, and email marketing.", "Mailchimp provider scaffold for marketing operations.", vec!["read audiences", "draft campaigns", "inspect reports"]),
-        scaffolded_blueprint("sendgrid", "SendGrid", "communication", "api-key", "Transactional email and templates.", "SendGrid provider scaffold for email delivery workflows.", vec!["send email", "manage templates", "inspect delivery"]),
-        scaffolded_blueprint("intercom", "Intercom", "support", "oauth", "Customer conversations and support inbox.", "Intercom provider scaffold for support and success workflows.", vec!["read conversations", "reply to users", "summarize accounts"]),
-        scaffolded_blueprint("freshdesk", "Freshdesk", "support", "api-key", "Support tickets and agent workflows.", "Freshdesk provider scaffold for ticket workflows.", vec!["read tickets", "reply to customers", "update status"]),
-        scaffolded_blueprint("quickbooks", "QuickBooks", "finance", "oauth", "Invoices, customers, and accounting data.", "QuickBooks provider scaffold for finance workflows.", vec!["read invoices", "inspect customers", "summarize cashflow"]),
-        scaffolded_blueprint("xero", "Xero", "finance", "oauth", "Accounting, invoices, and bank feeds.", "Xero provider scaffold for accounting workflows.", vec!["read invoices", "summarize accounts", "inspect bills"]),
-        scaffolded_blueprint("plaid", "Plaid", "finance", "api-key", "Bank connections, balances, and transactions.", "Plaid provider scaffold for financial data workflows.", vec!["read balances", "classify transactions", "summarize spending"]),
-        scaffolded_blueprint("paypal", "PayPal", "commerce", "oauth", "Payments, orders, and customer transactions.", "PayPal provider scaffold for commerce workflows.", vec!["read payments", "inspect orders", "summarize transactions"]),
-        scaffolded_blueprint("woocommerce", "WooCommerce", "commerce", "api-key", "Store products, orders, and customers.", "WooCommerce provider scaffold for ecommerce operations.", vec!["read orders", "update products", "summarize store activity"]),
-        scaffolded_blueprint("square", "Square", "commerce", "oauth", "Payments, catalog, customers, and locations.", "Square provider scaffold for retail workflows.", vec!["read payments", "inspect catalog", "summarize sales"]),
-        scaffolded_blueprint("calendly", "Calendly", "calendar", "oauth", "Scheduling links, event types, and bookings.", "Calendly provider scaffold for booking workflows.", vec!["read bookings", "manage event types", "create scheduling links"]),
-        scaffolded_blueprint("todoist", "Todoist", "productivity", "oauth", "Tasks, projects, labels, and reminders.", "Todoist provider scaffold for personal productivity.", vec!["create tasks", "read projects", "update reminders"]),
-        scaffolded_blueprint("evernote", "Evernote", "knowledge", "oauth", "Notes, notebooks, and personal knowledge.", "Evernote provider scaffold for note workflows.", vec!["search notes", "create notes", "summarize notebooks"]),
-        scaffolded_blueprint("readwise", "Readwise", "knowledge", "api-key", "Highlights, books, and review workflows.", "Readwise provider scaffold for learning and highlights.", vec!["read highlights", "sync notes", "build study cards"]),
-        scaffolded_blueprint("rss", "RSS Feeds", "knowledge", "api-key", "Feeds, articles, and watchlists.", "RSS provider scaffold for local feed monitoring.", vec!["read feeds", "summarize articles", "track topics"]),
-        scaffolded_blueprint("openweather", "OpenWeather", "data", "api-key", "Weather, forecasts, and alerts.", "OpenWeather provider scaffold for weather workflows.", vec!["get forecasts", "check alerts", "plan around weather"]),
-        scaffolded_blueprint("google-maps", "Google Maps", "data", "api-key", "Places, routing, and local discovery.", "Google Maps provider scaffold for location workflows.", vec!["search places", "calculate routes", "inspect reviews"]),
-        scaffolded_blueprint("yelp", "Yelp", "data", "api-key", "Local businesses, reviews, and recommendations.", "Yelp provider scaffold for local search workflows.", vec!["find businesses", "compare ratings", "summarize reviews"]),
-        scaffolded_blueprint("spotify", "Spotify", "media", "oauth", "Music, playlists, and listening workflows.", "Spotify provider scaffold for media workflows.", vec!["read playlists", "create playlists", "search tracks"]),
-        scaffolded_blueprint("youtube", "YouTube", "media", "oauth", "Videos, channels, playlists, and transcripts.", "YouTube provider scaffold for video workflows.", vec!["search videos", "summarize channels", "manage playlists"]),
-        scaffolded_blueprint("zoom-recordings", "Zoom Recordings", "meetings", "oauth", "Meeting recordings and transcript workflows.", "Zoom recordings provider scaffold for post-meeting work.", vec!["find recordings", "summarize transcripts", "share recaps"]),
-        scaffolded_blueprint("apple-calendar", "Apple Calendar", "calendar", "oauth", "iCloud calendar events and availability.", "Apple Calendar/iCloud scaffold for personal scheduling workflows.", vec!["read events", "create reminders", "check availability"]),
-        scaffolded_blueprint("apple-reminders", "Apple Reminders", "productivity", "oauth", "Personal reminders, lists, and due dates.", "Apple Reminders scaffold for personal task capture.", vec!["create reminders", "read lists", "update due dates"]),
-        scaffolded_blueprint("icloud-drive", "iCloud Drive", "files", "oauth", "iCloud files, folders, and document workflows.", "iCloud Drive scaffold for Apple file workflows.", vec!["search files", "read documents", "organize folders"]),
-        scaffolded_blueprint("microsoft-teams", "Microsoft Teams", "collaboration", "oauth", "Teams channels, chats, and meeting recaps.", "Dedicated Teams scaffold layered on Microsoft Graph.", vec!["send channel messages", "summarize chats", "create meetings"]),
-        scaffolded_blueprint("outlook-calendar", "Outlook Calendar", "calendar", "oauth", "Outlook scheduling, invites, and availability.", "Dedicated Outlook Calendar scaffold layered on Microsoft Graph.", vec!["find availability", "create events", "move meetings"]),
-        scaffolded_blueprint("outlook-mail", "Outlook Mail", "communication", "oauth", "Outlook inbox, drafting, and sending.", "Dedicated Outlook Mail scaffold layered on Microsoft Graph.", vec!["search mail", "draft replies", "send messages"]),
-        scaffolded_blueprint("microsoft-todo", "Microsoft To Do", "productivity", "oauth", "Lists, tasks, reminders, and daily planning.", "Microsoft To Do scaffold for task workflows.", vec!["create tasks", "read lists", "update reminders"]),
-        scaffolded_blueprint("miro", "Miro", "design", "oauth", "Whiteboards, sticky notes, and workshop artifacts.", "Miro scaffold for collaborative board workflows.", vec!["read boards", "create sticky notes", "summarize workshops"]),
-        scaffolded_blueprint("loom", "Loom", "media", "oauth", "Videos, transcripts, and async updates.", "Loom scaffold for video knowledge workflows.", vec!["find videos", "summarize transcripts", "share recaps"]),
-        scaffolded_blueprint("typeform", "Typeform", "forms", "oauth", "Forms, responses, and survey workflows.", "Typeform scaffold for form and response operations.", vec!["read responses", "summarize surveys", "create forms"]),
-        scaffolded_blueprint("google-forms", "Google Forms", "forms", "oauth", "Forms, quizzes, and response collection.", "Google Forms scaffold for form workflows.", vec!["read responses", "summarize answers", "create quizzes"]),
-        scaffolded_blueprint("docusign", "DocuSign", "documents", "oauth", "Envelopes, signatures, and contract workflows.", "DocuSign scaffold for e-signature operations.", vec!["send envelopes", "check status", "summarize contracts"]),
-        scaffolded_blueprint("panda-doc", "PandaDoc", "documents", "api-key", "Proposals, quotes, and document approvals.", "PandaDoc scaffold for sales document workflows.", vec!["create proposals", "check approvals", "summarize documents"]),
-        scaffolded_blueprint("greenhouse", "Greenhouse", "hr", "api-key", "Candidates, jobs, and hiring pipelines.", "Greenhouse scaffold for recruiting workflows.", vec!["read candidates", "update stages", "summarize pipelines"]),
-        scaffolded_blueprint("lever", "Lever", "hr", "api-key", "Recruiting pipelines and candidate feedback.", "Lever scaffold for hiring workflows.", vec!["read opportunities", "summarize feedback", "update candidates"]),
-        scaffolded_blueprint("workday", "Workday", "hr", "oauth", "HR, finance, and workforce records.", "Workday scaffold for enterprise HR workflows.", vec!["read worker records", "summarize requests", "route approvals"]),
-        scaffolded_blueprint("bamboohr", "BambooHR", "hr", "api-key", "People data, time off, and HR workflows.", "BambooHR scaffold for HR operations.", vec!["read employees", "check time off", "summarize HR data"]),
-        scaffolded_blueprint("rippling", "Rippling", "hr", "oauth", "Employee systems, devices, and app access.", "Rippling scaffold for people operations workflows.", vec!["read employee data", "inspect app access", "summarize changes"]),
-        scaffolded_blueprint("aws", "AWS", "cloud", "api-key", "Cloud resources, logs, billing, and operations.", "AWS scaffold for cloud administration workflows.", vec!["inspect resources", "query logs", "summarize costs"]),
-        scaffolded_blueprint("azure", "Azure", "cloud", "oauth", "Azure resources, Entra ID, logs, and billing.", "Azure scaffold for Microsoft cloud operations.", vec!["inspect resources", "query logs", "summarize costs"]),
-        scaffolded_blueprint("google-cloud", "Google Cloud", "cloud", "oauth", "GCP projects, logs, billing, and operations.", "Google Cloud scaffold for cloud administration workflows.", vec!["inspect projects", "query logs", "summarize billing"]),
-        scaffolded_blueprint("cloudflare", "Cloudflare", "cloud", "api-key", "DNS, security, workers, and analytics.", "Cloudflare scaffold for edge and DNS workflows.", vec!["manage DNS", "inspect analytics", "update workers"]),
-        scaffolded_blueprint("digitalocean", "DigitalOcean", "cloud", "api-key", "Droplets, apps, databases, and billing.", "DigitalOcean scaffold for infrastructure workflows.", vec!["inspect droplets", "manage apps", "summarize usage"]),
-        scaffolded_blueprint("kubernetes", "Kubernetes", "operations", "api-key", "Clusters, workloads, pods, and services.", "Kubernetes scaffold for cluster operations.", vec!["inspect pods", "summarize deployments", "check services"]),
-        scaffolded_blueprint("docker-hub", "Docker Hub", "developer", "api-key", "Images, repositories, and container publishing.", "Docker Hub scaffold for container workflows.", vec!["read repositories", "inspect tags", "summarize images"]),
-        scaffolded_blueprint("npm", "npm", "developer", "api-key", "Packages, versions, and publishing workflows.", "npm scaffold for package operations.", vec!["inspect packages", "check versions", "manage publishing"]),
-        scaffolded_blueprint("pypi", "PyPI", "developer", "api-key", "Python packages, releases, and metadata.", "PyPI scaffold for Python package workflows.", vec!["inspect releases", "check versions", "manage publishing"]),
-        scaffolded_blueprint("cargo-registry", "Cargo Registry", "developer", "api-key", "Rust crates, releases, and publishing.", "Cargo registry scaffold for Rust package workflows.", vec!["inspect crates", "check versions", "manage publishing"]),
-        scaffolded_blueprint("linkedin", "LinkedIn", "social", "oauth", "Professional profiles, posts, and outreach.", "LinkedIn scaffold for professional network workflows.", vec!["draft posts", "summarize profiles", "log outreach"]),
-        scaffolded_blueprint("x-twitter", "X / Twitter", "social", "oauth", "Posts, mentions, search, and social listening.", "X scaffold for social media workflows.", vec!["search posts", "draft updates", "summarize mentions"]),
-        scaffolded_blueprint("reddit", "Reddit", "social", "oauth", "Subreddits, posts, comments, and community research.", "Reddit scaffold for community workflows.", vec!["search posts", "summarize threads", "draft replies"]),
-        scaffolded_blueprint("facebook-pages", "Facebook Pages", "social", "oauth", "Pages, comments, posts, and audience workflows.", "Facebook Pages scaffold for social operations.", vec!["read comments", "draft posts", "summarize engagement"]),
-        scaffolded_blueprint("instagram-business", "Instagram Business", "social", "oauth", "Business posts, comments, and insights.", "Instagram Business scaffold for social workflows.", vec!["read insights", "draft captions", "summarize comments"]),
-    ]
-}
-
-fn integration_owner_setting_key(integration_id: &str, field_key: &str) -> String {
-    format!("integration.{integration_id}.{field_key}")
-}
-
-fn integration_owner_field_present(db: &db::Db, integration_id: &str, field_key: &str) -> bool {
-    load_nonempty_setting(
-        db,
-        &integration_owner_setting_key(integration_id, field_key),
-    )
-    .is_some()
-        || configured_integration_owner_field_present(integration_id, field_key)
-}
-
-fn configured_integration_owner_field_present(integration_id: &str, field_key: &str) -> bool {
-    match (integration_id, field_key) {
-        ("spotify", "client_id") => {
-            configured_nonempty_env(&["GREENCUBE_SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_ID"])
-                .or_else(|| {
-                    configured_nonempty_embedded(option_env!(
-                        "GREENCUBE_EMBEDDED_SPOTIFY_CLIENT_ID"
-                    ))
-                })
-                .or_else(|| configured_local_integration_value("spotify_client_id"))
-                .is_some()
-        }
-        ("spotify", "client_secret") => {
-            configured_nonempty_env(&["GREENCUBE_SPOTIFY_CLIENT_SECRET", "SPOTIFY_CLIENT_SECRET"])
-                .or_else(|| configured_local_integration_value("spotify_client_secret"))
-                .is_some()
-        }
-        _ => false,
-    }
-}
-
-fn planned_app_integration_blueprints() -> Vec<PlannedAppIntegrationBlueprint> {
-    let mut blueprints = vec![
-        PlannedAppIntegrationBlueprint {
-            id: "microsoft-365",
-            title: "Microsoft 365",
-            category: "workspace",
-            auth_kind: "oauth",
-            summary: "Outlook, Calendar, OneDrive, and Teams from one Microsoft sign-in.",
-            detail: "Microsoft Graph provider for Outlook mail, calendar actions, files, and team workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: vec![
-                setup_field_with_required(
-                    "tenant_id",
-                    "Tenant ID",
-                    false,
-                    false,
-                    "common (or a specific tenant ID)",
-                ),
-                setup_field("client_id", "Client ID", false, "Microsoft app client ID"),
-            ],
-            supported_actions: vec![
-                "send Outlook mail",
-                "read and create calendar events",
-                "search OneDrive files",
-                "work with Teams",
-            ],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "apple-icloud",
-            title: "Apple / iCloud",
-            category: "workspace",
-            auth_kind: "icloud-app-password",
-            summary: "iCloud Mail, Calendar, Contacts, and Reminders.",
-            detail: "Users connect their own iCloud account on-device with an Apple ID app-specific password. Apple credentials are never packaged into the app.",
-            requires_owner_setup: false,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "read recent iCloud Mail headers",
-                "read and create calendar events",
-                "read contacts",
-                "read and create reminders",
-            ],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "slack",
-            title: "Slack",
-            category: "collaboration",
-            auth_kind: "workspace-token",
-            summary: "Workspace chat, channels, and threads.",
-            detail: "Slack provider for posting messages and browsing visible workspace channels.",
-            requires_owner_setup: true,
-            user_sign_in_required: false,
-            owner_setup_fields: vec![
-                setup_field("bot_token", "Bot token", true, "xoxb-..."),
-                setup_field_with_required(
-                    "client_id",
-                    "Client ID",
-                    false,
-                    false,
-                    "Slack app client ID (optional)",
-                ),
-                setup_field_with_required(
-                    "client_secret",
-                    "Client secret",
-                    false,
-                    true,
-                    "Slack app client secret (optional)",
-                ),
-                setup_field_with_required(
-                    "signing_secret",
-                    "Signing secret",
-                    false,
-                    true,
-                    "Slack signing secret (optional)",
-                ),
-            ],
-            supported_actions: vec![
-                "send channel messages",
-                "list visible channels",
-                "post into installed workspace channels",
-            ],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "notion",
-            title: "Notion",
-            category: "knowledge",
-            auth_kind: "oauth",
-            summary: "Pages, databases, and knowledge retrieval.",
-            detail: "Notion provider scaffold for reading pages, updating docs, and working with databases.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["search docs", "update pages", "work with databases"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "github",
-            title: "GitHub",
-            category: "developer",
-            auth_kind: "device-flow",
-            summary: "Issues, pull requests, repos, and code search.",
-            detail: "GitHub provider for remembered sign-in, repository browsing, and issue workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: vec![
-                setup_field("client_id", "Client ID", false, "GitHub OAuth app client ID"),
-                setup_field_with_required(
-                    "client_secret",
-                    "Client secret",
-                    false,
-                    true,
-                    "GitHub OAuth app client secret (optional)",
-                ),
-            ],
-            supported_actions: vec!["list repositories", "create issues", "search repositories"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "jira",
-            title: "Jira",
-            category: "project-management",
-            auth_kind: "oauth",
-            summary: "Tickets, sprints, and engineering workflows.",
-            detail: "Jira provider scaffold for ticket triage, sprint work, and status updates.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.insert(0, setup_field("site_url", "Site URL", false, "https://your-team.atlassian.net"));
-                fields
-            },
-            supported_actions: vec!["read tickets", "update issues", "manage sprint work"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "confluence",
-            title: "Confluence",
-            category: "knowledge",
-            auth_kind: "oauth",
-            summary: "Company docs and knowledge base access.",
-            detail: "Confluence provider scaffold for documentation search and page updates.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.insert(0, setup_field("site_url", "Site URL", false, "https://your-team.atlassian.net"));
-                fields
-            },
-            supported_actions: vec!["search documentation", "read pages", "update docs"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "dropbox",
-            title: "Dropbox",
-            category: "files",
-            auth_kind: "oauth",
-            summary: "Cloud file access and sharing.",
-            detail: "Dropbox provider scaffold for reading files, uploads, and shared links.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["browse files", "upload documents", "share links"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "discord",
-            title: "Discord",
-            category: "communication",
-            auth_kind: "oauth",
-            summary: "Server and DM messaging.",
-            detail: "Discord provider scaffold for community workflows and DMs.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.push(setup_field("bot_token", "Bot token", true, "Discord bot token"));
-                fields
-            },
-            supported_actions: vec!["send messages", "read channels", "support community workflows"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "zoom",
-            title: "Zoom",
-            category: "meetings",
-            auth_kind: "oauth",
-            summary: "Meetings and scheduling.",
-            detail: "Zoom provider scaffold for creating meetings and managing schedules.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["schedule meetings", "create call links", "manage upcoming meetings"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "twilio",
-            title: "Twilio",
-            category: "communication",
-            auth_kind: "api-key",
-            summary: "SMS and WhatsApp workflows.",
-            detail: "Twilio provider scaffold for messaging, notifications, and contact flows.",
-            requires_owner_setup: true,
-            user_sign_in_required: false,
-            owner_setup_fields: vec![
-                setup_field("account_sid", "Account SID", false, "Twilio account SID"),
-                setup_field("auth_token", "Auth token", true, "Twilio auth token"),
-                setup_field("from_number", "Default from number", false, "+123456789"),
-            ],
-            supported_actions: vec!["send SMS", "send WhatsApp messages", "run notification workflows"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "hubspot",
-            title: "HubSpot",
-            category: "crm",
-            auth_kind: "oauth",
-            summary: "Contacts, deals, and CRM activity.",
-            detail: "HubSpot provider scaffold for lead and customer workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["read contacts", "update deals", "log outreach"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "salesforce",
-            title: "Salesforce",
-            category: "crm",
-            auth_kind: "oauth",
-            summary: "Enterprise CRM and customer records.",
-            detail: "Salesforce provider scaffold for accounts, leads, and case workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["read leads", "update cases", "work with accounts"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "zendesk",
-            title: "Zendesk",
-            category: "support",
-            auth_kind: "oauth",
-            summary: "Support tickets and inbox workflows.",
-            detail: "Zendesk provider scaffold for support-agent workflows and ticket updates.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.insert(0, setup_field("subdomain", "Subdomain", false, "yourcompany"));
-                fields
-            },
-            supported_actions: vec!["read tickets", "reply to customers", "update support status"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "stripe",
-            title: "Stripe",
-            category: "commerce",
-            auth_kind: "api-key",
-            summary: "Payments, customers, and subscriptions.",
-            detail: "Stripe provider scaffold for finance and billing workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: false,
-            owner_setup_fields: vec![
-                setup_field("secret_key", "Secret key", true, "Stripe secret key"),
-                setup_field("webhook_secret", "Webhook secret", true, "Stripe webhook secret"),
-            ],
-            supported_actions: vec!["read customers", "inspect subscriptions", "manage billing workflows"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "shopify",
-            title: "Shopify",
-            category: "commerce",
-            auth_kind: "oauth",
-            summary: "Products, orders, and storefront operations.",
-            detail: "Shopify provider scaffold for commerce ops and store data.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.insert(0, setup_field("shop_domain", "Shop domain", false, "your-store.myshopify.com"));
-                fields
-            },
-            supported_actions: vec!["read orders", "manage products", "inspect store operations"],
-        },
-    ];
-    blueprints.extend(additional_scaffolded_integration_blueprints());
-    blueprints
-}
-
-fn build_planned_app_integrations(db: &db::Db) -> Vec<AppIntegrationStatus> {
-    planned_app_integration_blueprints()
-        .into_iter()
-        .filter(|blueprint| {
-            blueprint.id != "microsoft-365"
-                && blueprint.id != "slack"
-                && blueprint.id != "github"
-                && blueprint.id != "notion"
-                && blueprint.id != "dropbox"
-                && blueprint.id != "apple-calendar"
-                && blueprint.id != "apple-reminders"
-                && blueprint.id != "icloud-drive"
-                && blueprint.id != "apple-icloud"
-        })
-        .map(|blueprint| {
-            let owner_setup_complete = if blueprint.requires_owner_setup {
-                blueprint.owner_setup_fields.iter().all(|field| {
-                    !field.required
-                        || integration_owner_field_present(db, blueprint.id, &field.key)
-                })
-            } else {
-                true
-            };
-
-            let status = if owner_setup_complete {
-                "scaffolded"
-            } else {
-                "planned"
-            };
-            let detail = if owner_setup_complete {
-                format!(
-                    "{} Owner setup is saved for this provider, but user-facing actions are not wired yet.",
-                    blueprint.detail
-                )
-            } else {
-                blueprint.detail.to_string()
-            };
-
-            AppIntegrationStatus {
-                id: blueprint.id.to_string(),
-                title: blueprint.title.to_string(),
-                category: blueprint.category.to_string(),
-                status: status.to_string(),
-                auth_kind: blueprint.auth_kind.to_string(),
-                summary: blueprint.summary.to_string(),
-                detail,
-                connected_account: None,
-                remembered_on_device: false,
-                requires_owner_setup: blueprint.requires_owner_setup,
-                owner_setup_complete,
-                user_sign_in_required: blueprint.user_sign_in_required,
-                owner_setup_fields: blueprint.owner_setup_fields,
-                supported_actions: blueprint
-                    .supported_actions
-                    .into_iter()
-                    .map(|value| value.to_string())
-                    .collect(),
-            }
-        })
-        .collect()
-}
-
-fn known_planned_integration_field_keys(integration_id: &str) -> Option<Vec<String>> {
-    planned_app_integration_blueprints()
-        .into_iter()
-        .find(|blueprint| blueprint.id == integration_id)
-        .map(|blueprint| {
-            blueprint
-                .owner_setup_fields
-                .into_iter()
-                .map(|field| field.key)
-                .collect()
-        })
-}
-
 /// Google reviews the scopes in two steps (Hector, 17 Nov): sending and calendar first (no
 /// security audit), reading and organising mail (gmail.modify, a restricted scope) after. The
 /// sign-in asks only for what Google has approved; flip this when gmail.modify is approved.
@@ -24033,7 +22436,7 @@ fn fetch_github_account_login(access_token: &str) -> Result<String, String> {
 }
 
 fn ensure_github_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    load_github_credentials(db_arc)?
+    from_saved(db_arc, load_github_credentials_from_db)?
         .access_token
         .ok_or_else(|| {
             "GitHub is not connected yet. Connect it in Settings > Admin first.".to_string()
@@ -24041,7 +22444,7 @@ fn ensure_github_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, Str
 }
 
 fn begin_github_device_connect_internal(db_arc: &Arc<Mutex<db::Db>>) -> Result<oauth::Started, String> {
-    let client_id = load_github_credentials(db_arc)?
+    let client_id = from_saved(db_arc, load_github_credentials_from_db)?
         .client_id
         .ok_or_else(|| "GitHub is not configured for this build yet. Add the GitHub OAuth app client ID in Settings > Admin first.".to_string())?;
     let request = crate::browser::make_http_client(12)?
@@ -24162,7 +22565,7 @@ fn notion_token_request(
 }
 
 fn refresh_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_notion_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_notion_credentials_from_db)?;
     let client_id = credentials.client_id.ok_or_else(|| "Notion client ID is not configured".to_string())?;
     let client_secret = credentials.client_secret.ok_or_else(|| "Notion client secret is not configured".to_string())?;
     let refresh_token = credentials.refresh_token.ok_or_else(|| "Notion refresh token is not configured".to_string())?;
@@ -24190,7 +22593,7 @@ fn refresh_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
 }
 
 fn ensure_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_notion_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_notion_credentials_from_db)?;
     if let Some(access_token) = credentials.access_token {
         return Ok(access_token);
     }
@@ -24201,7 +22604,7 @@ fn ensure_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, Str
 }
 
 fn begin_notion_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
-    let credentials = load_notion_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_notion_credentials_from_db)?;
     let client_id = credentials
         .client_id
         .ok_or_else(|| "Notion is not configured for this build yet. Add the Notion OAuth app client ID in Settings > Admin first.".to_string())?;
@@ -24458,7 +22861,7 @@ fn dropbox_token_request(
 }
 
 fn refresh_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_dropbox_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_dropbox_credentials_from_db)?;
     let client_id = credentials.client_id.ok_or_else(|| "Dropbox client ID is not configured".to_string())?;
     let client_secret = credentials.client_secret.ok_or_else(|| "Dropbox client secret is not configured".to_string())?;
     let refresh_token = credentials.refresh_token.ok_or_else(|| "Dropbox refresh token is not configured".to_string())?;
@@ -24484,7 +22887,7 @@ fn refresh_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, S
 }
 
 fn ensure_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_dropbox_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_dropbox_credentials_from_db)?;
     if let Some(access_token) = credentials.access_token {
         return Ok(access_token);
     }
@@ -24495,7 +22898,7 @@ fn ensure_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
 }
 
 fn begin_dropbox_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
-    let credentials = load_dropbox_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_dropbox_credentials_from_db)?;
     let client_id = credentials
         .client_id
         .ok_or_else(|| "Dropbox is not configured for this build yet. Add the Dropbox OAuth app client ID in Settings > Admin first.".to_string())?;
@@ -24891,7 +23294,7 @@ fn is_probable_slack_channel_id(raw: &str) -> bool {
 }
 
 fn ensure_slack_bot_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    load_slack_credentials(db_arc)?.bot_token.ok_or_else(|| {
+    from_saved(db_arc, load_slack_credentials_from_db)?.bot_token.ok_or_else(|| {
         "Slack is not configured yet. Save a workspace bot token in Settings > Admin first."
             .to_string()
     })
@@ -25238,7 +23641,7 @@ fn save_google_setting(db: &db::Db, key: &str, value: Option<&str>) -> Result<()
 }
 
 fn begin_google_workspace_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
-    let credentials = load_google_workspace_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_google_workspace_credentials_from_db)?;
     let client_id = credentials.client_id.ok_or_else(|| "Google client ID is not configured".to_string())?;
     let client_secret = credentials.client_secret.filter(|secret| !secret.is_empty());
     let saved_refresh_token = credentials.refresh_token;
@@ -25297,7 +23700,7 @@ fn begin_google_workspace_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, ap
 }
 
 fn refresh_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_google_workspace_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_google_workspace_credentials_from_db)?;
     let client_id = credentials
         .client_id
         .ok_or_else(|| "Google client ID is not configured".to_string())?;
@@ -25393,7 +23796,7 @@ fn refresh_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
 }
 
 fn ensure_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_google_workspace_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_google_workspace_credentials_from_db)?;
     let now = current_unix_seconds();
 
     if let Some(access_token) = credentials.access_token {
@@ -26103,7 +24506,7 @@ fn microsoft_365_graph_base_url(path: &str) -> Result<reqwest::Url, String> {
 }
 
 fn begin_microsoft_365_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
-    let credentials = load_microsoft_365_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_microsoft_365_credentials_from_db)?;
     let tenant_id = credentials.tenant_id.unwrap_or_else(|| "common".to_string());
     let client_id = credentials.client_id.ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
     let client_secret = credentials.client_secret;
@@ -26175,7 +24578,7 @@ fn begin_microsoft_365_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: 
 }
 
 fn refresh_microsoft_365_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_microsoft_365_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_microsoft_365_credentials_from_db)?;
     let authority = microsoft_365_authority_base(credentials.tenant_id.as_deref());
     let client_id = credentials.client_id.ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
     let refresh_token =
@@ -26211,7 +24614,7 @@ fn refresh_microsoft_365_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<Str
 }
 
 fn ensure_microsoft_365_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_microsoft_365_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_microsoft_365_credentials_from_db)?;
     let now = current_unix_seconds();
 
     if let Some(access_token) = credentials.access_token {
@@ -27937,11 +26340,11 @@ fn select_workspace_calendar_provider(
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Result<WorkspaceCalendarProvider, String> {
     let google_status = build_google_workspace_status_from_credentials(
-        &load_google_workspace_credentials(db_arc)
+        &from_saved(db_arc, load_google_workspace_credentials_from_db)
             .map_err(|_| "Google Calendar is not configured yet.".to_string())?,
     );
     let microsoft_status = build_microsoft_365_status_from_credentials(
-        &load_microsoft_365_credentials(db_arc)
+        &from_saved(db_arc, load_microsoft_365_credentials_from_db)
             .map_err(|_| "Microsoft 365 Calendar is not configured yet.".to_string())?,
     );
     let apple_status = {
@@ -28022,11 +26425,11 @@ fn select_workspace_mail_provider(
         build_apple_icloud_status_from_db(&db)
     };
     let google_status = build_google_workspace_status_from_credentials(
-        &load_google_workspace_credentials(db_arc)
+        &from_saved(db_arc, load_google_workspace_credentials_from_db)
             .map_err(|_| "Gmail is not configured yet.".to_string())?,
     );
     let microsoft_status = build_microsoft_365_status_from_credentials(
-        &load_microsoft_365_credentials(db_arc)
+        &from_saved(db_arc, load_microsoft_365_credentials_from_db)
             .map_err(|_| "Microsoft 365 mail is not configured yet.".to_string())?,
     );
 
@@ -49514,554 +47917,24 @@ pub fn list_app_integrations(state: State<AppState>) -> Result<Vec<AppIntegratio
         .collect::<HashSet<_>>();
 
     let db = state.db.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    let google_status = build_google_workspace_status_from_db(&db);
-    let microsoft_365_status = build_microsoft_365_status_from_db(&db);
-    let github_status = build_github_status_from_db(&db);
-    let notion_status = build_notion_status_from_db(&db);
-    let dropbox_status = build_dropbox_status_from_db(&db);
-    let slack_status = build_slack_status_from_db(&db);
-    let apple_status = build_apple_icloud_status_from_db(&db);
-    let planned_integrations = build_planned_app_integrations(&db);
-    let obsidian_config = db
+    let accounts = Accounts::from_db(&db);
+    let planned = build_planned_app_integrations(&db);
+    let obsidian = db
         .get_obsidian_vault_config()
         .map_err(|e| format!("Failed to read Obsidian config: {e}"))?;
     drop(db);
 
-    let obsidian_auto_sync_active =
-        is_obsidian_sync_active(&state, obsidian_config.vault_path.as_deref());
-    let general_desktop_allowed =
-        operator_permission_effectively_allowed(&permissions, OPERATOR_GENERAL_DESKTOP);
-    let browser_allowed =
-        operator_permission_effectively_allowed(&permissions, OPERATOR_BROWSER_AUTOMATION);
-    let filesystem_allowed =
-        operator_permission_effectively_allowed(&permissions, OPERATOR_FILESYSTEM_ACCESS);
-    let outbound_allowed =
-        operator_permission_effectively_allowed(&permissions, OPERATOR_OUTBOUND_ACTIONS);
-    let uia_available = cfg!(target_os = "windows") && crate::hardware::find_uia_model().is_some();
-    let apple_account_connected = apple_status.signed_in;
-    let apple_supported_actions = if apple_status.native_macos_available {
-        vec![
-            "read recent iCloud Mail headers via IMAP after account connection".to_string(),
-            "read and create iCloud Calendar events via CalDAV".to_string(),
-            "read iCloud Contacts via CardDAV".to_string(),
-            "read and create iCloud Reminders via CalDAV".to_string(),
-            "native Apple Mail sending adapter present but not auto-approved".to_string(),
-        ]
-    } else {
-        vec![
-            "read recent iCloud Mail headers via IMAP".to_string(),
-            "read and create iCloud Calendar events via CalDAV".to_string(),
-            "read iCloud Contacts via CardDAV".to_string(),
-            "read and create iCloud Reminders via CalDAV".to_string(),
-        ]
+    let obsidian_syncs_itself = is_obsidian_sync_active(&state, obsidian.vault_path.as_deref());
+    let is_allowed = |permission| operator_permission_effectively_allowed(&permissions, permission);
+    let allowed = Allowed {
+        desktop: is_allowed(OPERATOR_GENERAL_DESKTOP),
+        browser: is_allowed(OPERATOR_BROWSER_AUTOMATION),
+        files: is_allowed(OPERATOR_FILESYSTEM_ACCESS),
+        outbound: is_allowed(OPERATOR_OUTBOUND_ACTIONS),
+        uia_model: cfg!(target_os = "windows") && crate::hardware::find_uia_model().is_some(),
     };
-
-    let mut integrations = vec![
-        AppIntegrationStatus {
-            id: "microsoft-365".to_string(),
-            title: "Microsoft 365".to_string(),
-            category: "workspace".to_string(),
-            status: if microsoft_365_status.mail_ready && microsoft_365_status.calendar_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "microsoft-sign-in".to_string(),
-            summary: "One Microsoft sign-in for Outlook mail and Calendar.".to_string(),
-            detail: if microsoft_365_status.signed_in {
-                "GreenCube can reuse the connected Microsoft 365 account for Outlook mail and calendar actions in the background."
-                    .to_string()
-            } else if microsoft_365_status.client_id_configured {
-                "Microsoft 365 sign-in is wired for this build, but no user account is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level Microsoft app configuration before users can sign in."
-                    .to_string()
-            },
-            connected_account: microsoft_365_status.account_email.clone(),
-            remembered_on_device: microsoft_365_status.remembered_on_device,
-            requires_owner_setup: !microsoft_365_status.client_id_configured,
-            owner_setup_complete: microsoft_365_status.client_id_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "send Outlook mail".to_string(),
-                "read calendar events".to_string(),
-                "create calendar events".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "slack".to_string(),
-            title: "Slack".to_string(),
-            category: "collaboration".to_string(),
-            status: if slack_status.message_ready && slack_status.connected_at.is_some() {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "workspace-bot-token".to_string(),
-            summary: "Remembered Slack workspace access for channels and messages.".to_string(),
-            detail: if let Some(workspace_name) = slack_status.workspace_name.as_deref() {
-                format!(
-                    "GreenCube can use the remembered Slack workspace {workspace_name} to browse visible channels and post messages in the background."
-                )
-            } else if slack_status.bot_token_configured {
-                "A Slack bot token is packaged for this build. Click Connect Slack workspace once to validate it; end users do not need to paste tokens."
-                    .to_string()
-            } else if slack_status.client_id_configured
-                || slack_status.client_secret_configured
-                || slack_status.signing_secret_configured
-            {
-                "Slack app metadata is packaged, but live channel actions need a bot token. Add slack_bot_token to the owner config before shipping."
-                    .to_string()
-            } else {
-                "Slack setup is owner-only: create a Slack app, install it to a workspace, grant channel list and message scopes, then package slack_bot_token."
-                    .to_string()
-            },
-            connected_account: slack_status.workspace_name.clone(),
-            remembered_on_device: slack_status.remembered_on_device,
-            requires_owner_setup: !slack_status.bot_token_configured,
-            owner_setup_complete: slack_status.bot_token_configured,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "list visible Slack channels".to_string(),
-                "send Slack messages".to_string(),
-                "post into installed workspace channels".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "github".to_string(),
-            title: "GitHub".to_string(),
-            category: "developer".to_string(),
-            status: if github_status.repo_ready && github_status.issue_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "github-device-flow".to_string(),
-            summary: "One GitHub sign-in for repositories and issue workflows.".to_string(),
-            detail: if let Some(login) = github_status.account_login.as_deref() {
-                format!(
-                    "GreenCube can reuse the connected GitHub account {login} for repository lookup and issue creation in the background."
-                )
-            } else if github_status.client_id_configured {
-                "GitHub sign-in is wired for this build, but no GitHub account is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level GitHub OAuth app client ID before users can sign in."
-                    .to_string()
-            },
-            connected_account: github_status.account_login.clone(),
-            remembered_on_device: github_status.remembered_on_device,
-            requires_owner_setup: !github_status.client_id_configured,
-            owner_setup_complete: github_status.client_id_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "list repositories".to_string(),
-                "create issues".to_string(),
-                "future pull request workflows".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "notion".to_string(),
-            title: "Notion".to_string(),
-            category: "knowledge".to_string(),
-            status: if notion_status.search_ready && notion_status.page_create_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "notion-sign-in".to_string(),
-            summary: "One Notion sign-in for docs search and page creation.".to_string(),
-            detail: if let Some(workspace_name) = notion_status.workspace_name.as_deref() {
-                format!(
-                    "GreenCube can reuse the connected Notion workspace {workspace_name} for page search and page creation in the background."
-                )
-            } else if notion_status.client_id_configured && notion_status.client_secret_configured {
-                "Notion sign-in is wired for this build, but no Notion workspace is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level Notion OAuth app configuration before users can sign in."
-                    .to_string()
-            },
-            connected_account: notion_status
-                .account_name
-                .clone()
-                .or_else(|| notion_status.workspace_name.clone()),
-            remembered_on_device: notion_status.remembered_on_device,
-            requires_owner_setup: !(notion_status.client_id_configured
-                && notion_status.client_secret_configured),
-            owner_setup_complete: notion_status.client_id_configured
-                && notion_status.client_secret_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "search Notion pages".to_string(),
-                "create Notion pages".to_string(),
-                "future markdown page updates".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "dropbox".to_string(),
-            title: "Dropbox".to_string(),
-            category: "files".to_string(),
-            status: if dropbox_status.file_list_ready && dropbox_status.upload_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "dropbox-sign-in".to_string(),
-            summary: "One Dropbox sign-in for cloud file browsing and text uploads.".to_string(),
-            detail: if let Some(account_name) = dropbox_status.account_name.as_deref() {
-                format!(
-                    "GreenCube can reuse the connected Dropbox account {account_name} for file listing and text uploads in the background."
-                )
-            } else if dropbox_status.client_id_configured && dropbox_status.client_secret_configured
-            {
-                "Dropbox sign-in is wired for this build, but no Dropbox account is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level Dropbox OAuth app configuration before users can sign in."
-                    .to_string()
-            },
-            connected_account: dropbox_status
-                .account_email
-                .clone()
-                .or_else(|| dropbox_status.account_name.clone()),
-            remembered_on_device: dropbox_status.remembered_on_device,
-            requires_owner_setup: !(dropbox_status.client_id_configured
-                && dropbox_status.client_secret_configured),
-            owner_setup_complete: dropbox_status.client_id_configured
-                && dropbox_status.client_secret_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "list Dropbox files".to_string(),
-                "search Dropbox files".to_string(),
-                "upload text files".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "google-workspace".to_string(),
-            title: "Google Workspace".to_string(),
-            category: "workspace".to_string(),
-            status: if google_status.gmail_ready && google_status.calendar_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "google-sign-in".to_string(),
-            summary: "One Google sign-in for Gmail and Calendar.".to_string(),
-            detail: if google_status.signed_in {
-                "GreenCube can reuse the connected Google account for Gmail and Calendar actions in the background."
-                    .to_string()
-            } else if google_status.client_id_configured {
-                "Google sign-in is wired for this build, but no user account is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level Google OAuth app configuration before users can sign in."
-                    .to_string()
-            },
-            connected_account: google_status.account_email.clone(),
-            remembered_on_device: google_status.remembered_on_device,
-            requires_owner_setup: !google_status.client_id_configured,
-            owner_setup_complete: google_status.client_id_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "send Gmail messages".to_string(),
-                "read calendar events".to_string(),
-                "create calendar events".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "google-places".to_string(),
-            title: "Google Places".to_string(),
-            category: "maps".to_string(),
-            status: if google_status.places_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "owner-api-key".to_string(),
-            summary: "Nearby place and restaurant search.".to_string(),
-            detail: if google_status.places_ready {
-                "The build has a Places key, so nearby search can run for all users without another sign-in."
-                    .to_string()
-            } else {
-                "Google Places is no-login for users. Enable Places API in Google Cloud, restrict the key, then package places_api_key or GREENCUBE_GOOGLE_PLACES_API_KEY."
-                    .to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: !google_status.places_ready,
-            owner_setup_complete: google_status.places_ready,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "find nearby restaurants".to_string(),
-                "lookup local businesses".to_string(),
-                "resolve place details".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: if cfg!(target_os = "windows") {
-                "windows-desktop".to_string()
-            } else if cfg!(target_os = "macos") {
-                "macos-local-tools".to_string()
-            } else {
-                "desktop-local-tools".to_string()
-            },
-            title: if cfg!(target_os = "windows") {
-                "Windows desktop apps".to_string()
-            } else if cfg!(target_os = "macos") {
-                "macOS local tools".to_string()
-            } else {
-                "Local desktop tools".to_string()
-            },
-            category: "desktop".to_string(),
-            status: if cfg!(target_os = "windows") && general_desktop_allowed && uia_available {
-                "ready".to_string()
-            } else if !cfg!(target_os = "windows") && general_desktop_allowed {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-permission".to_string(),
-            summary: if cfg!(target_os = "windows") {
-                "Desktop app-use through Windows UI automation.".to_string()
-            } else if cfg!(target_os = "macos") {
-                "Open Finder, Terminal, and browser surfaces and run approved local commands."
-                    .to_string()
-            } else {
-                "Open local desktop surfaces and run approved local commands.".to_string()
-            },
-            detail: if cfg!(target_os = "macos") && !general_desktop_allowed {
-                "Local macOS actions are still gated in Admin settings. UI clicking and typing automation is not included in this build."
-                    .to_string()
-            } else if cfg!(target_os = "macos") {
-                "Approved Finder, Terminal, browser, and shell actions are available. UI clicking and typing automation remains Windows-only."
-                    .to_string()
-            } else if !cfg!(target_os = "windows") && !general_desktop_allowed {
-                "Local desktop actions are still gated in Admin settings.".to_string()
-            } else if !cfg!(target_os = "windows") {
-                "Approved local surface and shell actions are available; UI automation is not included on this platform."
-                    .to_string()
-            } else if !uia_available {
-                "GreenCube needs a downloaded chat model before UIA app control can run on this machine."
-                    .to_string()
-            } else if !general_desktop_allowed {
-                "The local desktop-control permission is still gated in Admin settings.".to_string()
-            } else {
-                "Windows desktop control is ready for supported local apps like Notepad, Calculator, Explorer, and Settings."
-                    .to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: if cfg!(target_os = "windows") {
-                vec![
-                    "open local apps".to_string(),
-                    "click UI controls".to_string(),
-                    "type into apps".to_string(),
-                    "read UI text".to_string(),
-                ]
-            } else {
-                vec![
-                    "open local desktop surfaces".to_string(),
-                    "run approved local shell commands".to_string(),
-                    "list and manage approved files".to_string(),
-                ]
-            },
-        },
-        AppIntegrationStatus {
-            id: "apple-icloud".to_string(),
-            title: "Apple / iCloud".to_string(),
-            category: "workspace".to_string(),
-            status: if apple_status.mail_ready
-                && apple_status.calendar_ready
-                && apple_status.contacts_ready
-                && apple_status.reminders_ready
-            {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: if apple_status.signed_in {
-                "icloud-app-password".to_string()
-            } else if apple_status.native_macos_available {
-                "macos-native".to_string()
-            } else {
-                "icloud-app-password".to_string()
-            },
-            summary: "iCloud Mail, Calendar, Contacts, and Reminders.".to_string(),
-            detail: if apple_status.signed_in {
-                "GreenCube validated this account separately against iCloud Calendar, Contacts, and Mail. Calendar and Reminders use CalDAV, Contacts uses CardDAV, and Mail headers are read through IMAP. iCloud Drive and protocol-based mail sending are not enabled."
-                    .to_string()
-            } else if apple_status.apple_id_configured
-                || apple_status.app_specific_password_configured
-            {
-                "Apple/iCloud credentials exist but have not passed the current Calendar, Contacts, and Mail validation. Reconnect the account before enabling iCloud-backed actions."
-                    .to_string()
-            } else if apple_status.native_macos_available {
-                "The native Apple Mail adapter is present on this Mac, but GreenCube does not assume that Mail is configured or that Automation permission was granted. Connect iCloud with an app-specific password to enable verified read and calendar/reminder actions."
-                    .to_string()
-            } else {
-                "Connect with an Apple ID plus an app-specific password. GreenCube validates Calendar, Contacts, and Mail before it stores the connection."
-                    .to_string()
-            },
-            connected_account: if apple_status.signed_in {
-                apple_status.account_email.clone()
-            } else {
-                None
-            },
-            remembered_on_device: apple_status.remembered_on_device,
-            // Apple supplies no app-level OAuth client for these protocols.
-            // The Apple ID/app password belong to the user, not the app
-            // owner, so this must not appear as a packaged-build blocker.
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: !apple_account_connected,
-            owner_setup_fields: Vec::new(),
-            supported_actions: apple_supported_actions,
-        },
-        AppIntegrationStatus {
-            id: "browser-automation".to_string(),
-            title: "Browser automation".to_string(),
-            category: "desktop".to_string(),
-            status: if browser_allowed {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-permission".to_string(),
-            summary: "Background live search, page reading, and gated browser actions.".to_string(),
-            detail: if browser_allowed {
-                "Background live search is available, and explicit browser actions are approved for this device."
-                    .to_string()
-            } else {
-                "Background live search works without opening a browser tab. Explicit browser automation is still gated in Admin settings."
-                    .to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "search the web".to_string(),
-                "fetch pages in the background".to_string(),
-                "open the system browser for sign-in".to_string(),
-                "permission-gated visible browser workflows".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "filesystem".to_string(),
-            title: "Local files".to_string(),
-            category: "files".to_string(),
-            status: if filesystem_allowed {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-permission".to_string(),
-            summary: "Read and write local files on this PC.".to_string(),
-            detail: if filesystem_allowed {
-                "Local file workflows are approved for this device.".to_string()
-            } else {
-                "Local file read/write automation is still gated in Admin settings.".to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "read text files".to_string(),
-                "write text files".to_string(),
-                "browse folders".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "obsidian".to_string(),
-            title: "Obsidian".to_string(),
-            category: "knowledge".to_string(),
-            status: if obsidian_config.vault_path.is_some() {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-folder".to_string(),
-            summary: "Vault sync and memory import from local markdown notes.".to_string(),
-            detail: if let Some(vault_path) = obsidian_config.vault_path.as_deref() {
-                format!(
-                    "Connected to the local vault at {} with {} synced note{}{}.",
-                    vault_path,
-                    obsidian_config.note_count,
-                    if obsidian_config.note_count == 1 {
-                        ""
-                    } else {
-                        "s"
-                    },
-                    if obsidian_auto_sync_active {
-                        " Auto-sync is active."
-                    } else {
-                        ""
-                    }
-                )
-            } else {
-                "No Obsidian vault is connected yet on this device.".to_string()
-            },
-            connected_account: None,
-            remembered_on_device: true,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "sync markdown notes".to_string(),
-                "import memories".to_string(),
-                "rescan vault content".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "outbound-actions".to_string(),
-            title: "Generic outbound actions".to_string(),
-            category: "automation".to_string(),
-            status: if outbound_allowed {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-permission".to_string(),
-            summary: "Non-Google side effects like generic submissions and external actions."
-                .to_string(),
-            detail: if outbound_allowed {
-                "Generic outbound actions are approved for this device.".to_string()
-            } else {
-                "Non-Google external side effects are still gated in Admin settings.".to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "future form submissions".to_string(),
-                "external action workflows".to_string(),
-            ],
-        },
-    ];
-
-    integrations.extend(planned_integrations);
+    let mut integrations = connection_list(&accounts, &allowed, &obsidian, obsidian_syncs_itself);
+    integrations.extend(planned);
     Ok(integrations)
 }
 
@@ -78732,17 +76605,17 @@ summarise this");
             ..GoogleWorkspaceCredentials::default()
         };
         let github = GitHubCredentials {
-            client_id: super::configured_github_client_id(),
-            client_secret: super::configured_github_client_secret(),
+            client_id: packaged("GITHUB_CLIENT_ID"),
+            client_secret: packaged("GITHUB_CLIENT_SECRET"),
             ..GitHubCredentials::default()
         };
         let notion = NotionCredentials {
-            client_id: super::configured_notion_client_id(),
-            client_secret: super::configured_notion_client_secret(),
+            client_id: packaged("NOTION_CLIENT_ID"),
+            client_secret: packaged("NOTION_CLIENT_SECRET"),
             ..NotionCredentials::default()
         };
         let slack = SlackCredentials {
-            bot_token: super::configured_slack_bot_token(),
+            bot_token: packaged("SLACK_BOT_TOKEN"),
             ..SlackCredentials::default()
         };
 
