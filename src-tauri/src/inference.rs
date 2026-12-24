@@ -306,17 +306,29 @@ enum MtpPlacement {
     Skip,
 }
 
+/// Whether a processor-only machine has enough free RAM left after loading the
+/// main engine to also hold the helper model and its working room without
+/// pushing the PC into Windows Memory Compression. Matches `runtime::ram_margin`.
+fn cpu_mtp_has_ram_headroom(available_bytes: u64, total_bytes: u64, draft_file_bytes: u64) -> bool {
+    let margin = (total_bytes / 10).max(3 << 29);
+    let draft_budget = draft_file_bytes.saturating_mul(2).max(512 << 20);
+    available_bytes >= margin.saturating_add(draft_budget)
+}
+
 fn decide_mtp_placement(
     target_on_gpu: bool,
     ladder_allows_gpu_mtp: bool,
+    cpu_ram_headroom: bool,
 ) -> MtpPlacement {
-    match (target_on_gpu, ladder_allows_gpu_mtp) {
-        (true, true) => MtpPlacement::Gpu,
-        (true, false) => MtpPlacement::Skip,
+    match (target_on_gpu, ladder_allows_gpu_mtp, cpu_ram_headroom) {
+        (true, true, _) => MtpPlacement::Gpu,
+        (true, false, _) => MtpPlacement::Skip,
         // A fixed number of guesses made processors slower in chat, so the helper used
         // to stay off there. `DraftDepth` rests when guessing does not pay (Gemma E4B on
         // a Core Ultra 5 125U, 23 Dec 2026: chat -3 to +1%, corrections and JSON +80%).
-        (false, _) => MtpPlacement::Cpu,
+        // Still skip when free RAM is too tight to hold the helper beside the main model.
+        (false, _, true) => MtpPlacement::Cpu,
+        (false, _, false) => MtpPlacement::Skip,
     }
 }
 
@@ -335,14 +347,25 @@ pub fn load_mtp_companion(
         return;
     };
     let draft_str = draft_path.to_string_lossy();
+    let cpu_ram_headroom = if use_gpu {
+        false
+    } else {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        let avail = crate::hardware::available_memory_bytes(&sys);
+        let total = sys.total_memory();
+        let draft_bytes = std::fs::metadata(&draft_path).map(|m| m.len()).unwrap_or(0);
+        cpu_mtp_has_ram_headroom(avail, total, draft_bytes)
+    };
     let placement = decide_mtp_placement(
         use_gpu,
         crate::runtime::gpu_mtp_allowed(),
+        cpu_ram_headroom,
     );
     let loaded: Option<(LlamaModel, bool)> = match placement {
         MtpPlacement::Skip => {
             log::info!(
-                "Skipping MTP speculative drafter (target_on_gpu={use_gpu}, rung={})",
+                "Skipping MTP speculative drafter (target_on_gpu={use_gpu}, rung={}, cpu_ram_headroom={cpu_ram_headroom})",
                 crate::runtime::fit_rung().label()
             );
             return;
@@ -5062,11 +5085,25 @@ mod tests {
         assert!(decide_quantized_kv(None, true, false, FitKvMode::Auto, false, false, Some(131_072), 40));
         // MTP placement gate honours the ladder's gpu_mtp_allowed decision,
         // skips cross-device CPU MTP when target is on GPU, and keeps the helper
-        // beside an engine that runs on the processor.
-        assert_eq!(decide_mtp_placement(true, true), MtpPlacement::Gpu);
-        assert_eq!(decide_mtp_placement(true, false), MtpPlacement::Skip);
-        assert_eq!(decide_mtp_placement(false, true), MtpPlacement::Cpu);
-        assert_eq!(decide_mtp_placement(false, false), MtpPlacement::Cpu);
+        // beside a processor engine only while free RAM has headroom.
+        assert_eq!(decide_mtp_placement(true, true, false), MtpPlacement::Gpu);
+        assert_eq!(decide_mtp_placement(true, false, true), MtpPlacement::Skip);
+        assert_eq!(decide_mtp_placement(false, true, true), MtpPlacement::Cpu);
+        assert_eq!(decide_mtp_placement(false, false, true), MtpPlacement::Cpu);
+        assert_eq!(decide_mtp_placement(false, true, false), MtpPlacement::Skip);
+        assert_eq!(decide_mtp_placement(false, false, false), MtpPlacement::Skip);
+
+        const GB: u64 = 1 << 30;
+        const MB: u64 = 1 << 20;
+        // Clean 16 GB laptop (~3.2 GB free after E4B, 158 MB draft): plenty of room.
+        assert!(cpu_mtp_has_ram_headroom(3_200 * MB, 16 * GB, 158 * MB));
+        // Tight 8 GB laptop (1.7 GB free after E2B, 98 MB draft): below 1.5 GB margin + 512 MB budget.
+        assert!(!cpu_mtp_has_ram_headroom(1_700 * MB, 8 * GB, 98 * MB));
+        // Clean 8 GB laptop (2.5 GB free after E2B): enough room.
+        assert!(cpu_mtp_has_ram_headroom(2_500 * MB, 8 * GB, 98 * MB));
+        // Large 1.5 GB companion draft needs 3 GB budget + margin.
+        assert!(!cpu_mtp_has_ram_headroom(3_500 * MB, 16 * GB, 1_500 * MB));
+        assert!(cpu_mtp_has_ram_headroom(5_000 * MB, 16 * GB, 1_500 * MB));
     }
 
     #[test]
