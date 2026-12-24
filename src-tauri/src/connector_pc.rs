@@ -69,14 +69,14 @@ impl Connector for WhatsApp {
             title: "Write a WhatsApp message".into(),
             asks: Asks {
                 verbs: list(&["send", "text", "message", "write", "tell", "manda", "mandale", "envia", "enviale", "escribe", "escribele", "dile", "digues", "envia li", "escriu", "escriu li",
-                    // "abre whatsapp y ponle a mi madre q el martes no como en casa" was answered "as a
-                    // language model I can't open apps" (Breaker R9-15, 20 Nov).
+                    // "abre whatsapp y ponle a mi madre q el martes no como en casa" was answered "as a language model
+                    // I can't open apps".
                     "ponle", "ponles", "abre", "open", "obre", "avisa", "avisale", "posali", "posa li", "contestale", "respondele",
-                    // "fes un whatsapp al 624664115 dient que..." got "no puc enviar missatges" (fresh set b, m34, 23 Nov).
+                    // "fes un whatsapp al 624664115 dient que..." got "no puc enviar missatges".
                     "fes", "haz", "hazme", "make", "redacta", "prepara"]),
                 things: list(APP_WORDS),
                 alone: list(&["por whatsapp", "on whatsapp", "per whatsapp", "al whatsapp", "by whatsapp", "x whatsapp", "por wasap", "por wsp"]),
-                // "mi madre dice q no le contesto al whatsapp, q me decía en el correo?" made a WhatsApp card (set i, m53, 30 Nov).
+                // "mi madre dice q no le contesto al whatsapp, q me decía en el correo?" made a WhatsApp card.
                 not_with: list(&["what is whatsapp", "que es whatsapp", "how do i", "como se", "whatsapp web not working", "my whatsapp", "mi whatsapp", "el meu whatsapp",
                     "en el correo", "in the email", "al correu", "en el correu", "que me decia", "q me decia", "que me dijo", "what did she say", "what was in", "no le contesto", "no li contesto"]),
                 ..Default::default()
@@ -144,9 +144,9 @@ pub fn cancels_an_open_whatsapp(message: &str, last_answer: &str) -> bool {
     opened && cancels && plain.split_whitespace().count() <= 6
 }
 
-/// "ponle la fecha tb", "add the date" right after WhatsApp was opened with "el martes no como en
-/// casa": the same message with the day's date from the clock, for the same chat. Both engines asked
-/// "which date?" though the message said Tuesday (Breaker R9-15, 20 Nov). Returns (text, to).
+/// "ponle la fecha tb", "add the date" right after WhatsApp was opened with "el martes no como en casa": the same
+/// message with the day's date from the clock, for the same chat. Both engines asked "which date?" though the message
+/// said Tuesday. Returns (text, to).
 pub fn dated_whatsapp(message: &str, last_answer: &str, today: time::Date) -> Option<(String, String)> {
     let plain = format!(" {} ", crate::routing::normalize(message));
     let asks_date = [" fecha", " the date", " a date", " data ", " la data", " date "].iter().any(|w| plain.contains(w));
@@ -207,9 +207,8 @@ pub fn dated_whatsapp(message: &str, last_answer: &str, today: time::Date) -> Op
     Some((format!("{}{}{}", &text[..cut], dated, &text[cut..]), to))
 }
 
-/// "ok just whatsapp it to her", "pásalo por wasap" right after a card (a deck, a document): a card
-/// is a file, not a text WhatsApp can be opened with, so the app says how it goes. Qwen said "I
-/// cannot send WhatsApp messages" (Breaker R4-18, 20 Nov).
+/// "ok just whatsapp it to her", "pásalo por wasap" right after a card (a deck, a document): a card is a file, not a
+/// text WhatsApp can be opened with, so the app says how it goes. Qwen said "I cannot send WhatsApp messages".
 pub fn card_to_whatsapp(message: &str, last_answer: &str) -> bool {
     if !last_answer.contains("<greencube_artifact>") {
         return false;
@@ -335,11 +334,10 @@ fn without_app_asides(text: &str) -> String {
     sentences.concat().trim().trim_end_matches(['.', '!']).trim().to_string()
 }
 
-/// WhatsApp written the ways people type it, said the one way the rest of the app reads: "send a
-/// what's app to 624 664 115" got "I cannot send WhatsApp messages", "pásale a Irene un whats que sí"
-/// got the email card, and "text 624664115 that im running late" got "I cannot send a text" (set j,
-/// m51, 30 Nov). The app sends messages only by WhatsApp, so a text to a phone number is one.
-/// None when nothing changes.
+/// WhatsApp written the ways people type it, said the one way the rest of the app reads: "send a what's app to 624 664
+/// 115" got "I cannot send WhatsApp messages", "pásale a Irene un whats que sí" got the email card, and "text 624664115
+/// that im running late" got "I cannot send a text". The app sends messages only by WhatsApp, so a text to a phone
+/// number is one. None when nothing changes.
 pub fn spelled_out(message: &str) -> Option<String> {
     let mut out = message.to_string();
     for variant in ["what's app", "what\u{2019}s app", "whats app", "what app ", "wats app", "whatz app", "guats app"] {
@@ -357,7 +355,7 @@ pub fn spelled_out(message: &str) -> Option<String> {
             }
         }
     }
-    // "whatsapp my mum at 624664115 that I'm coming": WhatsApp as the verb got "I cannot send messages" (set i, m53, 30 Nov).
+    // "whatsapp my mum at 624664115 that I'm coming": WhatsApp as the verb got "I cannot send messages".
     let trimmed = out.trim_start();
     if let Some(rest) = ["whatsapp ", "WhatsApp ", "Whatsapp ", "wasap "].iter().find_map(|v| trimmed.strip_prefix(v)) {
         if rest.chars().next().is_some_and(|c| !c.is_ascii_digit() && c != '+') && !rest.to_lowercase().starts_with("web") && !rest.to_lowercase().starts_with("is ") {
@@ -389,22 +387,22 @@ fn tidy_name(who: &str) -> String {
 
 pub fn split_whatsapp(message: &str) -> Option<(String, String)> {
     let lower = message.to_lowercase();
-    // " q " / " k ": how "que" is typed ("dile a pau por wasap q mañana no voy a clase" was left
-    // as a draft to copy, the message never split from the name: Breaker round 4, 19 Nov).
-    // "wishing him a happy birthday", "para recordarle lo del dentista": the message is what follows,
-    // said as a wish or a reminder. Both got "I cannot send WhatsApp messages" (fresh set f, m39, 24 Nov).
+    // " q " / " k ": how "que" is typed ("dile a pau por wasap q mañana no voy a clase" was left as a draft to copy,
+    // the message never split from the name: Breaker round 4, 19 Nov). "wishing him a happy birthday", "para recordarle
+    // lo del dentista": the message is what follows, said as a wish or a reminder. Both got "I cannot send WhatsApp
+    // messages".
     const MARKERS: &[&str] = &[
         " saying ", " that ", " que ", " q ", " k ", " ke ", " diciendo ", " diciendole ", " diciéndole ", " diciendoles ", " diciéndoles ", " dient ", " dient-li ", ": ",
         " to say ", " message: ", " wishing ", " to wish ", " para recordarle ",
         " para recordarles ", " recordandole ", " to remind ", " per recordar li ", " per recordar-li ", " felicitandole ", " deseandole ", " para felicitarle ", " per felicitar lo ",
         " per felicitar-lo ", " per felicitar la ", " per felicitar-la ",
-        // A purpose said instead of the words: "envia-li un whatsapp a l'Aitana (624...) perquè vinga a
-        // donar-li menjar al gat" got "No puc enviar missatges de WhatsApp" (set h H057, m43 and m45).
+        // A purpose said instead of the words: "envia-li un whatsapp a l'Aitana (624...) perquè vinga a donar-li menjar
+        // al gat" got "No puc enviar missatges de WhatsApp".
         " perque ", " perquè ", " para que ", " pa que ", " per a que ", " per a què ", " so that ", " so she ", " so he ", " to ask ", " per demanar-li ", " para pedirle ",
-        // "escríbele a Marcos por WhatsApp preguntando cuánto le debo" got "No puedo enviar WhatsApp" (hater
-        // set, m51, 30 Nov), and "per a demanar-li si pot donar de menjar a Miso" a draft to copy.
+        // "escríbele a Marcos por WhatsApp preguntando cuánto le debo" got "No puedo enviar WhatsApp", and "per a
+        // demanar-li si pot donar de menjar a Miso" a draft to copy.
         " preguntando ", " preguntandole ", " preguntándole ", " asking ", " asking if ", " to ask if ", " per a demanar-li ", " per a demanar li ", " per preguntar-li ",
-        // "Envia-li un WhatsApp a l'Aitana, el seu número és el 624664115, a vore si pot venir..." (set i, m53, 30 Nov).
+        // "Envia-li un WhatsApp a l'Aitana, el seu número és el 624664115, a vore si pot venir...".
         " a vore si ", " a veure si ", " a ver si ", " para ver si ", " to see if ",
         " per a preguntar-li ", " demanant-li ", " pidiendole ", " pidiéndole ",
     ];
@@ -433,7 +431,7 @@ pub fn split_whatsapp(message: &str) -> Option<(String, String)> {
     const NOT_NAME: &[&str] = &["send", "text", "message", "write", "tell", "manda", "mandale", "mándale", "envia", "envía", "enviale", "envíale", "escribe", "escribele", "escríbele", "dile", "digues", "escriu", "ponle", "ponles", "abre", "open", "obre", "avisa", "avisale", "posali", "contestale", "respondele", "y", "and", "i", "a", "al", "to", "on", "por", "per", "by", "x", "en", "pls", "porfa", "please", "un", "mensaje", "missatge", "msg",
         "puedes", "podrias", "can", "could", "you", "u", "enviarle", "enviar", "mandar", "mandarle", "escribirle", "pots", "enviar-li", "favor", "number", "numero", "número",
         "envia-li", "escriu-li", "posa-li", "digues-li", "envia li", "escriu li", "posa li", "digues li",
-        // The words around the name: "send a message to ilan using whatsaap" kept "a to ilan using" (Hector, 0.1.52, 29 Nov).
+        // The words around the name: "send a message to ilan using whatsaap" kept "a to ilan using".
         "a", "to", "using", "via", "on", "by", "through", "with", "por", "con", "per", "amb", "un", "una", "mensaje", "missatge", "msg", "sayig", "sayin"];
     let before: Vec<&str> = message[..at].split_whitespace().filter(|w| {
         let plain = crate::routing::normalize(w);
@@ -442,8 +440,8 @@ pub fn split_whatsapp(message: &str) -> Option<(String, String)> {
     }).collect();
     let mut who = tidy_name(&before.join(" "));
     let mut text = text;
-    // The number said after the message: "...que esta noche le hago el bizum, su número es 624664115"
-    // opened WhatsApp with no number (set g, m40c, 25 Nov). The number goes to who it is for.
+    // The number said after the message: "...que esta noche le hago el bizum, su número es 624664115" opened WhatsApp
+    // with no number. The number goes to who it is for.
     if phone_in(&who).is_none() {
         let digits_at = text.char_indices().find(|(i, c)| c.is_ascii_digit() && text[*i..].chars().take_while(|c| c.is_ascii_digit() || *c == ' ').filter(char::is_ascii_digit).count() >= 9).map(|(i, _)| i);
         if let Some(at) = digits_at {

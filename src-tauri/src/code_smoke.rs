@@ -207,8 +207,8 @@ const WATCHER: &str = r#"
 /// run", and the caller treats those the same: a build is never held up by
 /// this.
 pub fn errors_when_opened(app: &AppHandle, folder: &Path, index_html: &Path) -> Vec<String> {
-    // Served the way Open serves it, so the check sees what the person will:
-    // from a file, a page's module scripts never load at all (2026-10-23).
+    // Served the way Open serves it, so the check sees what the person will: from a file, a page's module scripts never
+    // load at all.
     let served = crate::page_server::url_for(folder, index_html).ok().and_then(|url| tauri::Url::parse(&url).ok());
     let Some(url) = served.or_else(|| tauri::Url::from_file_path(index_html).ok()) else {
         return Vec::new();
@@ -222,10 +222,9 @@ pub fn errors_when_opened(app: &AppHandle, folder: &Path, index_html: &Path) -> 
             .unwrap_or(0)
     );
 
-    // What the page wrote into its title, heard as it changes. The window's
-    // own title never follows the page's, so read alone it was always empty:
-    // not one error reported in any log since 2026-10-21, while the robot
-    // found pages throwing on every button (2026-10-24).
+    // What the page wrote into its title, heard as it changes. The window's own title never follows the page's, so read
+    // alone it was always empty: not one error reported in any log since 2026-10-21, while the robot found pages
+    // throwing on every button.
     let heard: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
     let created = on_main(app, {
         let label = label.clone();

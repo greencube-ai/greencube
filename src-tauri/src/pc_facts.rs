@@ -1,6 +1,5 @@
-//! Facts about this PC the app reads itself: free disk space and memory. "tell me how much
-//! space does my lapotp hav available" got "I do not have access to your device's storage"
-//! (Hector, 29 Nov): the app has it, so the app answers, with no engine.
+//! Facts about this PC the app reads itself: free disk space and memory. "tell me how much space does my lapotp hav
+//! available" got "I do not have access to your device's storage": the app has it, so the app answers, with no engine.
 
 use crate::app_lang::Lang;
 
@@ -32,7 +31,7 @@ pub fn asked(message: &str) -> bool {
         " email ", " correo ", " correu ", " inbox ", " outer space ", " espacio exterior ", " in space ", " en el espacio ", " parking ", " how do i ", " how can i ", " how to ",
         " como puedo ", " como libero ", " como hago ", " com puc ", " tips ", " consejos ", " should i buy ", " need for ", " necesito para ", " to install ", " para instalar ",
         " server ", " servidor ", " website ", " web ",
-        // "recomiéndame un portátil... y que vaya bien con GreenCube, ¿cuánta RAM?" got this PC's RAM (hater set, m53, 30 Nov).
+        // "recomiéndame un portátil... y que vaya bien con GreenCube, ¿cuánta RAM?" got this PC's RAM.
         " recomiend", " recommend", " comprar", " buy ", " should i get", " que vaya bien", " para greencube", " for greencube", " con greencube", " with greencube",
         " requisitos", " requirements", " necesita greencube", " does greencube need",
     ];
@@ -44,9 +43,9 @@ pub fn asked(message: &str) -> bool {
         " free ", " left ", " available ", " availabe ", " avaliable ", " remaining ", " libre ", " libres ", " queda ", " quedan ", " disponible ", " lliure ", " lliures ",
         " how much ", " cuanto ", " cuanta ", " quant ", " quanta ", " full ", " lleno ", " llena ", " ple ", " plena ", " hav ", " have ", " tengo ", " tinc ", " tiene ", " te ",
     ];
-    // "is my laptop full or am i fine" went to a file search for "full" (set j, m51, 30 Nov).
+    // "is my laptop full or am i fine" went to a file search for "full".
     let full = [" full ", " lleno ", " llena ", " ple ", " plena ", " out of space ", " sin espacio ", " sense espai "].iter().any(|w| plain.contains(w));
-    // "límpiame el ordenador que va fatal" got a generic cleaning guide (set j, m51, 30 Nov): its real numbers first.
+    // "límpiame el ordenador que va fatal" got a generic cleaning guide: its real numbers first.
     let slow = [" va fatal", " va lento", " va lenta", " va muy lento", " is slow", " so slow", " running slow", " va lent", " va molt lent", " lagging", " laggy", " limpiame el ordenador", " limpia el ordenador", " clean my pc", " clean my laptop", " clean up my pc", " clean up my laptop", " neteja l ordinador", " neteja m l ordinador"]
         .iter()
         .any(|w| plain.contains(w));
@@ -73,8 +72,7 @@ fn gb(bytes: u64) -> String {
 /// The answer, in the person's language (English for languages the app has no words for here).
 pub fn reply(message: &str, lang: Lang) -> String {
     let asked_plain = plain(message);
-    // "how much ram does this thing have" got the disk first (set j, m51, 30 Nov): RAM alone when
-    // only RAM is asked.
+    // "how much ram does this thing have" got the disk first: RAM alone when only RAM is asked.
     let disk_asked = [" space ", " storage ", " espacio ", " almacenamiento ", " espai ", " disk ", " disco ", " disc ", " ssd ", " hard drive ", " gb libres ", " full ", " lleno ", " llena ", " ple "]
         .iter()
         .any(|w| asked_plain.contains(w));
@@ -154,8 +152,8 @@ fn ram_line(lang: Lang) -> Option<String> {
     })
 }
 
-/// "q es lo q mas ocupa en mi ordenador", "what's taking up all my space": got "I can search your
-/// files, tell me what it's about" (set j, m51, 30 Nov). The app measures their folders.
+/// "q es lo q mas ocupa en mi ordenador", "what's taking up all my space": got "I can search your files, tell me what
+/// it's about". The app measures their folders.
 pub fn biggest_asked(message: &str) -> bool {
     let plain = plain(message);
     [
@@ -167,8 +165,8 @@ pub fn biggest_asked(message: &str) -> bool {
     .iter()
     .any(|w| plain.contains(w))
         && ![" how do i ", " how to ", " como puedo ", " app ", " programa ", " ram ", " memoria "].iter().any(|w| plain.contains(w))
-        // "qué pesa más, a kilo of feathers o un kilo de hierro?" got the biggest files (hater set, m53, 30 Nov): weighing and
-        // taking room are about the PC only with a word for it.
+        // "qué pesa más, a kilo of feathers o un kilo de hierro?" got the biggest files: weighing and taking room are
+        // about the PC only with a word for it.
         && (names_the_pc(&plain) || [" file", " archivo", " fitxer", " carpeta", " folder", " descargas", " downloads", " space", " espacio", " espai", " disco", " storage", " gb"].iter().any(|w| plain.contains(w)))
 }
 

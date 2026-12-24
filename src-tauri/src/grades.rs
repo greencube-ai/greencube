@@ -1,9 +1,7 @@
-//! Marks read from school reports by code, for questions about averages and how
-//! they changed. Asked "the averages of both and the point change" about two report
-//! PDFs, the engine quoted another student's comment and gave no numbers (Hector,
-//! 11-11): the passages picked for the question skip short lines, and grade rows are
-//! short. Here every line that reads "Subject ... number" is taken from the whole text,
-//! and the sums are done by the app.
+//! Marks read from school reports by code, for questions about averages and how they changed. Asked "the averages of
+//! both and the point change" about two report PDFs, the engine quoted another student's comment and gave no numbers:
+//! the passages picked for the question skip short lines, and grade rows are short. Here every line that reads "Subject
+//! ... number" is taken from the whole text, and the sums are done by the app.
 
 use crate::routing::normalize;
 

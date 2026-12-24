@@ -205,11 +205,11 @@ pub fn set_reply_lang(message: &str) {
     REPLY_LANG.with(|l| l.set(lang));
 }
 
-/// The same, for a short message read in its chat: "ponle la fecha tb" shows no language, and the
-/// honest WhatsApp line came out in English in a Spanish chat (Qwen, Breaker R9-15, m19, 20 Nov).
+/// The same, for a short message read in its chat: "ponle la fecha tb" shows no language, and the honest WhatsApp line
+/// came out in English in a Spanish chat.
 pub fn set_reply_lang_in_chat(message: &str, last_question: &str) {
-    // "escribe un whatsapp al 624664115 q llego 10 min tarde" got "WhatsApp is open..." in English
-    // (fresh set b, m34, 23 Nov): the words only Spanish or Catalan use decide when nothing else does.
+    // "escribe un whatsapp al 624664115 q llego 10 min tarde" got "WhatsApp is open..." in English: the words only
+    // Spanish or Catalan use decide when nothing else does.
     use crate::app_lang::Lang;
     let seen = match crate::app_lang::of_chat(message, last_question) {
         Lang::En => crate::app_lang::es_or_ca_by_words(message).unwrap_or(Lang::En),
@@ -271,7 +271,7 @@ pub fn is_a_question_about_it(message: &str) -> bool {
 /// the chat.
 pub fn plan_in_code(message: &str) -> Option<(ActionSpec, Value)> {
     set_reply_lang(message);
-    // "whatsapp 624664115: running late" asks with no verb at all (fresh set d, m36, 24 Nov).
+    // "whatsapp 624664115: running late" asks with no verb at all.
     let spelled;
     let message = match crate::connector_pc::number_first(message) {
         Some(said) => {

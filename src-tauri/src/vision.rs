@@ -19,9 +19,8 @@ const AUDIO_INSTRUCTION: &str = "Transcribe this audio recording exactly as spok
 /// a bigger budget is a sharper look at the picture and a longer wait. -1 asks
 /// the model for its own default.
 ///
-/// This number matters most for the picture people actually send a study app: a
-/// photo of a whiteboard or a page of notes. Measured on a 3223x2418 photo of a
-/// chemistry board (2026-09-18) with `gemma_vision_probe`.
+/// This number matters most for the picture people actually send a study app: a photo of a whiteboard or a page of
+/// notes. Measured on a 3223x2418 photo of a chemistry board with `gemma_vision_probe`.
 const DEFAULT_IMAGE_TOKENS: i32 = -1;
 
 /// Words a single caption may run to. Enough for a full whiteboard or a page of
@@ -340,12 +339,10 @@ pub fn describe_media(
     let model = loaded.model;
 
     on_event(VisionEvent::Stage("loading-projector"));
-    // How much detail the model is allowed to see in a picture, as visual
-    // tokens. The library default is modest, and a photo of a whiteboard came
-    // back as the single word "Carbohydrates" (2026-09-18) — a board covered in
-    // chemistry, squeezed into too few tokens to read. Gemma 4 accepts 70, 140,
-    // 280, 560 or 1120; more tokens means more of the writing survives, and more
-    // time. Overridable for measurement with GREENCUBE_IMAGE_TOKENS.
+    // How much detail the model is allowed to see in a picture, as visual tokens. The library default is modest, and a
+    // photo of a whiteboard came back as the single word "Carbohydrates" — a board covered in chemistry, squeezed into
+    // too few tokens to read. Gemma 4 accepts 70, 140, 280, 560 or 1120; more tokens means more of the writing
+    // survives, and more time. Overridable for measurement with GREENCUBE_IMAGE_TOKENS.
     let mut mtmd_params = MtmdContextParams::default();
     mtmd_params.image_max_tokens = image_token_budget();
     let mut mtmd_ctx = MtmdContext::init_from_file(mmproj_path, &model, &mtmd_params)
@@ -660,10 +657,9 @@ fn caption_one(
     let mut decoder = encoding_rs::UTF_8.new_decoder();
     let mut output = String::new();
     let mut n_cur = n_past;
-    // A photo of a whiteboard or two pages of notes is a LOT of words. At 256 a
-    // chemistry board stopped mid-sentence on "Esterification reaction (between
-    // alcohol" (2026-09-18), and a transcript that stops halfway is worse than
-    // useless to someone revising from it. Overridable for measurement.
+    // A photo of a whiteboard or two pages of notes is a LOT of words. At 256 a chemistry board stopped mid-sentence on
+    // "Esterification reaction (between alcohol", and a transcript that stops halfway is worse than useless to someone
+    // revising from it. Overridable for measurement.
     let max_tokens: i32 = std::env::var("GREENCUBE_VISION_MAX_TOKENS")
         .ok()
         .and_then(|value| value.trim().parse::<i32>().ok())

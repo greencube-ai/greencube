@@ -50,12 +50,12 @@ impl Connector for Bookings {
                     verbs: list(&["who", "what", "show", "list", "any", "check", "quien", "que", "mira", "ensename", "tengo", "have", "qui"]),
                     things: things.clone(),
                     alone: list(&["who booked me", "quien me ha reservado", "my bookings", "mis reservas", "my calendly", "my cal com"]),
-                    // "Sum up the whole Granada thread with Marcos: what's booked, what I owe" listed Cal.com
-                    // (set g, m40c, 25 Nov): an email thread and a trip are not the booking calendars.
+                    // "Sum up the whole Granada thread with Marcos: what's booked, what I owe" listed Cal.com: an email
+                    // thread and a trip are not the booking calendars.
                     not_with: list(&["link", "enlace", "enllac", "how do i", "como se", "what is calendly", "que es calendly", "thread", "hilo", "email", "e mail", "correo", "correu",
                         "hostal", "hostel", "hotel", "flight", "vuelo", "vol ", "bus", "tren", "train", "alhambra", "entradas", "tickets",
-                        // A question about booking in general is no look at theirs: "¿Cómo evitan las webs de
-                        // reservas que dos personas reserven la misma hora?" listed their bookings (set e, m43).
+                        // A question about booking in general is no look at theirs: "¿Cómo evitan las webs de reservas
+                        // que dos personas reserven la misma hora?" listed their bookings.
                         "como evitan", "como funciona", "como funcionan", "com funciona", "com funcionen", "how does", "how do booking", "how do sites", "how do websites",
                         "webs de", "websites", "web sites", "booking sites", "booking systems", "sistemas de reserva", "in general", "en general", "por que ", "why do "]),
                     ..Default::default()
@@ -118,10 +118,9 @@ impl Connector for Bookings {
     }
 }
 
-/// "que tengo esta semana", "tengo algo mañana?", "am i free on thursday", "tinc res dimecres?": a
-/// question about the person's own time, with no booking word. All of these got "I have no access
-/// to your calendar" with Cal.com and Calendly connected (fresh set, m32 and m33, 23 Nov).
-/// Some(Some(day)) for one day, Some(None) for the week; None when it is not that. Every other word
+/// "que tengo esta semana", "tengo algo mañana?", "am i free on thursday", "tinc res dimecres?": a question about the
+/// person's own time, with no booking word. All of these got "I have no access to your calendar" with Cal.com and
+/// Calendly connected. Some(Some(day)) for one day, Some(None) for the week; None when it is not that. Every other word
 /// must be one of the asking words, so "tengo examen mañana, ayúdame" is not it.
 pub fn schedule_asked(message: &str, today: time::Date) -> Option<Option<time::Date>> {
     let plain = crate::routing::normalize(message);
@@ -136,15 +135,15 @@ pub fn schedule_asked(message: &str, today: time::Date) -> Option<Option<time::D
         "pendiente", "pending", "booked", "reservado", "apuntado", "coming", "up", "upcoming", "next", "proximo", "proxims", "dias", "days", "pasa", "happening", "cosa",
         "alguna", "algun", "hi", "ha", "tienes", "we", "us", "nos", "tenemos", "check", "mira", "mirame", "dime", "tell", "show", "please", "pls", "porfa",
         "q", "k", "alguien", "algu", "anyone", "someone", "somebody", "apuntado", "apuntada", "apuntat", "reservado", "quedado", "nadie", "ningu", "ningun",
-        // "any meetings today?" listed Wednesday's bookings as today's (fresh set c, m35, 23 Nov).
+        // "any meetings today?" listed Wednesday's bookings as today's.
         "meeting", "meetings", "reunion", "reuniones", "reunio", "reunions", "cita", "citas", "booking", "bookings", "reserva", "reservas", "reserves", "call", "calls",
         "appointment", "appointments", "llamada", "llamadas", "events", "eventos", "que", "qu", "tinc", "with", "con",
-        // "Quines reserves tinc a Cal.com aquesta setmana?", "do I have algo el jueves 26?" (fresh set c, m35).
+        // "Quines reserves tinc a Cal.com aquesta setmana?", "do I have algo el jueves 26?".
         "quines", "quins", "reserves", "cal", "com", "calendly", "in", "at", "de", "del", "dia", "day",
-        // "Quantes reserves tinc aquesta setmana?", "What did I have booked yesterday?", "tengo una reserva
-        // el jueves, no?" went to the engine, which said "no access" or listed the wrong day (fresh set d, m36).
+        // "Quantes reserves tinc aquesta setmana?", "What did I have booked yesterday?", "tengo una reserva el jueves,
+        // no?" went to the engine, which said "no access" or listed the wrong day.
         "quantes", "quants", "cuantas", "cuantos", "how", "many", "did", "had", "tuve", "tenia", "vaig", "una", "un", "an", "no", "verdad", "right", "oi", "cierto",
-        // "Quina és la meva propera cita al Calendly?" read the dentist email (fresh set f, m39, 24 Nov).
+        // "Quina és la meva propera cita al Calendly?" read the dentist email.
         "quina", "quin", "es", "al", "propera", "proper", "properes", "propers", "proxima", "proximas", "seguent", "siguiente", "meva", "mis", "my",
         "que", "viene", "ve", "vinent", "after", "semana", "setmana", "week", "hora", "para", "for",
     ];
@@ -166,8 +165,8 @@ pub fn schedule_asked(message: &str, today: time::Date) -> Option<Option<time::D
             day = today.checked_add(time::Duration::days(7 - from));
             asked = true;
         } else if ["finde", "weekend", "findes"].contains(w) || (*w == "semana" && plain.contains("fin de semana")) || (*w == "setmana" && plain.contains("cap de setmana")) {
-            // "tengo plan el finde?" listed Wednesday's bookings as the weekend's (fresh set e, m37):
-            // the coming Saturday; the caller adds Sunday (see `weekend_asked`).
+            // "tengo plan el finde?" listed Wednesday's bookings as the weekend's: the coming Saturday; the caller adds
+            // Sunday (see `weekend_asked`).
             let from = today.weekday().number_days_from_monday() as i64;
             day = today.checked_add(time::Duration::days(if from == 6 { 0 } else { 5 - from }));
             asked = true;
@@ -176,7 +175,7 @@ pub fn schedule_asked(message: &str, today: time::Date) -> Option<Option<time::D
         } else if ["yesterday", "ayer", "ahir"].contains(w) {
             day = today.previous_day();
         } else if ["pasada", "passada", "past", "last", "anterior", "tuve", "vaig"].contains(w) && words.iter().any(|x| WEEK.contains(x)) {
-            // "¿Qué reservas tuve la semana pasada?" listed the coming ones (fresh set e, m37).
+            // "¿Qué reservas tuve la semana pasada?" listed the coming ones.
             day = today.checked_sub(time::Duration::days(7));
             asked = true;
         } else if ["today", "hoy", "avui", "tonight", "esta noche", "aquesta nit"].contains(w) {
@@ -199,8 +198,8 @@ pub fn schedule_asked(message: &str, today: time::Date) -> Option<Option<time::D
                 asked = true;
             }
         } else if words.iter().any(|x| ["reserva", "reservas", "reserves", "booking", "bookings", "cita", "citas", "reunion", "meeting"].contains(x)) && words.len() <= 12 {
-            // A booking named with a day, in other words around it: "¿Le consta mi reserva con el doctor
-            // Puig para el jueves?" searched the email instead (fresh set e, m37, 24 Nov).
+            // A booking named with a day, in other words around it: "¿Le consta mi reserva con el doctor Puig para el
+            // jueves?" searched the email instead.
             continue;
         } else {
             return None;
@@ -218,8 +217,8 @@ pub fn is_bookings_list(answer: &str) -> bool {
     HEADS.iter().any(|h| answer.trim_start().starts_with(h))
 }
 
-/// "and the one after that?" under the bookings just listed: the next line of that list, or that there
-/// is none. The engine invented "November 26th at 11:30" (fresh set e, Qwen, 24 Nov).
+/// "and the one after that?" under the bookings just listed: the next line of that list, or that there is none. The
+/// engine invented "November 26th at 11:30".
 pub fn after_listed(message: &str, last_answer: &str) -> Option<String> {
     if !is_bookings_list(last_answer) {
         return None;

@@ -26,13 +26,10 @@ unsafe extern "system" {
     fn GetPhysicallyInstalledSystemMemory(total_memory_in_kilobytes: *mut u64) -> i32;
 }
 
-/// The memory the machine was sold with, in bytes. What the system reports as
-/// its total leaves out what the firmware set aside, mostly for a built-in
-/// graphics chip: a friend's 16 GB desktop read as 14 GB because its AMD chip
-/// keeps 2 GB (2026-10-01), which fell under the 8-12 GB line and cost it
-/// Gemma E4B, the engine choice and the Bloom tier. The machine's CLASS is what
-/// was installed; what an engine can actually use is still read from free
-/// memory wherever it is loaded.
+/// The memory the machine was sold with, in bytes. What the system reports as its total leaves out what the firmware
+/// set aside, mostly for a built-in graphics chip: a friend's 16 GB desktop read as 14 GB because its AMD chip keeps 2
+/// GB, which fell under the 8-12 GB line and cost it Gemma E4B, the engine choice and the Bloom tier. The machine's
+/// CLASS is what was installed; what an engine can actually use is still read from free memory wherever it is loaded.
 #[cfg(windows)]
 fn installed_memory_bytes() -> Option<u64> {
     let mut kilobytes = 0u64;
@@ -1253,17 +1250,13 @@ mod tests {
 
     #[test]
     fn test_select_model_for_ram_uses_expected_tiers() {
-        // Universal default policy (2026-07-05): Gemma 4 E4B is the automatic
-        // engine for EVERY machine it fits — it is smart enough for what
-        // GreenCube is for, and the only entry with native vision wired.
-        // Better hardware = faster, not different. Bigger general models stay
-        // manually selectable but are never auto-recommended.
-        // Amended 2026-08-09: "every machine it FITS" now excludes 8 GB. Gemma
-        // is ~3.9 GB of weights plus a context; on 8 GB the OS fights it for
-        // what is left and the result is paging, not thinking. That tier gets
-        // the Quick engine: Llama 3.2 3B, then Phi-4 Mini (2026-09-10), then
-        // Gemma 4 E2B (2026-09-21). Named by its slot rather than by whichever
-        // model currently holds it — that is a measurement we keep redoing.
+        // Universal default policy: Gemma 4 E4B is the automatic engine for EVERY machine it fits — it is smart enough
+        // for what GreenCube is for, and the only entry with native vision wired. Better hardware = faster, not
+        // different. Bigger general models stay manually selectable but are never auto-recommended. Amended 2026-08-09:
+        // "every machine it FITS" now excludes 8 GB. Gemma is ~3.9 GB of weights plus a context; on 8 GB the OS fights
+        // it for what is left and the result is paging, not thinking. That tier gets the Quick engine: Llama 3.2 3B,
+        // then Phi-4 Mini, then Gemma 4 E2B. Named by its slot rather than by whichever model currently holds it — that
+        // is a measurement we keep redoing.
         assert_eq!(select_model_for_ram(8).id, crate::models::FAST_ENGINE_ID);
         assert_eq!(select_model_for_ram(16).id, "gemma4-e4b");
         assert_eq!(select_model_for_ram(19).id, "gemma4-e4b");

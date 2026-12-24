@@ -365,13 +365,11 @@ const MAX_PROJECT_UPDATE_INPUT_CHARS: usize = 6_000;
 /// back — plus about a thousand tokens of instructions, at roughly three
 /// characters per token.
 ///
-/// A flat 6,000 characters refused any real game or page on every machine, with
-/// no way past it: a user could not fix their own Pong game because game.js was
-/// longer than that, and every attempt returned the same refusal (2026-09-20).
-/// The largest window the Code tab works in: 8,192 on machines without a usable card,
-/// where it was measured (both the 4,096 it shipped with and 8,192 passed the calendar,
-/// 12 Nov), the engine's own window up to 32,768 on stronger ones. A 4090 was held to a
-/// laptop's 8,192 (audit, 14 Nov).
+/// A flat 6,000 characters refused any real game or page on every machine, with no way past it: a user could not fix
+/// their own Pong game because game.js was longer than that, and every attempt returned the same refusal. The largest
+/// window the Code tab works in: 8,192 on machines without a usable card, where it was measured (both the 4,096 it
+/// shipped with and 8,192 passed the calendar, 12 Nov), the engine's own window up to 32,768 on stronger ones. A 4090
+/// was held to a laptop's 8,192.
 pub(crate) fn code_window_cap() -> u32 {
     if crate::commands::chat_engine_codes_here() { 8_192 } else { 32_768 }
 }
@@ -530,8 +528,8 @@ fn validate_brace_structure(content: &str, language: &str) -> Result<(), String>
 }
 
 fn validate_generated_file(content: &str, language: &str) -> Result<(), String> {
-    // The change format's own markers are never part of a file: a repair once wrote
-    // "<<<<<<< SEARCH" into app.js as its first line (robot B03, 17 Nov).
+    // The change format's own markers are never part of a file: a repair once wrote "<<<<<<< SEARCH" into app.js as its
+    // first line.
     if content.lines().any(|line| {
         let line = line.trim_start();
         line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>")
@@ -692,10 +690,9 @@ fn code_continuation_prompt(
     )
 }
 
-/// What the engine SAID while writing a file: the words before and after the
-/// code, and between change blocks. It is sometimes the most useful part —
-/// "open it in Chrome", "tell me if you want sound" — and was thrown away with
-/// the scaffolding, so the person never saw it (Hector, 2026-09-27).
+/// What the engine SAID while writing a file: the words before and after the code, and between change blocks. It is
+/// sometimes the most useful part — "open it in Chrome", "tell me if you want sound" — and was thrown away with the
+/// scaffolding, so the person never saw it.
 fn engine_words_outside_code(raw: &str) -> Option<String> {
     let text = crate::commands::strip_leaked_reasoning(raw);
     let mut kept = String::new();
@@ -1026,8 +1023,7 @@ fn run_one_file_generation(
                         use the processor instead — it is slower, and it works. Try that again."
                     .to_string();
             }
-            // Never silent: these used to reach the screen as a raw engine
-            // error and not reach the log at all (2026-09-26).
+            // Never silent: these used to reach the screen as a raw engine error and not reach the log at all.
             log::warn!("Code generation failed: {message}");
             if engine_refused {
                 return "The AI engine stopped part-way through. Try again — if it keeps happening, pick another engine in the menu under the message box."
@@ -1055,9 +1051,8 @@ fn run_one_file_generation(
                 full_response = kept;
             }
         }
-        // A continuation that started the file over: the budget tracker's app.js ran into the
-        // cap and round 2 began again from the top, so every declaration came twice and the
-        // page never loaded (robot, Cube 4B, 14 Nov).
+        // A continuation that started the file over: the budget tracker's app.js ran into the cap and round 2 began
+        // again from the top, so every declaration came twice and the page never loaded.
         if round > 0 && !matches!(output_language, "project-plan" | "edit") && round_start <= full_response.len() {
             if let Some(stitched) = restarted_continuation_stitched(&full_response[..round_start], &full_response[round_start..]) {
                 log::info!("Code generation round {}: the engine started the file over; joined at the cut instead", round + 1);
@@ -1109,10 +1104,9 @@ fn run_one_file_generation(
 
         let stalled = round > 0 && !continuation_made_progress(previous_chars, current_content.len());
         previous_chars = current_content.len();
-        // The engine ended the page itself and has nothing to add: only the
-        // closing tags are missing, and the page is kept with them added.
-        // Mellum's game page stopped at 910 characters without </html> twice,
-        // and six minutes of building were thrown away (robot, 2026-10-26).
+        // The engine ended the page itself and has nothing to add: only the closing tags are missing, and the page is
+        // kept with them added. Mellum's game page stopped at 910 characters without </html> twice, and six minutes of
+        // building were thrown away.
         if stalled && unfinished_html && !hit_cap && !unfinished_plan {
             log::info!("Code generation round {}: the page ended without its closing tags; they are added", round + 1);
             drop(loaded_guard);
@@ -1338,11 +1332,10 @@ fn build_project_file_prompt(
     );
     // How much of the files ALREADY WRITTEN this file gets to see.
     //
-    // It was 1,600 characters in total and 800 per file, whatever engine was
-    // running. That is a paragraph: writing ball.js, the model saw the first
-    // few lines of game.js and had to guess the rest, so it guessed a `canvas`
-    // and a `PADDLE_SPEED` that were never there (2026-09-20). A roomy window
-    // can afford to show the real thing; a small one still gets the old amount.
+    // It was 1,600 characters in total and 800 per file, whatever engine was running. That is a paragraph: writing
+    // ball.js, the model saw the first few lines of game.js and had to guess the rest, so it guessed a `canvas` and a
+    // `PADDLE_SPEED` that were never there. A roomy window can afford to show the real thing; a small one still gets
+    // the old amount.
     let (reference_budget, per_file_budget) = reference_context_budget();
     let references = project_reference_context(
         completed_files,
@@ -1723,16 +1716,12 @@ fn validate_planned_candidate(
     Ok(())
 }
 
-/// Without a package.json nothing turns .tsx, .jsx or .ts into something a
-/// browser runs, so on a plain page those files are dead. Mellum planned a
-/// calendar as index.html + script.js and four React files beside them, then
-/// put "add a habit tracker" into src/App.tsx while the page kept loading
-/// script.js: four minutes of writing, nothing on screen changed (robot,
-/// 2026-10-26). They leave the plan; what they were for goes to the script
-/// the page runs. A package.json in the same plan builds nothing either: the
-/// Code tab opens the page from disk. Mellum planned a game as index.html +
-/// game.js + package.json + three React files, then loaded Button.tsx with a
-/// script tag the browser could never run (robot, 2026-10-27).
+/// Without a package.json nothing turns .tsx, .jsx or .ts into something a browser runs, so on a plain page those files
+/// are dead. Mellum planned a calendar as index.html + script.js and four React files beside them, then put "add a
+/// habit tracker" into src/App.tsx while the page kept loading script.js: four minutes of writing, nothing on screen
+/// changed. They leave the plan; what they were for goes to the script the page runs. A package.json in the same plan
+/// builds nothing either: the Code tab opens the page from disk. Mellum planned a game as index.html + game.js +
+/// package.json + three React files, then loaded Button.tsx with a script tag the browser could never run.
 fn plan_kept_to_what_the_page_runs(plan: &mut Vec<crate::pro_plan::PlannedFile>, existing_names: &[String], project_folder: &str) {
     let needs_build = |name: &str| {
         let lower = crate::text_safe::lower(&name);
@@ -1769,11 +1758,9 @@ fn plan_kept_to_what_the_page_runs(plan: &mut Vec<crate::pro_plan::PlannedFile>,
     });
 }
 
-/// A change planned into a script the page never runs changes nothing on
-/// screen. E2B's calendar build left a second copy of the app in main.js;
-/// "add a habit tracker" was written there, and a repair then loaded main.js
-/// too, so two apps ran on one page (robot, 2026-10-27). Such a script leaves
-/// the plan and its part goes to a script the page runs.
+/// A change planned into a script the page never runs changes nothing on screen. E2B's calendar build left a second
+/// copy of the app in main.js; "add a habit tracker" was written there, and a repair then loaded main.js too, so two
+/// apps ran on one page. Such a script leaves the plan and its part goes to a script the page runs.
 fn plan_kept_off_scripts_the_page_never_runs(plan: &mut Vec<crate::pro_plan::PlannedFile>, existing_names: &[String], project_folder: &str) {
     let is_script = |name: &str| {
         let lower = crate::text_safe::lower(&name);
@@ -1929,11 +1916,9 @@ fn plan_new_feature_in_its_own_file(
     let page = std::fs::read_to_string(std::path::Path::new(project_folder).join(page_name)).ok()?;
     // The one plain script the page runs, and it is long.
     let scripts: Vec<&str> = page.split("<script").skip(1).filter_map(|tag| tag.split('>').next()).collect();
-    // A page that runs its scripts as modules shares no names with a new script,
-    // so there the feature is written to stand on its own. E2B's calendar
-    // (modules) got "add a habit tracker" as edits spread over calendar.js and
-    // app.js: an "Add Habit" button in every day cell and none of them working
-    // (robot, 2026-11-05).
+    // A page that runs its scripts as modules shares no names with a new script, so there the feature is written to
+    // stand on its own. E2B's calendar (modules) got "add a habit tracker" as edits spread over calendar.js and app.js:
+    // an "Add Habit" button in every day cell and none of them working.
     let module_page = scripts.iter().any(|tag| tag.contains("module"));
     let sources: Vec<String> = scripts
         .iter()
@@ -1981,10 +1966,8 @@ fn plan_new_feature_in_its_own_file(
     let shown: Vec<&str> = names.iter().map(String::as_str).take(16).collect();
     plan.retain(|p| !p.file_name.eq_ignore_ascii_case(&new_name));
     let page_at = plan.iter().position(|p| p.file_name.eq_ignore_ascii_case(page_name));
-    // The feature's own elements, named from the request: given only "add the
-    // feature's elements", E2B's page got an empty "Habit Tracker" box, and the
-    // habit script took the calendar's own "Add Task" button and box (robot,
-    // 2026-11-05).
+    // The feature's own elements, named from the request: given only "add the feature's elements", E2B's page got an
+    // empty "Habit Tracker" box, and the habit script took the calendar's own "Add Task" button and box.
     let own = buttons_asked(request).into_iter().next().map(|(verb, thing)| {
         let title = |w: &str| w.chars().next().map(|c| c.to_ascii_uppercase().to_string() + &w[1..]).unwrap_or_default();
         (format!("{thing}Input"), format!("{verb}{}Btn", title(&thing)), format!("{thing}List"))
@@ -2343,14 +2326,12 @@ fn run_planned_project(
                     }
                     continue;
                 }
-                // One part of a change that fails keeps the WHOLE change out: B01's page took
-                // its half of a change whose script half failed, and the app's only button
-                // died (robot, 16 Nov). Nothing is written until the end, so returning here
-                // leaves every file as it was (Hector, 16 Nov: "keep none of it"). Not when
-                // the engine only wrote no change for it: that file may need none.
-                // A style sheet's part only: the rest still runs, unstyled. B01's CSV export was
-                // dropped whole because its button's CSS came back with a stray brace (robot,
-                // 17 Nov); that part is left as it was below and the rest goes in.
+                // One part of a change that fails keeps the WHOLE change out: B01's page took its half of a change
+                // whose script half failed, and the app's only button died. Nothing is written until the end, so
+                // returning here leaves every file as it was (Hector, 16 Nov: "keep none of it"). Not when the engine
+                // only wrote no change for it: that file may need none. A style sheet's part only: the rest still runs,
+                // unstyled. B01's CSV export was dropped whole because its button's CSS came back with a stray brace;
+                // that part is left as it was below and the rest goes in.
                 Err(error) if total > 1 && error != NO_CHANGE_WRITTEN && error != "stopped" && !is_style_sheet(&planned.file_name) => {
                     log::info!("edit-in-place failed for {}: {error}; the whole change is kept out", planned.file_name);
                     return Err(format!(
@@ -2414,9 +2395,8 @@ fn run_planned_project(
                     &planned.file_name,
                     existing_content.as_deref(),
                 );
-                // A copy of a file already written: Cube 2B wrote taskManager.js as
-                // calendar.js again, the same 3,452 characters two days running, so
-                // nothing exported TaskManager and every button was dead (robot, 13-14 Nov).
+                // A copy of a file already written: Cube 2B wrote taskManager.js as calendar.js again, the same 3,452
+                // characters two days running, so nothing exported TaskManager and every button was dead.
                 let copy_of = (attempt + 1 < MAX_VALIDATION_ATTEMPTS && (planned.language.to_lowercase().contains("javascript") || planned.file_name.ends_with(".js")))
                     .then(|| completed_content.iter().find(|(other, text)| *other != planned.file_name && mostly_same_lines(&candidate, text)).map(|(other, _)| other.clone()))
                     .flatten();
@@ -2487,12 +2467,10 @@ fn run_planned_project(
         }
     }
 
-    // Does it hold together? A small model writes one file at a time and the
-    // parts stop matching: a Pong build (2026-09-20) came back as five tidy
-    // files where two used a canvas and a speed that no file defined, and the
-    // page loaded its modules as plain scripts, so nothing ran at all. Nothing
-    // noticed, because there is no build step in a static page and the Docker
-    // checks almost nobody has would not have run one anyway.
+    // Does it hold together? A small model writes one file at a time and the parts stop matching: a Pong build came
+    // back as five tidy files where two used a canvas and a speed that no file defined, and the page loaded its modules
+    // as plain scripts, so nothing ran at all. Nothing noticed, because there is no build step in a static page and the
+    // Docker checks almost nobody has would not have run one anyway.
     if let Some((new_script, after)) = &feature_file {
         if completed_content.iter().any(|(name, _)| name.eq_ignore_ascii_case(new_script)) {
             let page_name = "index.html";
@@ -2635,20 +2613,17 @@ fn run_planned_project(
             Err(error) => log::info!("{}: could not be written ({error})", planned.file_name),
         }
     }
-    // The whole project as it will be, not only the files this run wrote: a
-    // change that left index.html alone was never checked at all (the check
-    // needs a page), so "add a habit tracker" could drop methods app.js still
-    // called, or go into files the page never loads (2026-10-26). Only what
-    // this run wrote can be repaired, so only its problems go to the repair.
+    // The whole project as it will be, not only the files this run wrote: a change that left index.html alone was never
+    // checked at all (the check needs a page), so "add a habit tracker" could drop methods app.js still called, or go
+    // into files the page never loads. Only what this run wrote can be repaired, so only its problems go to the repair.
     let written: HashSet<String> = completed_content.iter().map(|(name, _)| name.replace('\\', "/")).collect();
     let problems: Vec<crate::code_check::ProjectProblem> =
         crate::code_check::check_web_project(&project_view(project_folder, &completed_content))
             .into_iter()
             .filter(|problem| written.contains(&problem.file_name.replace('\\', "/")))
-            // Told to the person, not handed to the engine: asked to make
-            // renderCalendar take the year and month, Mellum wrote code that
-            // used prevYear where nothing defined it, and a calendar whose
-            // arrows did nothing became a page that did nothing (2026-10-26).
+            // Told to the person, not handed to the engine: asked to make renderCalendar take the year and month,
+            // Mellum wrote code that used prevYear where nothing defined it, and a calendar whose arrows did nothing
+            // became a page that did nothing.
             .filter(|problem| !problem.message.contains("takes no values"))
             .collect();
     if !problems.is_empty() {
@@ -2747,9 +2722,8 @@ fn run_planned_project(
         // wired to a function that throws, which is what "I clicked start and
         // nothing happened" actually was.
         //
-        // Auto mode fixes what the page reports, once, by itself. It used to
-        // stop at "Tell me to fix that and I will", which a person in Auto mode
-        // has explicitly asked not to have to say (Hector, 2026-09-27).
+        // Auto mode fixes what the page reports, once, by itself. It used to stop at "Tell me to fix that and I will",
+        // which a person in Auto mode has explicitly asked not to have to say.
         let mut errors = runtime_errors_of(app, project_folder, &completed_content);
         errors.extend(asked_buttons_missing(prompt, &project_view(project_folder, &completed_content)));
         if !errors.is_empty()
@@ -2763,11 +2737,9 @@ fn run_planned_project(
             if emit_events {
                 app.emit("code-gen-note", note.trim()).ok();
             }
-            // Up to two rounds, each kept only if the page is better for it:
-            // fewer errors, or a different one that is not a syntax error.
-            // On E2B the first fixed "getAllTasks is not a function" and the
-            // next button then threw "addTask is not a function" (robot,
-            // 2026-10-26); one round left it there.
+            // Up to two rounds, each kept only if the page is better for it: fewer errors, or a different one that is
+            // not a syntax error. On E2B the first fixed "getAllTasks is not a function" and the next button then threw
+            // "addTask is not a function"; one round left it there.
             let better = |now: &[String], then: &[String]| -> bool {
                 let broke_syntax = now.iter().any(|e| e.contains("SyntaxError")) && !then.iter().any(|e| e.contains("SyntaxError"));
                 !broke_syntax && (now.len() < then.len() || (now.len() == then.len() && now != then))
@@ -2912,9 +2884,8 @@ fn run_planned_project(
                     current = after;
                     continue;
                 }
-                // Not better: undone. On E2B one repair turned "Cannot set
-                // properties of null" into a syntax error and every button
-                // died with it (robot, 2026-10-24).
+                // Not better: undone. On E2B one repair turned "Cannot set properties of null" into a syntax error and
+                // every button died with it.
                 log::info!(
                     "Repair round {round} left {} error(s) for {} before; keeping the version before it",
                     after.len(),
@@ -2930,9 +2901,8 @@ fn run_planned_project(
                     &repaired,
                 )?;
                 completed_content = before_repair;
-                // An app fix that did not help still leaves the engine its
-                // rounds: E4B's undone const fix ended the repair with three
-                // dead buttons and no engine round tried (2026-10-27).
+                // An app fix that did not help still leaves the engine its rounds: E4B's undone const fix ended the
+                // repair with three dead buttons and no engine round tried.
                 if by_the_app && engine_rounds < 2 {
                     app_fixes_off = true;
                     continue;
@@ -3076,9 +3046,8 @@ fn site_from_form(
     Ok(result)
 }
 
-/// A site asked for in the chat: the same form the Code tab fills, drawn as one
-/// page for the chat's card. Chat pages written the long way took E2B 82-104 s and
-/// E4B 193-465 s and looked plainer (robot, 2026-11-01). None sends it the long way.
+/// A site asked for in the chat: the same form the Code tab fills, drawn as one page for the chat's card. Chat pages
+/// written the long way took E2B 82-104 s and E4B 193-465 s and looked plainer. None sends it the long way.
 pub(crate) fn site_page_for_chat(
     backend: &llama_cpp_2::llama_backend::LlamaBackend,
     model: &llama_cpp_2::model::LlamaModel,
@@ -3225,11 +3194,9 @@ fn buttons_asked(prompt: &str) -> Vec<(String, String)> {
     asked
 }
 
-/// A button the request names that the finished page does not have: "add a habit
-/// tracker: a box and a button to add a habit" came back from E2B with habits as
-/// checkboxes and no way to add one, and nothing on the page threw (robot,
-/// 2026-11-05). The words it is for ("habit", "hábito") are looked for in every
-/// button's words, id and class.
+/// A button the request names that the finished page does not have: "add a habit tracker: a box and a button to add a
+/// habit" came back from E2B with habits as checkboxes and no way to add one, and nothing on the page threw. The words
+/// it is for ("habit", "hábito") are looked for in every button's words, id and class.
 fn asked_buttons_missing(prompt: &str, files: &[(String, String)]) -> Vec<String> {
     let asked = buttons_asked(prompt);
     const FOR: &[&str] = &["to", "for", "para", "que"];
@@ -3387,9 +3354,8 @@ fn redeclared_names_fixed(errors: &[String], files: &[(String, String)]) -> Vec<
             }
             let current = changed.iter().find(|(n, _)| n == file).map_or(content.as_str(), |(_, c)| c.as_str()).to_string();
             let Some(mut out) = without_second_declaration(&current, name) else {
-                // Declared once here and once in another script on the same page: Cube 4B's
-                // prioridad.js repeated script.js's `const STORAGE_KEY` and every later change
-                // to the to-do board failed to load (robot, B04, 18 Nov).
+                // Declared once here and once in another script on the same page: Cube 4B's prioridad.js repeated
+                // script.js's `const STORAGE_KEY` and every later change to the to-do board failed to load.
                 if let Some((other, theirs, mine)) = declared_in_another_script(file, &current, name, files, &changed) {
                     log::info!("{file}: '{name}' was already declared in {other}, so this one goes");
                     changed.retain(|(n, _)| n != file);
@@ -3565,12 +3531,10 @@ fn constants_reassigned_fixed(errors: &[String], files: &[(String, String)]) -> 
     changed
 }
 
-/// "N elements share the id X": the function that builds X makes a fresh box
-/// and adds it to the page every time it runs, without taking the last one
-/// away. E4B's renderHabitTracker() ran on every calendar redraw and stacked
-/// four trackers, four "Add Habit" buttons, only the first wired (robot,
-/// 2026-10-26). The function now removes its previous box first, found by the
-/// class (or id) it gives that box.
+/// "N elements share the id X": the function that builds X makes a fresh box and adds it to the page every time it
+/// runs, without taking the last one away. E4B's renderHabitTracker() ran on every calendar redraw and stacked four
+/// trackers, four "Add Habit" buttons, only the first wired. The function now removes its previous box first, found by
+/// the class (or id) it gives that box.
 fn rerendered_boxes_replaced(errors: &[String], files: &[(String, String)]) -> Vec<(String, String)> {
     let mut changed: Vec<(String, String)> = Vec::new();
     for error in errors.iter().filter(|e| e.contains("elements share the id")) {
@@ -3608,10 +3572,9 @@ fn rerendered_boxes_replaced(errors: &[String], files: &[(String, String)]) -> V
             } else {
                 continue;
             };
-            // A class the page itself also uses would take that away too,
-            // unless the page's box is one more copy: it holds the very id
-            // that is doubled. E4B's index.html had its own habit tracker
-            // with addHabitBtn, and four more were drawn over it (2026-10-27).
+            // A class the page itself also uses would take that away too, unless the page's box is one more copy: it
+            // holds the very id that is doubled. E4B's index.html had its own habit tracker with addHabitBtn, and four
+            // more were drawn over it.
             let page_copy = files.iter().any(|(n, c)| n.ends_with(".html") && (c.contains(&format!("id=\"{id}\"")) || c.contains(&format!("id='{id}'"))));
             let page_uses = |m: &str| !page_copy && files.iter().any(|(n, c)| n.ends_with(".html") && c.contains(m));
             if block.contains("GreenCube: drawn again") || marker("className").is_some_and(|c| page_uses(&c)) || marker("id").is_some_and(|i| page_uses(&i)) {
@@ -3632,11 +3595,9 @@ fn rerendered_boxes_replaced(errors: &[String], files: &[(String, String)]) -> V
     changed
 }
 
-/// "x is not defined" inside a function declared with no parameters that the
-/// project calls with x: the function was meant to take it. Mellum's
-/// renderCalendar() read prevYear while its "<" button called
-/// renderCalendar(prevYear, prevMonthYear), so the page died on opening
-/// (robot, 2026-10-26). The function gets the names that call passes.
+/// "x is not defined" inside a function declared with no parameters that the project calls with x: the function was
+/// meant to take it. Mellum's renderCalendar() read prevYear while its "<" button called renderCalendar(prevYear,
+/// prevMonthYear), so the page died on opening. The function gets the names that call passes.
 fn missing_parameters_given(errors: &[String], files: &[(String, String)]) -> Vec<(String, String)> {
     let mut changed: Vec<(String, String)> = Vec::new();
     for error in errors.iter().filter(|e| e.contains(" is not defined")) {
@@ -3714,12 +3675,10 @@ fn js_definitions(source: &str) -> Vec<(String, String)> {
     found
 }
 
-/// A change that rewrote a file and dropped what the rest of the project still
-/// calls: asked to add a habit tracker, E2B rewrote taskManager.js with habit
-/// methods only, app.js still called addTask and getAllTasks, and the buttons
-/// died (robot, 2026-10-26). The old definitions are put back before the files
-/// are written. Only into a file with one class (for methods) or at its end
-/// (for functions), and only names something still calls.
+/// A change that rewrote a file and dropped what the rest of the project still calls: asked to add a habit tracker, E2B
+/// rewrote taskManager.js with habit methods only, app.js still called addTask and getAllTasks, and the buttons died.
+/// The old definitions are put back before the files are written. Only into a file with one class (for methods) or at
+/// its end (for functions), and only names something still calls.
 fn restore_dropped_definitions(
     project_folder: &str,
     originals: &[(String, Option<String>)],
@@ -3900,10 +3859,9 @@ fn undefined_constructions_removed(errors: &[String], files: &[(String, String)]
     changed
 }
 
-/// An "add" written in two scripts: E2B's calendar had addTask in TaskManager and
-/// again in Calendar. "Add Task" saved with one, the calendar drew the other's
-/// list, and told only "make it appear" the repair rewrote app.js and changed
-/// nothing (robot, 2026-11-05). Named, the fix is one call.
+/// An "add" written in two scripts: E2B's calendar had addTask in TaskManager and again in Calendar. "Add Task" saved
+/// with one, the calendar drew the other's list, and told only "make it appear" the repair rewrote app.js and changed
+/// nothing. Named, the fix is one call.
 fn adding_written_twice(files: &[(String, String)]) -> Option<String> {
     let mut seen: Vec<(String, Vec<String>)> = Vec::new();
     for (name, content) in files.iter().filter(|(name, _)| name.to_lowercase().ends_with(".js") || name.to_lowercase().ends_with(".mjs")) {
@@ -3929,10 +3887,9 @@ fn adding_written_twice(files: &[(String, String)]) -> Option<String> {
     ))
 }
 
-/// A date saved as text and read back as text: "date.toLocaleDateString is not a
-/// function" stopped every button of Qwen's calendar, which kept its tasks in
-/// localStorage (JSON has no dates), and two engine repairs failed (robot,
-/// 2026-11-05). The value is made a date where a date's method is used on it;
+/// A date saved as text and read back as text: "date.toLocaleDateString is not a function" stopped every button of
+/// Qwen's calendar, which kept its tasks in localStorage (JSON has no dates), and two engine repairs failed. The value
+/// is made a date where a date's method is used on it;
 /// `new Date(d)` of a date is the same date, so nothing that worked changes.
 fn dates_read_back_as_dates(errors: &[String], files: &[(String, String)]) -> Vec<(String, String)> {
     const DATE_METHODS: &[&str] = &[
@@ -4056,10 +4013,9 @@ fn runtime_problems(errors: &[String], files: &[(String, String)]) -> Vec<crate:
             if error.starts_with("The request asks for a button") {
                 return crate::code_check::ProjectProblem { message: format!("{error}, in {first_script}."), file_name: first_script.clone() };
             }
-            // "The requested module './taskManager.js' does not provide an export named
-            // 'TaskManager' (calendar.js:1)": the browser names the importing file, but
-            // the missing piece belongs in the module. Cube 2B had written taskManager.js
-            // as a copy of calendar.js; two repairs went to calendar.js (robot, 13 Nov).
+            // "The requested module './taskManager.js' does not provide an export named 'TaskManager' (calendar.js:1)":
+            // the browser names the importing file, but the missing piece belongs in the module. Cube 2B had written
+            // taskManager.js as a copy of calendar.js; two repairs went to calendar.js.
             if let Some((module, name)) = missing_export(error) {
                 if let Some((target, content)) = files.iter().find(|(file, _)| file.rsplit('/').next() == Some(module.as_str())) {
                     let copy_of = files
@@ -4087,9 +4043,8 @@ fn runtime_problems(errors: &[String], files: &[(String, String)]) -> Vec<crate:
                     file_name,
                 };
             }
-            // The line itself, so the repair is pointed at it: told only the
-            // message, E4B left "Assignment to constant variable" as it was
-            // (robot, 2026-10-24).
+            // The line itself, so the repair is pointed at it: told only the message, E4B left "Assignment to constant
+            // variable" as it was.
             let failing_line = named.and_then(|(name, content)| {
                 let base = name.rsplit('/').next().unwrap_or(name);
                 let after = error.split(&format!("({base}:")).nth(1)?;
@@ -4097,10 +4052,9 @@ fn runtime_problems(errors: &[String], files: &[(String, String)]) -> Vec<crate:
                 let line = content.lines().nth(number.checked_sub(1)?)?.trim();
                 (!line.is_empty()).then(|| format!(" Line {number} is: {}", line.chars().take(200).collect::<String>()))
             });
-            // Why the lookup on that line found nothing, when the page does have it elsewhere:
-            // Cube 4B's to-do board searched `.task-count` inside each `.task-list`, the counts
-            // sat in the column headers, and two repairs told only the line left it dead
-            // (robot, B04, 18 Nov).
+            // Why the lookup on that line found nothing, when the page does have it elsewhere: Cube 4B's to-do board
+            // searched `.task-count` inside each `.task-list`, the counts sat in the column headers, and two repairs
+            // told only the line left it dead.
             let why = failing_line.as_deref().filter(|_| error.contains("of null") || error.contains("of undefined")).and_then(|line| searched_inside_but_elsewhere(line, files));
             crate::code_check::ProjectProblem {
                 message: format!(
@@ -4164,10 +4118,9 @@ fn report_runtime_errors(
 /// Above this, an existing file is changed rather than written out again.
 /// Below it, a whole rewrite is simpler and a small model does it well.
 ///
-/// Was 2,000: a Pong game's 874-character index.html and 878-character
-/// style.css were written out whole on every change — about a minute each on
-/// a laptop — when neither needed to change at all (2026-09-26). Line edits
-/// cost seconds and leave an untouched file untouched.
+/// Was 2,000: a Pong game's 874-character index.html and 878-character style.css were written out whole on every change
+/// — about a minute each on a laptop — when neither needed to change at all. Line edits cost seconds and leave an
+/// untouched file untouched.
 const EDIT_IN_PLACE_MIN_CHARS: usize = 400;
 
 /// Ask for the lines that change, apply them, and hand back the whole file.
@@ -4227,9 +4180,8 @@ fn edit_one_file(
             emit_events,
             observer,
         ) {
-            // Too long for the window it has (a 4,096 window under low memory, the floor's
-            // 6,000 characters beside the other files): asked again smaller, with only the
-            // file being changed, instead of losing the repair (robot, B01, 14 Nov).
+            // Too long for the window it has (a 4,096 window under low memory, the floor's 6,000 characters beside the
+            // other files): asked again smaller, with only the file being changed, instead of losing the repair.
             Err(error) if error.contains("Prompt is too long") && attempt + 1 < MAX_ATTEMPTS => {
                 log::info!("{}: the change did not fit the window; asked again with less of the file shown", target.file_name);
                 show_budget = show_budget * 2 / 3;
@@ -4272,10 +4224,9 @@ fn edit_one_file(
         match crate::code_edit::apply_edits(current, &edits) {
             Ok(updated) => match validate_generated_file(&updated, &target.language) {
                 Ok(()) => return Ok(updated),
-                // A change that leaves the file broken is asked again once, like one that does
-                // not match it: app.js lost its whole change to "an unmatched closing brace" on
-                // the first try, the page kept its half of the change, and the budget tracker's
-                // only button died (robot, B01, 16 Nov).
+                // A change that leaves the file broken is asked again once, like one that does not match it: app.js
+                // lost its whole change to "an unmatched closing brace" on the first try, the page kept its half of the
+                // change, and the budget tracker's only button died.
                 Err(error) if attempt + 1 < MAX_ATTEMPTS => {
                     log::info!("{}: the change left the file broken ({error}); asked again", target.file_name);
                     only_the_target = true;
@@ -5606,7 +5557,7 @@ mod declared_twice_tests {
         assert_eq!(fixed[0].1, "let items = [];\nconst list = get('l');\nfunction draw() {\n  const list = 1;\n}\nconst total = 0;\n");
     }
 
-    /// Cube 4B's prioridad.js repeated script.js's top-level key (robot, B04, 18 Nov).
+    /// Cube 4B's prioridad.js repeated script.js's top-level key.
     #[test]
     fn a_name_another_script_on_the_page_declares_is_not_declared_again() {
         let script = "const STORAGE_KEY = 'kanbanTasks';\nlet tasks = [];\n".to_string();
@@ -5767,8 +5718,7 @@ mod tests {
         assert_eq!(with_names_exported("export function load() {}\nasync function save() {}", &two).as_deref(), Some("export function load() {}\nexport async function save() {}"));
     }
 
-    /// The robot's change request (2026-10-29), on a calendar whose one plain
-    /// script is long.
+    /// The robot's change request, on a calendar whose one plain script is long.
     #[test]
     fn a_feature_added_to_a_long_script_gets_its_own_file() {
         let folder = std::env::temp_dir().join(format!("gc-feature-file-{}", std::process::id()));

@@ -210,8 +210,8 @@ pub fn plan_in(folder: &Path, lang: crate::app_lang::Lang) -> std::io::Result<Pl
             *months.entry(file.month.clone()).or_default() += 1;
             (folder.join(&file.month), file.month.clone())
         } else if same_name(&folder_name(kind_folder(&file.ext), lang), folder) || same_name(kind_folder(&file.ext), folder) {
-            // "organiza mis documentos" planned a Documents folder inside Documents (set j, m51, 30 Nov):
-            // a file already in the folder for its kind stays.
+            // "organiza mis documentos" planned a Documents folder inside Documents: a file already in the folder for
+            // its kind stays.
             continue;
         } else {
             let kind = kind_folder(&file.ext);
@@ -228,22 +228,21 @@ pub fn plan_in(folder: &Path, lang: crate::app_lang::Lang) -> std::io::Result<Pl
     Ok(Plan { folder: folder.to_path_buf(), moves, by_kind, copies, old_installers, left, copies_folder, old_installers_folder })
 }
 
-/// The plan without the files the person said to leave alone: "tidy my escritorio pero no toques
-/// la shopping list" planned to move the shopping list (fresh set, m32 and m33, 23 Nov). The
-/// words after "don't touch / except / pero no toques / menys" that are in a file's name keep
-/// that file where it is, listed as left alone.
+/// The plan without the files the person said to leave alone: "tidy my escritorio pero no toques la shopping list"
+/// planned to move the shopping list. The words after "don't touch / except / pero no toques / menys" that are in a
+/// file's name keep that file where it is, listed as left alone.
 pub fn leaving_out(mut plan: Plan, message: &str) -> Plan {
     let plain = format!(" {} ", crate::routing::normalize(message));
     const KEEP: &[&str] = &[
         " dont touch ", " don t touch ", " do not touch ", " leave ", " except ", " but not ", " apart from ", " pero no toques ", " no toques ", " sin tocar ", " menos ",
         " excepto ", " salvo ", " deja ", " pero deja ", " no toquis ", " menys ", " excepte ", " tret de ", " deixa ",
-        // "no muevas el ensayo, déjalo donde está" (fresh set e, m37, 24 Nov).
+        // "no muevas el ensayo, déjalo donde está".
         " no muevas ", " no lo muevas ", " no la muevas ", " dont move ", " don t move ", " do not move ", " no moguis ",
-        // "tidy my descargas pls, but keep las fotos where they are" moved the photos (set g, m41, 25 Nov).
+        // "tidy my descargas pls, but keep las fotos where they are" moved the photos.
         " keep ", " but keep ", " manten ", " mantén ", " conserva ", " mantingues ",
     ];
-    // Said after: "pero no toques la shopping list". Said before: "pero el juego viejo ese ni lo
-    // toques", "but the movie, leave it alone" (fresh set b, m34, 23 Nov).
+    // Said after: "pero no toques la shopping list". Said before: "pero el juego viejo ese ni lo toques", "but the
+    // movie, leave it alone".
     const AFTER_IT: &[&str] = &[" ni lo toques", " ni la toques", " ni los toques", " no lo toques", " no la toques", " no los toques", " leave it alone", " leave them alone", " ni el toquis", " no el toquis", " no la toquis", " deixa l", " dejalo", " dejala", " no lo muevas"];
     let before_marker = AFTER_IT.iter().filter_map(|k| plain.find(k)).min();
     let (from, to) = match before_marker {
@@ -258,7 +257,7 @@ pub fn leaving_out(mut plan: Plan, message: &str) -> Plan {
     };
     const SKIP: &[&str] = &["the", "my", "la", "el", "los", "las", "les", "mi", "mis", "meu", "meva", "file", "archivo", "fitxer", "that", "this", "ese", "esa", "aquest", "aquesta", "alone", "en", "paz", "quieta", "quieto", "viejo", "vieja", "old", "vell", "vella",
         // A second "leave" said later rides on the first ("leave the pdfs where they are ... actually also don't touch
-        // the game installer"): only the first four words were read, so the installer moved (set j, m52, 30 Nov).
+        // the game installer"): only the first four words were read, so the installer moved.
         "where", "they", "are", "actually", "also", "too", "pls", "porfa", "please", "donde", "estan", "esta", "tambien", "tampoco", "touch", "dont", "don", "move", "leave", "toques", "muevas", "deja", "where", "its", "it's", "is"];
     let mut words: Vec<String> = plain[from..to].split_whitespace().filter(|w| w.chars().count() >= 3 && !SKIP.contains(w)).take(10).map(str::to_string).collect();
     // The same thing in the other language its file may be named in: "el juego" is "setup_old_game".
@@ -267,8 +266,8 @@ pub fn leaving_out(mut plan: Plan, message: &str) -> Plan {
     if words.is_empty() {
         return plan;
     }
-    // "no toques los pdf", "leave the photos": a kind of file, by its extension. The PDFs were moved
-    // (set g, m40c, 25 Nov): only the name without its extension was compared.
+    // "no toques los pdf", "leave the photos": a kind of file, by its extension. The PDFs were moved: only the name
+    // without its extension was compared.
     const KINDS: &[(&[&str], &[&str])] = &[
         (&["pdf", "pdfs"], &["pdf"]),
         (&["fotos", "foto", "imagenes", "imagen", "photos", "photo", "pictures", "images", "imatges", "imatge", "pics"], &["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp"]),
@@ -340,8 +339,8 @@ pub fn apply(plan: &Plan) -> std::io::Result<(usize, Vec<(String, String)>)> {
 /// folders it made if they are left empty. Returns (put back, not put back with why).
 pub fn undo(folder: &Path) -> std::io::Result<(usize, Vec<(String, String)>)> {
     let note_path = folder.join(UNDO_FILE);
-    // Nothing tidied here yet: nothing to undo. "deshaz" after "ya está ordenada" showed "The system
-    // cannot find the file specified. (os error 2)" (fresh set e, m37, 24 Nov).
+    // Nothing tidied here yet: nothing to undo. "deshaz" after "ya está ordenada" showed "The system cannot find the
+    // file specified. (os error 2)".
     if !note_path.exists() {
         return Ok((0, Vec::new()));
     }
@@ -396,8 +395,8 @@ pub fn folder_named(message: &str, home: &Path) -> Option<PathBuf> {
     places(home, name).into_iter().find(|p| p.is_dir())
 }
 
-/// "qué tengo en Downloads? list it", "what's on my desktop": the folder to list. It got the canned
-/// "I can search your files" line (fresh set f, m39, 24 Nov). None for a tidy, a search or advice.
+/// "qué tengo en Downloads? list it", "what's on my desktop": the folder to list. It got the canned "I can search your
+/// files" line. None for a tidy, a search or advice.
 pub fn listing_asked(message: &str, home: &Path) -> Option<PathBuf> {
     if is_pasted_block(message) {
         return None;
@@ -408,7 +407,7 @@ pub fn listing_asked(message: &str, home: &Path) -> Option<PathBuf> {
         .iter()
         .any(|w| plain.contains(w));
     let other_job = [" ordena", " organiza", " tidy", " clean", " limpia", " endreca", " sort ", " busca", " find ", " how ", " como ", " com ", " where", " donde", " on es ", " dnd ", " shopping list", " lista de la compra", " llista de la compra",
-        // One file in it, not the list: "el video de la clase q tengo en descargas, me lo resumes?" got the listing (set i, m53, 30 Nov).
+        // One file in it, not the list: "el video de la clase q tengo en descargas, me lo resumes?" got the listing.
         " resum", " summar", " el video", " la foto", " el pdf", " the video", " the photo", " the pdf", " what s in it", " explica", " es seguro", " is it safe", " safe to"].iter().any(|w| plain.contains(w));
     if !asks || other_job {
         return None;
@@ -437,11 +436,10 @@ pub fn listing(folder: &Path) -> Vec<String> {
     dirs.into_iter().chain(files).take(40).collect()
 }
 
-/// "Tinc fitxers repetits a Baixades?", "any duplicates in my downloads?": the folder whose exact
-/// copies are asked about. It got the canned "I can search your files" line (fresh set f, m38, 24 Nov).
-/// None when no copies are asked about or no folder is named.
-/// Notes or a handout pasted in: a question about their folders is a line, not 60 words. Pasted bio notes
-/// ("copied from the board") got "Sí, copias exactas en Downloads" (enemy set, m70, 6 Dec).
+/// "Tinc fitxers repetits a Baixades?", "any duplicates in my downloads?": the folder whose exact copies are asked
+/// about. It got the canned "I can search your files" line. None when no copies are asked about or no folder is named.
+/// Notes or a handout pasted in: a question about their folders is a line, not 60 words. Pasted bio notes ("copied from
+/// the board") got "Sí, copias exactas en Downloads".
 pub fn is_pasted_block(message: &str) -> bool {
     message.split_whitespace().count() > 60
 }
@@ -454,7 +452,7 @@ pub fn own_words(message: &str) -> String {
         return message.to_string();
     }
     // An exam question asks in the sentence before its options; the story it tells first is no ask. One that quoted a
-    // customer's letter was answered with a document (14 Dec).
+    // customer's letter was answered with a document.
     let first = if has_options(message) && is_pasted_block(lines[0]) {
         lines[0].split_inclusive(['.', '?', '!']).filter(|s| !s.trim().is_empty()).next_back().unwrap_or(lines[0]).trim()
     } else {
@@ -485,7 +483,7 @@ pub fn duplicates_asked(message: &str, home: &Path) -> Option<PathBuf> {
     }
     let plain = format!(" {} ", crate::routing::normalize(message));
     let asks = [" repetid", " repetit", " duplicad", " duplicat", " duplicate", " copies", " copias", " copia ", " dobles", " repeated", " same file", " mismo archivo", " mateix fitxer",
-        // "are the two beach pictures the same?" (set g, m40c, 25 Nov).
+        // "are the two beach pictures the same?".
         " the same", " identical", " iguales", " son igual", " iguals", " identiques", " identicas"]
         .iter()
         .any(|w| plain.contains(w));
@@ -508,9 +506,9 @@ pub fn duplicates_asked(message: &str, home: &Path) -> Option<PathBuf> {
     })
 }
 
-/// "abreme la carpeta de descargsa", "OPEN MY SCREENSHOTS FOLDER": one of their folders to open.
-/// It was taken for a file named "carpeta descargsa" and they were asked to drop it in the chat
-/// (set j, m51, 30 Nov). None without an open word, or with a file asked for inside it.
+/// "abreme la carpeta de descargsa", "OPEN MY SCREENSHOTS FOLDER": one of their folders to open. It was taken for a
+/// file named "carpeta descargsa" and they were asked to drop it in the chat. None without an open word, or with a file
+/// asked for inside it.
 pub fn open_folder_asked(message: &str, home: &Path) -> Option<PathBuf> {
     let plain = format!(" {} ", crate::routing::normalize(message));
     const OPEN: &[&str] = &[" open ", " abre ", " abreme ", " abrir ", " obre ", " obre m ", " obrir ", " show me the folder", " take me to ", " go to ", " llevame a ", " ves a ", " ensename la carpeta", " muestrame la carpeta"];
@@ -542,8 +540,8 @@ fn same_name(kind: &str, folder: &Path) -> bool {
 /// download, not Downloads.
 const NOT_A_TYPO: &[&str] = &["descargar", "descargo", "descargue", "descarga", "capturar", "documentar", "document", "documento", "escritor", "descriptor"];
 
-/// The word (or words) in the message, or a single long word typed one or two letters off:
-/// "captruas" is "capturas", "descargsa" is "descargas" (set j, m51, 30 Nov).
+/// The word (or words) in the message, or a single long word typed one or two letters off: "captruas" is "capturas",
+/// "descargsa" is "descargas".
 pub fn has_word(plain: &str, word: &str) -> bool {
     if plain.contains(word) {
         return true;
@@ -597,7 +595,7 @@ pub fn folder_asked(message: &str, home: &Path) -> Option<PathBuf> {
         " endreca ", " endrecar ", " endrecam ", " neteja ", " netejar ", " organitza ", " organitzar ", " range ", " ranger ", " nettoie ", " organise ", " trie ", " arruma ", " organiza ", " limpa ",
         " riordina ", " pulisci ", " sistema la ", " sistemare ", " sort it", " sort ", " raum ", " aufraumen ", " sortiere ", " ruim ", " opruimen ", " organizar ", " ordenar ", " limpiar ",
         " arreglar", " arreglamelo", " me lo puedes arreglar", " fix it up", " fix up ", " posar ordre", " endreca m ", " endrecam ",
-        // "ordena las fotos por meses", "pots posar les captures en carpetes per mesos" got no plan (set j, m51, 30 Nov).
+        // "ordena las fotos por meses", "pots posar les captures en carpetes per mesos" got no plan.
         " en carpetes", " en carpetas", " in folders", " into folders", " per mesos", " por meses", " by month", " por mes ", " per mes ",
     ];
     const ADVICE: &[&str] = &[" how do i ", " how to ", " how can i ", " should i ", " como ", " comment ", " come si ", " wie ", " hoe ", " tips ", " consejos "];
@@ -619,8 +617,8 @@ pub fn folder_asked(message: &str, home: &Path) -> Option<PathBuf> {
     places(home, name).into_iter().find(|p| p.is_dir())
 }
 
-/// "organise my screenshots" got "please upload them" (Hector, 29 Nov): Windows keeps them in
-/// Pictures/Screenshots, which the app can tidy by month.
+/// "organise my screenshots" got "please upload them": Windows keeps them in Pictures/Screenshots, which the app can
+/// tidy by month.
 const SCREENSHOT_WORDS: &[&str] = &[
     " screenshots ", " screenshot ", " screen shots ", " screenshts ", " sreenshots ", " screenshoots ", " capturas ", " capturas de pantalla ", " captures ", " captures de pantalla ",
     " pantallazos ", " screenies ",

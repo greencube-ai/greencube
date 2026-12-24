@@ -12,8 +12,8 @@ impl Turn<'_> {
     pub(super) fn material(&self, which_inbox: bool, answered: bool, last_asked_about: Option<String>) -> (Option<String>, Option<String>) {
         let block = if self.has_file || which_inbox || answered { None } else { self.read(last_asked_about) };
         let scam_reply = block.as_deref().and_then(|block| block.strip_prefix(SCAM_WARNING_MARK)).map(str::to_string);
-        // "vale ahora añade al final que le pago los 200 con el alquiler de diciembre" under a reply card
-        // read the lease and rewrote the contract (set g, m41, 25 Nov): an edit of a waiting card reads nothing.
+        // "vale ahora añade al final que le pago los 200 con el alquiler de diciembre" under a reply card read the
+        // lease and rewrote the contract: an edit of a waiting card reads nothing.
         if editing_a_card(self.state, self.conversation_id, self.prompt) {
             log_activity("mail", "an edit of the card on screen: nothing else read".to_string());
             return (None, scam_reply);
@@ -35,7 +35,7 @@ impl Turn<'_> {
         emit_chat_activity(self.app, "planning", what);
     }
 
-    /// The files found, for the engine, and for "Show in folder" under the answer (Hector, 22 Nov).
+    /// The files found, for the engine, and for "Show in folder" under the answer.
     fn hand_over(&self, found: &[Found], words: &str) -> String {
         self.show_files(found);
         self.as_block(found, words)
@@ -61,8 +61,8 @@ impl Turn<'_> {
         }
         if let Some(ask) = mail_agent::asked(prompt) {
             self.doing("Reading your email");
-            // Someone who writes to this inbox, named, before a search for the words: "¿qué me ha mandado
-            // la de recursos humanos?" searched "oye recursos humanos" and read nothing (fresh set d).
+            // Someone who writes to this inbox, named, before a search for the words: "¿qué me ha mandado la de
+            // recursos humanos?" searched "oye recursos humanos" and read nothing.
             let named = if matches!(ask, MailAsk::About(_)) { mail_from_named_sender(state, prompt) } else { None };
             return named.or_else(|| mail_attached_for(state, &ask));
         }
@@ -89,16 +89,16 @@ impl Turn<'_> {
         }
         // "cuándo tengo la cita del dentista?": email connected and the inbox holds it.
         let found = mail_agent::personal_question(prompt)
-            // A weather ask is the weather, even with a family plan in it: "qué tiempo hará en Alcoi el
-            // sábado, que no sé qué ponerme para la comida de la iaia" read the mail (m46 check set C17).
+            // A weather ask is the weather, even with a family plan in it: "qué tiempo hará en Alcoi el sábado, que no
+            // sé qué ponerme para la comida de la iaia" read the mail.
             .filter(|_| !asks_about_weather(prompt))
             .and_then(|words| mail_found_for(state, &words))
             // "cuanto le debo al banco", "y Ana?": someone who writes to this inbox, named.
             .or_else(|| mail_from_named_sender(state, prompt))
             // "y que queria?" after "quien me escribio de la clinica": the same email again.
             .or_else(|| mail_followup_of(state, self.conversation_id, prompt))
-            // "What were my most played songs this year? I got an email about it.": their email, named,
-            // got the canned "ask me about the email itself" (fresh set c, m35, 23 Nov).
+            // "What were my most played songs this year? I got an email about it.": their email, named, got the canned
+            // "ask me about the email itself".
             .or_else(|| mail_they_mention(state, prompt));
         if found.is_some() {
             self.doing("Reading your email");
@@ -184,15 +184,15 @@ impl Turn<'_> {
     fn files_that_mention_it(&self, none_asked_for: bool) -> Option<String> {
         let prompt = self.prompt;
         // Not in a chat about material they gave: "whats important for the exam" in a philosophy study chat read the
-        // Biology exam calendar and a history zip, twice (replay of Hector's chat, m70 Cube 4B, 6 Dec).
-        // And only when a file or their own things are asked for: the photosynthesis answer showed his English essay
-        // and his notes under it, which "might scare someone" (Hector, 6 Dec).
+        // Biology exam calendar and a history zip, twice (replay of Hector's chat, m70 Cube 4B, 6 Dec). And only when a
+        // file or their own things are asked for: the photosynthesis answer showed his English essay and his notes
+        // under it, which "might scare someone".
         if none_asked_for {
             log::info!("[files] no search inside files: no file asked for, or the chat is about the material they gave");
         }
         let mut found = Vec::new();
-        // Never a forecast: "qué tiempo hará en Alcoi el sábado, que no sé qué ponerme para la comida
-        // de la iaia" read two files and said it found nothing (m48 check set C17).
+        // Never a forecast: "qué tiempo hará en Alcoi el sábado, que no sé qué ponerme para la comida de la iaia" read
+        // two files and said it found nothing.
         if !none_asked_for && !asks_about_weather(prompt) {
             found = files_agent::files_mentioning(&self.home, prompt);
             // "cuánto me gasté en ocio", "qué tengo que hacer esta semana": their own files answer it (see `own_life`).
@@ -201,7 +201,7 @@ impl Turn<'_> {
             }
         }
         // "i sense comptar el lloguer?", "y sin contar la hucha?" after a money question: that question's files again,
-        // not the lease its words name (angles set A14, m60, 1 Dec).
+        // not the lease its words name.
         if files_agent::leaves_one_out(prompt) {
             let again = files_agent::own_life(&self.home, self.question_before(self.typed).unwrap_or_default());
             if !again.is_empty() {
@@ -232,8 +232,8 @@ impl Turn<'_> {
                 self.doing("Looking through your files");
                 Some(self.hand_over(&files_agent::search(&self.home, &words), &words))
             }
-            // Their own mail asked about and nothing in it: said plainly. "me ha llegado ya la nota
-            // del examen de mates??" got "no tengo acceso a tus documentos" (fresh set b, m34, 23 Nov).
+            // Their own mail asked about and nothing in it: said plainly. "me ha llegado ya la nota del examen de
+            // mates??" got "no tengo acceso a tus documentos".
             _ => {
                 let words = mail_agent::personal_question(self.prompt).filter(|_| mail_agent::about_themselves(self.prompt) && self.mail_connected())?;
                 log_activity("mail", format!("looked in the email for \"{words}\": nothing"));
@@ -242,8 +242,8 @@ impl Turn<'_> {
         }
     }
 
-    /// "Al contracte del pis, puc tenir un hàmster?": Laura's contract email was read and the lease
-    /// file was not (fresh set b, m34, 23 Nov). A file of theirs named in a mail question goes too.
+    /// "Al contracte del pis, puc tenir un hàmster?": Laura's contract email was read and the lease file was not. A
+    /// file of theirs named in a mail question goes too.
     fn and_the_file_named(&self, block: String) -> String {
         let prompt = self.prompt;
         let written_for = |name: &str| block.contains(name);
@@ -255,12 +255,12 @@ impl Turn<'_> {
         {
             return block;
         }
-        // Only a file the message names in its own words: "Em vaig quedar que m'enviarien el
-        // contracte" read the flat lease, through "contracte" = "lease" (fresh set e, m37, 24 Nov).
+        // Only a file the message names in its own words: "Em vaig quedar que m'enviarien el contracte" read the flat
+        // lease, through "contracte" = "lease".
         let typed_plain = format!(" {} ", crate::routing::normalize(prompt.rsplit("</file>").next().unwrap_or(prompt)));
-        // A clear word for it counts too ("piso", "alquiler" for the flat lease); a word for two
-        // different things does not ("contrato": the lease or the job contract). "¿En qué dirección
-        // está el piso que figura en mi contrato de alquiler?" lost the lease (fresh set f, m39).
+        // A clear word for it counts too ("piso", "alquiler" for the flat lease); a word for two different things does
+        // not ("contrato": the lease or the job contract). "¿En qué dirección está el piso que figura en mi contrato de
+        // alquiler?" lost the lease.
         const TWO_THINGS: &[&str] = &["contrato", "contracte", "contract", "trabajo", "treball", "casa", "home", "super", "tema", "project", "proyecto", "projecte"];
         let typed_it = |word: &str| typed_plain.contains(&format!(" {word} "));
         let named: Vec<String> = files_agent::files_named(prompt, &files_agent::name_words(&self.home))
@@ -276,14 +276,14 @@ impl Turn<'_> {
             return block;
         }
         log_activity("files", format!("also read {} file(s) named in the message ({words})", found.len()));
-        // The file is what was asked about: the emails give it room. Eight emails left the
-        // lease cut off, and the engine said it was not provided (set g, m41, 25 Nov).
+        // The file is what was asked about: the emails give it room. Eight emails left the lease cut off, and the
+        // engine said it was not provided.
         let room = (crate::inference::attach_room(14_000) / 4).clamp(1_200, 2_500);
         format!("{}\n\n{}", shortened_file_block(&block, room), self.hand_over(&found, &words))
     }
 
-    /// "revisa mi essay final con lo que pide la profe": the essay was read and the teacher's brief,
-    /// an email, was not (set g, m40c, 25 Nov). A file question naming who wrote about it gets that email.
+    /// "revisa mi essay final con lo que pide la profe": the essay was read and the teacher's brief, an email, was not.
+    /// A file question naming who wrote about it gets that email.
     fn and_their_email(&self, block: String) -> String {
         const WHO: &[(&str, &str)] = &[
             (" profe", "brief"), (" teacher", "brief"), (" profesora", "brief"), (" profesor", "brief"), (" lo que pide", "brief"), (" lo que piden", "brief"),
@@ -297,8 +297,8 @@ impl Turn<'_> {
         let plain = format!(" {} ", crate::routing::normalize(self.prompt));
         let ask = match WHO.iter().find(|(who, _)| plain.contains(who)) {
             None => return block,
-            // A landlord writes about the deposit and repairs, not "contrato alquiler": the job
-            // offer came instead (set g, m41, 25 Nov). The file's words help only for the brief.
+            // A landlord writes about the deposit and repairs, not "contrato alquiler": the job offer came instead. The
+            // file's words help only for the brief.
             Some((_, "alquiler")) => "fianza casera reparacion arreglo inquilino averia deposit repair landlord".to_string(),
             Some((_, extra)) => format!("{} {extra}", files_agent::files_named(self.prompt, &files_agent::name_words(&self.home)).join(" ")).trim().to_string(),
         };

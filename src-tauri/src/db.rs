@@ -931,14 +931,11 @@ impl Db {
         left_key != right_key && (left_key.contains(&right_key) || right_key.contains(&left_key))
     }
 
-    // TRIED AND REJECTED (2026-07-23): a "same subject, newer value wins" merge.
-    // Text similarity cannot separate "finals in 3 weeks" -> "finals in 2 weeks"
-    // (ONE fact, updated) from "pattern number 0" vs "pattern number 1" (TWO
-    // facts). After tokenizing they have identical shape, so every threshold
-    // either misses the update or silently eats real memories — the version tried
-    // here collapsed a whole vault of distinct rows into one. Losing a memory is
-    // worse than showing two. Real supersession needs the extractor to say "this
-    // replaces X" (a judgement), not a string comparison.
+    // TRIED AND REJECTED: a "same subject, newer value wins" merge. Text similarity cannot separate "finals in 3 weeks"
+    // -> "finals in 2 weeks" (ONE fact, updated) from "pattern number 0" vs "pattern number 1" (TWO facts). After
+    // tokenizing they have identical shape, so every threshold either misses the update or silently eats real memories
+    // — the version tried here collapsed a whole vault of distinct rows into one. Losing a memory is worse than showing
+    // two. Real supersession needs the extractor to say "this replaces X" (a judgement), not a string comparison.
 
     fn tokenize_query_terms(text: &str) -> Vec<String> {
         let stop_words = HashSet::from([
@@ -1400,9 +1397,8 @@ impl Db {
         }
     }
 
-    /// The reply being written so far, kept every second or two while it is
-    /// written: if the app dies before the reply is saved (a crash, Quit, a
-    /// restart for an update, a power cut), the words are not lost (2026-11-07).
+    /// The reply being written so far, kept every second or two while it is written: if the app dies before the reply
+    /// is saved (a crash, Quit, a restart for an update, a power cut), the words are not lost.
     pub fn keep_reply_draft(&self, generation: u64, conversation_id: &str, content: &str) -> anyhow::Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO reply_drafts (generation, conversation_id, content, updated_at) VALUES (?1, ?2, ?3, ?4)",
@@ -3751,9 +3747,8 @@ mod tests {
     const MONDAY_2026_08_10: i64 = 1_786_320_000;
     const DAY: i64 = 86_400;
 
-    /// The app died mid-reply (2026-11-07): the words written come back in
-    /// their chat, once, after the question; a reply that was saved is never
-    /// doubled by its leftover draft.
+    /// The app died mid-reply: the words written come back in their chat, once, after the question; a reply that was
+    /// saved is never doubled by its leftover draft.
     #[test]
     fn a_reply_the_app_died_writing_comes_back_once() {
         let dir = std::env::temp_dir().join(format!("greencube-drafts-{}", std::process::id()));

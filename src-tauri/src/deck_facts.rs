@@ -78,10 +78,9 @@ pub fn query_without_asking(query: &str) -> String {
     if kept.is_empty() { query.trim().to_string() } else { kept.join(" ") }
 }
 
-/// The app's own topic when the engine's is not used: a long leftover with a code name in the
-/// message is that name. "mi profe de historia quiere que expliquemos el 23F..." was looked up
-/// as "profe historia quiere expliquemos 23f delante toda tu lo preparar proyectarlo" (Qwen,
-/// robot 17 Nov).
+/// The app's own topic when the engine's is not used: a long leftover with a code name in the message is that name. "mi
+/// profe de historia quiere que expliquemos el 23F..." was looked up as "profe historia quiere expliquemos 23f delante
+/// toda tu lo preparar proyectarlo".
 pub fn topic_fallback(request: &str) -> String {
     let topic = topic_of(request);
     if topic.split_whitespace().count() <= 4 {
@@ -98,9 +97,8 @@ pub fn topic_fallback(request: &str) -> String {
     }
 }
 
-/// A deck asked "on all this", "con eso", "sobre todo esto": its topic is the chat's, not the
-/// words. "make 6 slides on all this" looked up "all" and cited a grammar blog ("All vs. All
-/// Of") as its source (robot, 19 Nov).
+/// A deck asked "on all this", "con eso", "sobre todo esto": its topic is the chat's, not the words. "make 6 slides on
+/// all this" looked up "all" and cited a grammar blog ("All vs. All Of") as its source.
 pub fn topic_points_back(request: &str) -> bool {
     const POINTERS: &[&str] = &[
         "all", "this", "that", "it", "these", "those", "everything", "stuff", "eso", "esto", "todo", "lo", "anterior", "antes", "ello", "aixo", "tot", "cela", "ca",
@@ -568,9 +566,8 @@ fn shop_or_stream(title_lower: &str, topic: &str) -> bool {
 /// (words the title shares with the topic, minus the title's other words).
 fn shared_words(topic: &str, title: &str) -> (usize, isize) {
     let wanted = topic_words(topic);
-    // "amazonas" and "Amazonas", "revolucion" and "Revolución", "volcanes" and "volcán": the
-    // same word when the first five letters agree.
-    // Only for long words: "plate" matched "plateau" and "classe" "classicisme" (15 Nov).
+    // "amazonas" and "Amazonas", "revolucion" and "Revolución", "volcanes" and "volcán": the same word when the first
+    // five letters agree. Only for long words: "plate" matched "plateau" and "classe" "classicisme".
     let same = |a: &str, b: &str| a == b || (a.chars().count() >= 6 && b.chars().count() >= 6 && a.chars().take(5).eq(b.chars().take(5)));
     let words: Vec<String> = crate::routing::normalize(title).split_whitespace().map(str::to_string).collect();
     let shared = words.iter().filter(|w| wanted.iter().any(|t| same(t, w))).count();

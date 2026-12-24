@@ -308,10 +308,9 @@ pub fn run() {
             }
         }));
 
-    // The app's own window never leaves the app: mid-answer it once showed greencube.app
-    // instead of the chat, with no click, and every button was gone until a restart (robot,
-    // Qwen, 17 Nov). Links people click open in their browser (App.tsx); anything else that
-    // tries to move the window is refused and logged with where it wanted to go.
+    // The app's own window never leaves the app: mid-answer it once showed greencube.app instead of the chat, with no
+    // click, and every button was gone until a restart. Links people click open in their browser (App.tsx); anything
+    // else that tries to move the window is refused and logged with where it wanted to go.
     let builder = builder.plugin(
         tauri::plugin::Builder::<tauri::Wry, ()>::new("stay-in-app")
             .on_navigation(|webview, url| {
@@ -350,9 +349,8 @@ pub fn run() {
                     .level(log::LevelFilter::Info)
                     .max_file_size(5_000_000)
                     .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
-                    // The time on the person's clock. UTC put every line two
-                    // hours behind in Spain, so "it broke at 12:37" was hunted
-                    // for at 12:37 and found at 10:37 (2026-09-27).
+                    // The time on the person's clock. UTC put every line two hours behind in Spain, so "it broke at
+                    // 12:37" was hunted for at 12:37 and found at 10:37.
                     .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
                     .build(),
             )?;

@@ -1,9 +1,8 @@
 //! A web page built in the Code tab, served to the browser from this computer.
 //!
-//! "Open" used to hand the browser the page as a file (`file://`). Browsers
-//! refuse a page's own module scripts from a file, so a project whose scripts
-//! import each other showed a blank page or buttons that did nothing: E2B wrote
-//! every calendar app that way, 3 of 3 (2026-10-23). Served over
+//! "Open" used to hand the browser the page as a file (`file://`). Browsers refuse a page's own module scripts from a
+//! file, so a project whose scripts import each other showed a blank page or buttons that did nothing: E2B wrote every
+//! calendar app that way, 3 of 3. Served over
 //! `http://127.0.0.1`, the same files load the way they would from any website.
 //!
 //! Deliberately small: GET and HEAD only, files only, nothing outside the

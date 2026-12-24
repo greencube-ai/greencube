@@ -1,10 +1,8 @@
-//! Labelled school diagrams drawn from the app's own templates: a cell has a
-//! fixed set of parts, so code draws it and spells every label from its own
-//! words in the person's language, and no engine draws anything. Image
-//! generators get anatomy labels wrong and small engines cannot draw
-//! (research: ~/reports/AI diagrams for students.md); every engine answered
-//! "make me a diagram of an animal cell with the parts labelled" with a page
-//! with no drawing, code to run, or nothing (robot, 2026-10-28).
+//! Labelled school diagrams drawn from the app's own templates: a cell has a fixed set of parts, so code draws it and
+//! spells every label from its own words in the person's language, and no engine draws anything. Image generators get
+//! anatomy labels wrong and small engines cannot draw (research: ~/reports/AI diagrams for students.md); every engine
+//! answered "make me a diagram of an animal cell with the parts labelled" with a page with no drawing, code to run, or
+//! nothing.
 
 use serde_json::{json, Value};
 
@@ -220,9 +218,8 @@ fn school_drawing_asked(words: &[&str], message: &str) -> Option<&'static str> {
         "ilustracion", "labelled", "labeled", "labels", "etiquetas", "etiquetado", "etiquetada", "corte", "section", "seccion",
         "visual", "visuals", "visualmente", "schema", "schemas", "dessin", "croquis", "diagramme", "dibuix", "desenho", "disegno", "schizzo",
     ];
-    // How to draw it is a question about drawing, wherever it sits in the message: "me
-    // gusta dibujar pero los ojos me salen fatal, ¿cómo dibujo un ojo?" drew the eye
-    // (robot, 2026-11-03).
+    // How to draw it is a question about drawing, wherever it sits in the message: "me gusta dibujar pero los ojos me
+    // salen fatal, ¿cómo dibujo un ojo?" drew the eye.
     let spaced_words = format!(" {} ", words.join(" "));
     const HOW_TO_DRAW: &[&str] = &[" how do i draw ", " how to draw ", " how can i draw ", " how should i draw ", " como dibujo ", " como se dibuja ", " como dibujar ", " como puedo dibujar ", " como dibujas "];
     if HOW_TO_DRAW.iter().any(|how| spaced_words.contains(how)) {
@@ -246,7 +243,7 @@ fn school_drawing_asked(words: &[&str], message: &str) -> Option<&'static str> {
         // tide", "a vintage bicycle against a flower wall" (blind set, 11-12).
         "sunset", "sunrise", "atardecer", "amanecer", "painting", "paintings", "watercolor", "watercolour", "acuarela", "vintage", "aesthetic", "dramatic", "photo",
         "photorealistic", "foto", "landscape", "paisaje", "scene", "escena", "beautiful", "hermoso", "hermosa", "precioso", "preciosa", "wallpaper", "poster",
-        // Painting is art: "paint a lighthouse on a cliff with a sea stack behind it" (set b).
+        // Painting is art: "paint a lighthouse on a cliff with a sea stack behind it".
         "paint", "pinta", "pintame", "peins", "peindre", "dipingi", "dipingere", "pintar",
     ];
     // A word that is part of a subject's own name is that subject, not art: "the parts of a
@@ -260,7 +257,7 @@ fn school_drawing_asked(words: &[&str], message: &str) -> Option<&'static str> {
         return Some("arm");
     }
     // Catalan "el cor" is the heart: "em pots fer un dibuix del cor huma amb les parts" was taken for a web page and
-    // answered nothing (enemy set, m73, 6 Dec). With a Catalan drawing word only: "cor" is also Portuguese "colour".
+    // answered nothing. With a Catalan drawing word only: "cor" is also Portuguese "colour".
     if words.iter().any(|w| w.starts_with("dibuix")) && [" el cor ", " del cor ", " un cor ", " cor huma "].iter().any(|p| spaced.contains(p)) {
         return Some("heart");
     }
@@ -294,9 +291,8 @@ fn subject_named(words: &[&str], spaced: &str, for_school: bool) -> Option<&'sta
         "circle-parts", "bar-magnet-field", "atmosphere-layers", "seasons", "skin", "female-reproductive", "male-reproductive",
         "bicycle",
     ];
-    // Stages a thing goes through are steps to draw (`flow`), not the thing: "the life
-    // cycle of a frog as a cycle diagram" drew a frog's body and no answer (robot,
-    // 2026-11-04). A subject that is itself the stages stays: "the rock cycle".
+    // Stages a thing goes through are steps to draw (`flow`), not the thing: "the life cycle of a frog as a cycle
+    // diagram" drew a frog's body and no answer. A subject that is itself the stages stays: "the rock cycle".
     const STAGES: &[&str] = &["cycle", "cycles", "ciclo", "ciclos", "stages", "etapas", "fases", "phases", "metamorphosis", "metamorfosis"];
     let stages: Vec<&str> = words.iter().copied().filter(|w| STAGES.contains(w)).collect();
     SCHOOL
@@ -308,9 +304,8 @@ fn subject_named(words: &[&str], spaced: &str, for_school: bool) -> Option<&'sta
         // A name shared with another subject needs its own subject said too: a prism in
         // maths is a solid, not light through glass.
         .filter(|(id, ..)| SAME_NAME.iter().find(|(same, _)| same == id).map_or(true, |(_, subject)| words.iter().any(|w| subject.contains(w))))
-        // A name or its plural: "insects", "levers", "volcanes" matched nothing (robot,
-        // 2026-11-03). Of several subjects named, the most specific name wins: "how do
-        // tectonic plates cause earthquakes and volcanoes?" drew a volcano, first in the
+        // A name or its plural: "insects", "levers", "volcanes" matched nothing. Of several subjects named, the most
+        // specific name wins: "how do tectonic plates cause earthquakes and volcanoes?" drew a volcano, first in the
         // table, not the plate boundaries asked about (graders, 2026-11-04).
         .filter_map(|(id, _, _, names, _)| {
             names
@@ -327,12 +322,10 @@ fn subject_named(words: &[&str], spaced: &str, for_school: bool) -> Option<&'sta
         .map(|id| if id == "right-triangle" && words.iter().any(|w| ["pythagoras", "pitagoras", "pitagora", "pythagore", "pitagores", "pythagorean"].contains(w)) { "pythagoras" } else { id })
 }
 
-/// A school subject a learning question is about, when its drawing helps the answer:
-/// "explain how the heart works", "tengo examen del ciclo de las rocas". Asked or not:
-/// the drawing is the app's own, so it costs the engine nothing (Hector, 2026-11-03).
-/// Not for someone's own body or feelings ("my heart is broken", "me duele la rodilla"),
-/// nor for a word that names another thing ("cube root", "heat wave").
-/// Every subject the app can draw, by its titles in English and Spanish, for
+/// A school subject a learning question is about, when its drawing helps the answer: "explain how the heart works",
+/// "tengo examen del ciclo de las rocas". Asked or not: the drawing is the app's own, so it costs the engine nothing.
+/// Not for someone's own body or feelings ("my heart is broken", "me duele la rodilla"), nor for a word that names
+/// another thing ("cube root", "heat wave"). Every subject the app can draw, by its titles in English and Spanish, for
 /// matching a question to a drawing by meaning (see `subject_by_meaning`).
 pub fn drawable_subjects() -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = vec![
@@ -390,8 +383,8 @@ pub fn subject_in_answer(question: &str, answer: &str) -> Option<&'static str> {
     if !learning_question(question) {
         return None;
     }
-    // Its opening two sentences: "why does FADH2 give less ATP than NADH" drew how an enzyme works, from
-    // "the enzyme succinate dehydrogenase" further on (set j J087, Qwen, m63, 2 Dec).
+    // Its opening two sentences: "why does FADH2 give less ATP than NADH" drew how an enzyme works, from "the enzyme
+    // succinate dehydrogenase" further on.
     let opening: String = answer.split_inclusive(['.', '!', '?', '\n']).filter(|s| !s.trim().is_empty()).take(2).collect();
     let plain = crate::routing::normalize(&opening);
     let words: Vec<&str> = plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(60).collect();
@@ -421,7 +414,7 @@ fn without_figurative(spaced: &str) -> String {
         " first wave ", " second wave ", " third wave ", " fourth wave ", " wave of feminism ", " waves of feminism ", " primera ola ", " segunda ola ",
         " a wave of nationalism ", " a wave of strikes ", " a wave of protests ", " a wave of revolutions ", " a wave of immigration ", " new wave ", " crime wave ",
         " terrorist cell ", " terrorist cells ", " prison cell ", " cell phone ", " celula terrorista ",
-        // "a sugar crash, which can lead to brain fog" drew the brain beside a breakfast answer (enemy set, m73, 6 Dec).
+        // "a sugar crash, which can lead to brain fog" drew the brain beside a breakfast answer.
         " brain fog ", " brain freeze ", " brain drain ", " niebla mental ", " boira mental ",
     ];
     let mut out = spaced.to_string();
@@ -541,9 +534,8 @@ pub fn learning_question(message: &str) -> bool {
     const FORMS: &[&str] = &["form", "forms", "formed", "forming", "forma", "forman", "formam", "forme", "forment", "formen", "formano", "entsteht", "entstehen", "made", "happen", "happens"];
     let how_it_forms = words.iter().enumerate().any(|(i, w)| HOW.contains(w) && words[i + 1..(i + 5).min(words.len())].iter().any(|n| FORMS.contains(n)));
     let explain = EXPLAIN.iter().any(|e| spaced.contains(e)) || how_it_forms;
-    // A diagram asked for of a school subject is the lesson's drawing, said plainly:
-    // "ponme la oferta y la demanda en un grafico" and "supply and demand graph pls"
-    // got no graph, because nothing in them sounded like studying (Hector, 2026-11-09).
+    // A diagram asked for of a school subject is the lesson's drawing, said plainly: "ponme la oferta y la demanda en
+    // un grafico" and "supply and demand graph pls" got no graph, because nothing in them sounded like studying.
     let diagram = matches!(crate::visual_intent::asked(message), crate::visual_intent::Visual::Diagram);
     // "web" in "food web" is the subject, not a web page (blind set, 11-12).
     let in_names = words_in_subject_names(&spaced);
@@ -556,7 +548,7 @@ const SAME_NAME: &[(&str, &[&str])] = &[
         "prism-dispersion",
         &["light", "luz", "colours", "colors", "colores", "spectrum", "espectro", "rainbow", "arcoiris", "dispersion", "refraction", "refraccion", "ray", "rays", "rayo", "rayos"],
     ),
-    // "find the roots and the vertex" of a quadratic drew a plant's root tip (robot, 2026-11-04).
+    // "find the roots and the vertex" of a quadratic drew a plant's root tip.
     (
         "root",
         &["plant", "plants", "planta", "plantas", "tree", "trees", "arbol", "arboles", "soil", "suelo", "tierra", "botany", "botanica", "biology", "biologia", "hair", "pelos", "absorb", "absorbe", "absorcion", "water", "agua", "carrot", "zanahoria"],
@@ -568,15 +560,14 @@ const SAME_NAME: &[(&str, &[&str])] = &[
 /// with no kind named is an animal cell, the one school asks for first. A
 /// question about a cell is not a drawing ("what does the nucleus do?").
 pub fn template_asked(message: &str) -> Option<&'static str> {
-    // Catalan "cel·lula" is the cell: "fes m un dibuix de la cel·lula vegetal" went to the Images tab (D3, m92).
+    // Catalan "cel·lula" is the cell: "fes m un dibuix de la cel·lula vegetal" went to the Images tab.
     let message = &message.replace("l·l", "l").replace("L·L", "L").replace("l.l", "l");
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
     const MADE: &[&str] = &["web", "webpage", "website", "html", "app", "pagina", "codigo", "code", "python", "javascript", "3d"];
-    // Drawing as a skill, not a school drawing: "how do i draw a realistic eye?
-    // im learning to draw" got the labelled eye (robot, 2026-11-07). "How to
-    // draw a plant cell for my exam" is still the cell.
+    // Drawing as a skill, not a school drawing: "how do i draw a realistic eye? im learning to draw" got the labelled
+    // eye. "How to draw a plant cell for my exam" is still the cell.
     let spaced = format!(" {plain} ");
     const HOW_TO_DRAW: &[&str] = &[
         " how do i draw ", " how to draw ", " how can i draw ", " how should i draw ", " como dibujo ", " como dibujar ",
@@ -635,7 +626,7 @@ pub fn template_asked(message: &str) -> Option<&'static str> {
     const DRAW: &[&str] = &[
         "diagram", "diagrams", "diagrama", "diagramas", "draw", "dibuja", "dibujame", "dibujalo", "dibujala", "dibujalos", "dibujalas", "dibujamelo", "dibujamela", "esquema", "sketch", "label", "labelled",
         "labeled", "label", "partes", "parts", "illustrate", "ilustra", "picture", "imagen", "dibujo", "show", "muestrame",
-        // Catalan and the other languages' drawing words: "fes m un dibuix de la cel·lula vegetal" went to the Images tab (D3, m92).
+        // Catalan and the other languages' drawing words: "fes m un dibuix de la cel·lula vegetal" went to the Images tab.
         "dibuix", "dibuixa", "dibuixam", "dibuixar", "dibuixos", "desenho", "desenha", "dessin", "dessine", "disegno", "disegna", "zeichne", "zeichnung",
     ];
     // "the parts of a cell" alone is a question; parts with a drawing word,
@@ -662,11 +653,9 @@ pub fn template_asked(message: &str) -> Option<&'static str> {
     }
 }
 
-/// A right-triangle problem or lesson: an angle in degrees with a length and a thing
-/// measured ("a ladder 5 m long leans on a wall making 70 degrees, how high?"), or a
-/// lesson on the trig ratios. The ladder question drew nothing on E2B and Qwen
-/// (robot, 2026-11-05). The drawing names the sides from the angle, which is the
-/// step students get wrong.
+/// A right-triangle problem or lesson: an angle in degrees with a length and a thing measured ("a ladder 5 m long leans
+/// on a wall making 70 degrees, how high?"), or a lesson on the trig ratios. The ladder question drew nothing on E2B
+/// and Qwen. The drawing names the sides from the angle, which is the step students get wrong.
 pub fn right_triangle_asked(message: &str) -> bool {
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split_whitespace().collect();

@@ -46,13 +46,11 @@ pub struct StudyDigest {
 
 /// What the person actually wants out of a long document.
 ///
-/// This pipeline exists because a long document does not fit one context
-/// window, so it has to be read in pieces. That is a question of SIZE. What
-/// comes out at the end is a question of what was ASKED — and the two used to
-/// be tied together: anything over the size limit was forced onto this route,
-/// and this route only ever wrote study guides. "Summarise this in 5 bullets"
-/// on a long paste (2026-09-16) ran 20 model passes over 63 minutes and handed
-/// back a four-section study guide with practice questions.
+/// This pipeline exists because a long document does not fit one context window, so it has to be read in pieces. That
+/// is a question of SIZE. What comes out at the end is a question of what was ASKED — and the two used to be tied
+/// together: anything over the size limit was forced onto this route, and this route only ever wrote study guides.
+/// "Summarise this in 5 bullets" on a long paste ran 20 model passes over 63 minutes and handed back a four-section
+/// study guide with practice questions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DigestGoal {
     /// They asked for study material: the guide, and any extras they named.
@@ -69,9 +67,8 @@ const REDUCE_OUTPUT_TOKENS: u32 = 1_200;
 /// this we truncate (v1 is slow-but-bounded; smarter selection comes later).
 const MAX_CHUNKS: usize = 240;
 
-/// How many sections a question about a long document reads, unless it asks
-/// for all of it. "what is this" about a 53 KB log (2026-09-26) read all seven
-/// sections at ~1.5 minutes each — 11 minutes for "it's a GreenCube log".
+/// How many sections a question about a long document reads, unless it asks for all of it. "what is this" about a 53 KB
+/// log read all seven sections at ~1.5 minutes each — 11 minutes for "it's a GreenCube log".
 const ANSWER_TASK_MAX_CHUNKS: usize = 2;
 
 /// Words that say nothing about WHERE in a document the answer is.
@@ -107,19 +104,15 @@ pub(crate) fn asks_for_an_overview(task: &str) -> bool {
     .any(|phrase| padded.contains(phrase))
 }
 
-/// The paragraphs that answer a specific question about a long document, in
-/// document order, within `budget` characters — or None when the question's
-/// words point nowhere in particular. Rare words count most: in a history of
-/// the Spanish Republic "república" is on every page and "Macià" on one.
-/// Asked "who proclaimed the Catalan Republic?", picking whole sections by
-/// word counts read the wrong two; and the sections were turned into general
-/// study notes before answering, which dropped "cristae" from a biology
-/// text that defines them (E2B, 2026-10-07).
-/// The titles of a document's sections and clauses, in order, within `room` characters:
-/// "1. OBJETO · 2. DURACIÓN · … · 6. ANIMALES DE COMPAÑÍA · … · ANEXO I". Sent beside the
-/// passages picked for a question, so the engine knows what the document covers even where the
-/// passages missed it: asked about "pet rules" in English, a Spanish lease got its other clauses
-/// and the engine said it had no pet rules (set g, m43-m44, 26 Nov). None under three titles.
+/// The paragraphs that answer a specific question about a long document, in document order, within `budget` characters
+/// — or None when the question's words point nowhere in particular. Rare words count most: in a history of the Spanish
+/// Republic "república" is on every page and "Macià" on one. Asked "who proclaimed the Catalan Republic?", picking
+/// whole sections by word counts read the wrong two; and the sections were turned into general study notes before
+/// answering, which dropped "cristae" from a biology text that defines them (E2B, 2026-10-07). The titles of a
+/// document's sections and clauses, in order, within `room` characters: "1. OBJETO · 2. DURACIÓN · … · 6. ANIMALES DE
+/// COMPAÑÍA · … · ANEXO I". Sent beside the passages picked for a question, so the engine knows what the document
+/// covers even where the passages missed it: asked about "pet rules" in English, a Spanish lease got its other clauses
+/// and the engine said it had no pet rules. None under three titles.
 pub fn section_titles(chunks: &[(String, u32, String)], room: usize) -> Option<String> {
     let mut titles: Vec<String> = Vec::new();
     for (_, _, text) in chunks {
@@ -188,13 +181,12 @@ pub fn kept_passages(chunks: &[(String, u32, String)], task: &str, budget: usize
 }
 
 fn passages_for(chunks: &[(String, u32, String)], task: &str, budget: usize, kept: bool) -> Option<String> {
-    // "q deberes hay pa mañana" over a class group's exported chat: what is due is in the newest
-    // messages, whatever words they use ("para el lunes", "lo del libro"), and the word matches
-    // alone pointed at old ones (Hector, 21 Nov). A chronological file (a chat export, a log, a
-    // mail dump) asked about now, tomorrow or the latest: its newest part, plus the matches.
-    // Any question about a dated file reads a slice of its newest part too: what changed over
-    // time (a meeting moved, a decision revised) is true in its newest mention, and the word
-    // matches alone found the old one ("la reunión ha sido anulada", when a later email moved it).
+    // "q deberes hay pa mañana" over a class group's exported chat: what is due is in the newest messages, whatever
+    // words they use ("para el lunes", "lo del libro"), and the word matches alone pointed at old ones. A chronological
+    // file (a chat export, a log, a mail dump) asked about now, tomorrow or the latest: its newest part, plus the
+    // matches. Any question about a dated file reads a slice of its newest part too: what changed over time (a meeting
+    // moved, a decision revised) is true in its newest mention, and the word matches alone found the old one ("la
+    // reunión ha sido anulada", when a later email moved it).
     let share = if asks_about_lately(task) { budget / 2 } else { budget / 4 };
     if let Some(tail) = newest_part(chunks, share) {
         let room = budget.saturating_sub(tail.chars().count());
@@ -477,9 +469,8 @@ fn passages_in(chunks: &[(String, u32, String)], task: &str, budget: usize) -> O
     // The heading a passage belongs to: the nearest short line within the three
     // lines above it, skipping page furniture ("Subir", bracketed markers).
     let is_heading = |line: &str| alnum(line) < 20 && line.chars().count() <= 80 && alnum(line) >= 3 && !line.starts_with('[');
-    // A numbered heading ("Artículo 28", "Chapter 3") up to twelve lines above:
-    // a PDF's text breaks each paragraph into short lines, so the sentence about
-    // strikes sat five lines under "Artículo 28" and came without it (2026-10-23).
+    // A numbered heading ("Artículo 28", "Chapter 3") up to twelve lines above: a PDF's text breaks each paragraph into
+    // short lines, so the sentence about strikes sat five lines under "Artículo 28" and came without it.
     let heading_of = |at: usize| -> Option<usize> {
         (at.saturating_sub(12)..at)
             .rev()
@@ -501,14 +492,13 @@ fn passages_in(chunks: &[(String, u32, String)], task: &str, budget: usize) -> O
         }
     }
     let by_meaning_used = used;
-    // Once there is enough to answer from, the weak matches stay out: the window
-    // filled to the top cost E4B 30 s of reading for a one-line fact, and the fact
-    // sat among 2,700 tokens of near misses (robot, 2026-10-31).
+    // Once there is enough to answer from, the weak matches stay out: the window filled to the top cost E4B 30 s of
+    // reading for a one-line fact, and the fact sat among 2,700 tokens of near misses.
     const ENOUGH: usize = 3_000;
     let best = scored.first().map_or(0.0, |(score, _)| *score);
     for (score, at) in scored {
-        // Only the word matches count toward enough: windows by meaning came first and
-        // crowded out "which region grew fastest" from a quarterly review (robot, 14 Nov).
+        // Only the word matches count toward enough: windows by meaning came first and crowded out "which region grew
+        // fastest" from a quarterly review.
         if used - by_meaning_used >= ENOUGH && score < best * 0.6 {
             break;
         }
@@ -865,11 +855,9 @@ fn chunk_char_budget_at(context_size: u32, reserved_output_tokens: u32, chars_pe
     (budget_tokens as f64 * chars_per_token) as usize
 }
 
-/// How many characters of this material make one token for this engine,
-/// measured with its own tokenizer, less a tenth for safety. The fixed guess
-/// of 2 cut ordinary prose into twice the pieces it needed — each piece a
-/// whole engine pass — when Gemma reads ~4 characters per token of English
-/// or Spanish (2026-10-07). Dense notes still measure near 2.
+/// How many characters of this material make one token for this engine, measured with its own tokenizer, less a tenth
+/// for safety. The fixed guess of 2 cut ordinary prose into twice the pieces it needed — each piece a whole engine pass
+/// — when Gemma reads ~4 characters per token of English or Spanish. Dense notes still measure near 2.
 pub fn chars_per_token<C: Fn(&str) -> usize>(sources: &[StudySource], count_tokens: C) -> f64 {
     let sample: String = sources.iter().flat_map(|source| source.text.chars()).take(24_000).collect();
     let tokens = count_tokens(&sample);
@@ -1218,10 +1206,9 @@ fn clean_notes(raw: &str) -> String {
     spanish_section_names(without_self_introduction(s.trim())).trim().to_string()
 }
 
-/// Drops an opening paragraph in which the engine introduces itself. Gemma
-/// opened a Spanish study guide with "Como GreenCube, un modelo de lenguaje
-/// grande desarrollado por Google DeepMind, he preparado…" (2026-10-23): not
-/// part of the guide, and wrong about who made GreenCube.
+/// Drops an opening paragraph in which the engine introduces itself. Gemma opened a Spanish study guide with "Como
+/// GreenCube, un modelo de lenguaje grande desarrollado por Google DeepMind, he preparado…": not part of the guide, and
+/// wrong about who made GreenCube.
 fn without_self_introduction(text: &str) -> &str {
     let (first, rest) = text.split_once("\n\n").unwrap_or((text, ""));
     let lower = crate::text_safe::lower(&first);
@@ -1366,9 +1353,8 @@ fn next_reduce_depth(blocks_in: usize, blocks_out: usize, depth: u32) -> u32 {
     }
 }
 
-/// A guide that ran into its length limit ends at its last complete line,
-/// not mid-word: "…que fueron abolidos por la Ley" was the last thing read
-/// before the flashcards, in both chapters, on both engines (2026-10-19).
+/// A guide that ran into its length limit ends at its last complete line, not mid-word: "…que fueron abolidos por la
+/// Ley" was the last thing read before the flashcards, in both chapters, on both engines.
 fn without_cut_last_line(text: &str) -> String {
     let trimmed = text.trim_end();
     let last_line = trimmed.rsplit('\n').next().unwrap_or("").trim();
@@ -2425,9 +2411,8 @@ where
         && !PASSAGES_OFF.with(|off| off.get())
     {
         let mut budget = chunk_char_budget_at(context_size, answer_output_tokens(task, context_size), chars_per_token);
-        // Whatever the window. With room for the whole file (E2B at 16,384) this was
-        // skipped for notes on all of it: 116 s, and the fact asked for was not in
-        // the notes (robot, 2026-10-31).
+        // Whatever the window. With room for the whole file (E2B at 16,384) this was skipped for notes on all of it:
+        // 116 s, and the fact asked for was not in the notes.
         for attempt in 0..2 {
             if let Some(passages) = select_passages(&all_chunks, task, budget) {
                 log::info!("study intake: answering from {} characters of passages", passages.chars().count());
@@ -3415,7 +3400,7 @@ mod tests {
             &guide_targets(300),
         );
         assert!(sp.contains("<|im_start|>assistant\n<think>\n\n</think>\n\n"));
-        // So does the map: thinking inside its 420 tokens left no notes (Qwen, 2026-11-04).
+        // So does the map: thinking inside its 420 tokens left no notes.
         let mp = build_map_prompt("/models/lfm2.5-8b-a1b.gguf", "a.docx", 0, "x");
         assert!(mp.contains("<|im_start|>assistant\n<think>\n\n</think>\n\n"));
     }

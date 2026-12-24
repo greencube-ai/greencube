@@ -1,8 +1,7 @@
-//! Named email accounts: "school", "personal", "work" (Hector, 17 Nov). Each is an address with
-//! its app password, sealed for this Windows user. The chat says which one ("check my school
-//! email"); when it does not and there are several, the app asks, so a small engine reads one
-//! inbox, not three. Reading can use them all; a change (archive, move, unsubscribe) always
-//! names one inbox.
+//! Named email accounts: "school", "personal", "work". Each is an address with its app password, sealed for this
+//! Windows user. The chat says which one ("check my school email"); when it does not and there are several, the app
+//! asks, so a small engine reads one inbox, not three. Reading can use them all; a change (archive, move, unsubscribe)
+//! always names one inbox.
 
 use serde::{Deserialize, Serialize};
 

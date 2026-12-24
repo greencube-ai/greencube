@@ -1,11 +1,8 @@
-//! A concept map drawn by code: the topic in the middle and its key ideas
-//! around it, each with a few words under it. The drawing every teacher uses
-//! for a topic that is not a process, a curve or a labelled object. It is the
-//! one that is always possible, so a visual asked for is never answered with
-//! none: "can u not make diagrams?" got "As a text-based model, I cannot
-//! directly generate visual diagrams" (Hector, 2026-11-06). Like flowcharts
-//! (see `flow`): the engine fills a short form after its answer, code checks
-//! it and the screen lays it out.
+//! A concept map drawn by code: the topic in the middle and its key ideas around it, each with a few words under it.
+//! The drawing every teacher uses for a topic that is not a process, a curve or a labelled object. It is the one that
+//! is always possible, so a visual asked for is never answered with none: "can u not make diagrams?" got "As a
+//! text-based model, I cannot directly generate visual diagrams". Like flowcharts (see `flow`): the engine fills a
+//! short form after its answer, code checks it and the screen lays it out.
 
 use serde_json::{json, Value};
 
@@ -23,8 +20,8 @@ letter ::= [a-zA-Z0-9\u00BF\u00A1\u00C0-\u024F\u0370-\u1FFF\u3040-\uFFDC]
 /// Room for the form, in tokens: six ideas with two points each, in Spanish.
 pub const FORM_ROOM: u32 = 420;
 
-/// A point the form cut at its length: "Transfer of electrons between a metal and a non-metal. The atoms'" (Cube 4B,
-/// enemy set, m75, 6 Dec). Its last whole sentence, or without the word that was cut.
+/// A point the form cut at its length: "Transfer of electrons between a metal and a non-metal. The atoms'". Its last
+/// whole sentence, or without the word that was cut.
 fn whole_point(point: &str) -> String {
     if point.chars().count() < 60 || point.ends_with(['.', '!', '?', ')']) {
         return point.to_string();
@@ -36,8 +33,8 @@ fn whole_point(point: &str) -> String {
 }
 
 fn clean(text: &str) -> String {
-    // List numbering ("1.", "2)", "- ", "• ") goes; a year or a number that is the
-    // label stays: labels like "2019" were emptied and the map dropped (Qwen, 2026-11-07).
+    // List numbering ("1.", "2)", "- ", "• ") goes; a year or a number that is the label stays: labels like "2019" were
+    // emptied and the map dropped.
     let text = text.trim().trim_start_matches(['-', '–', '•', '*', '·', ' ']);
     let digits = text.chars().take_while(char::is_ascii_digit).count();
     let text = match text[digits..].chars().next() {
@@ -47,9 +44,8 @@ fn clean(text: &str) -> String {
     ends_whole(&crate::flow::with_formula_subscripts(&crate::flow::whole_at_the_limit(text)))
 }
 
-/// A phrase cut by the form's length ends on a whole thought, never on a word
-/// that only leads into the next: "Declaración de los Derechos del Hombre y",
-/// "sometimes at the" (robot, 2026-11-06).
+/// A phrase cut by the form's length ends on a whole thought, never on a word that only leads into the next:
+/// "Declaración de los Derechos del Hombre y", "sometimes at the".
 pub(crate) fn ends_whole(text: &str) -> String {
     const LEADS: &[&str] = &[
         "a", "an", "the", "of", "to", "and", "or", "by", "for", "with", "in", "on", "at", "into", "from", "its", "their", "as", "de", "del", "la", "el", "los", "las", "un", "una", "y", "o", "e",
@@ -72,12 +68,12 @@ fn same(a: &str, b: &str) -> bool {
 pub fn card_from_form(form: &Value) -> Option<Value> {
     let centre = clean(form.get("centre").and_then(Value::as_str)?);
     let title = form.get("title").and_then(Value::as_str).map(clean).filter(|t| t.chars().count() >= 2);
-    // A centre of numbers ("0,0", "8566,2.3522") is a position, not an idea (m93 Qwen, 10 Dec).
+    // A centre of numbers ("0,0", "8566,2.3522") is a position, not an idea.
     let centre = if centre.chars().any(char::is_alphabetic) { centre } else { title.clone().unwrap_or_default() };
-    // The word for the middle, not an idea: "center" sat in the middle of a map on covalent structures (m73, 6 Dec).
+    // The word for the middle, not an idea: "center" sat in the middle of a map on covalent structures.
     let placeholder = ["center", "centre", "centro", "centre topic", "central idea", "main idea", "main topic", "topic", "tema", "idea central", "tema central"]
         .contains(&crate::routing::normalize(&centre).trim());
-    // A sentence in the middle: "The diagrams above illustrate the electron transfer" (enemy set E07, m81 Cube 4B).
+    // A sentence in the middle: "The diagrams above illustrate the electron transfer".
     let words = |s: &str| s.split_whitespace().count();
     let placeholder = placeholder || (words(&centre) > 6 && title.as_deref().is_some_and(|t| words(t) < words(&centre)));
     let centre = match (&title, placeholder) {
@@ -97,8 +93,8 @@ pub fn card_from_form(form: &Value) -> Option<Value> {
             continue;
         }
         let mut points: Vec<String> = Vec::new();
-        // Three points in one, joined by corner brackets: "Long lag phase」「Low antibody levels」「Takes time"
-        // (Cube 4B, enemy set, m73, 6 Dec): each is a point of its own.
+        // Three points in one, joined by corner brackets: "Long lag phase」「Low antibody levels」「Takes time": each is a
+        // point of its own.
         let written: Vec<String> = branch
             .get("points")
             .and_then(Value::as_array)
@@ -148,8 +144,8 @@ fn junk_point(point: &str) -> bool {
     PLACES.contains(&plain.trim())
 }
 
-/// "Occipital (Occipital) (Occipital) (Occip)", "Húmero (Humerus) (Humerus) (Humerus)": the name once (m93 Qwen, 10 Dec).
-/// Two brackets or more after a name, all saying the same thing, or the same as the name.
+/// "Occipital (Occipital) (Occipital) (Occip)", "Húmero (Humerus) (Humerus) (Humerus)": the name once. Two brackets or
+/// more after a name, all saying the same thing, or the same as the name.
 fn without_echoes(point: &str) -> String {
     let Some(at) = point.find(" (") else { return point.to_string() };
     let head = point[..at].trim();
@@ -233,13 +229,10 @@ fn outline_of(answer: &str) -> (Option<String>, Vec<Line>) {
     (centre, lines)
 }
 
-/// A map from the outline the engine already wrote in its answer, for when
-/// its form gave nothing that reads: Qwen wrote causes and effects with all
-/// their points as a list, then a form that drew nothing (robot, 2026-11-08).
-/// The ideas are the shallowest level with three or more; under two groups
-/// ("causes", "effects") the level below them, taken from each group in turn
-/// so both are on the map. Read by `card_from_form`, so the same cleaning and
-/// the same three-idea floor apply.
+/// A map from the outline the engine already wrote in its answer, for when its form gave nothing that reads: Qwen wrote
+/// causes and effects with all their points as a list, then a form that drew nothing. The ideas are the shallowest
+/// level with three or more; under two groups ("causes", "effects") the level below them, taken from each group in turn
+/// so both are on the map. Read by `card_from_form`, so the same cleaning and the same three-idea floor apply.
 pub fn card_from_outline(answer: &str) -> Option<Value> {
     let (centre, mut lines) = outline_of(answer);
     // A single top heading is the subject, not an idea.

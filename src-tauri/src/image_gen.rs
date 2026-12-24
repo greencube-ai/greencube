@@ -254,12 +254,10 @@ fn ensure_sd_engine_downloaded(app: &AppHandle) -> Result<(), String> {
     }
 }
 
-/// Where pictures are kept: GreenCube's own folder on this computer, which no
-/// cloud sync reaches. They used to go to Pictures\GreenCube, and where OneDrive
-/// backs up Pictures — a common Windows default — every picture was uploaded to
-/// Microsoft's cloud, against "nothing leaves your computer"; five of Hector's
-/// went missing there without the app deleting them (2026-10-07). The Library
-/// and "Show in folder" are how people reach them.
+/// Where pictures are kept: GreenCube's own folder on this computer, which no cloud sync reaches. They used to go to
+/// Pictures\GreenCube, and where OneDrive backs up Pictures — a common Windows default — every picture was uploaded to
+/// Microsoft's cloud, against "nothing leaves your computer"; five of Hector's went missing there without the app
+/// deleting them. The Library and "Show in folder" are how people reach them.
 fn pictures_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -725,10 +723,8 @@ fn start_picture(
     // waited for (below), not reported as a reply (a friend's log, 2026-10-01:
     // "busy writing a reply" twice while nothing was being written).
     let reply_in_progress = state.generating_conversation.lock().map(|slot| slot.is_some()).unwrap_or(false);
-    // The graphics card counts as much as memory: with RAM to spare the chat
-    // engine used to stay, holding 22 layers of a 4 GB card, and the picture
-    // engine found 0 MB there and failed — every time memory was fine
-    // (2026-10-01).
+    // The graphics card counts as much as memory: with RAM to spare the chat engine used to stay, holding 22 layers of
+    // a 4 GB card, and the picture engine found 0 MB there and failed — every time memory was fine.
     let chat_engine_on_card = crate::runtime::gpu_layers_in_use().is_some_and(|(on_card, _)| on_card > 0);
     let release_chat_engine = available_memory() < IMAGE_MEMORY_NEEDED || chat_engine_on_card;
     if release_chat_engine && reply_in_progress {
@@ -868,23 +864,17 @@ enum EngineFailure {
 
 /// Make a picture with sd-cli, reporting its progress.
 ///
-/// The engine only ever sees plain file names. It turns every path it is given
-/// into UTF-8, then opens files the old Windows way, which reads that text in
-/// the local code page: "Imágenes" became a new folder "ImÃ¡genes", the engine
-/// said "saved (success)" there, and the app found nothing — Alvaro's two
-/// finished pictures (2026-10-08). The pictures folder sits under the Windows
-/// user name, so every José and Begoña would lose every picture. So it draws
-/// in a working folder under plain names, and the move to the real name is
-/// done here.
+/// The engine only ever sees plain file names. It turns every path it is given into UTF-8, then opens files the old
+/// Windows way, which reads that text in the local code page: "Imágenes" became a new folder "ImÃ¡genes", the engine
+/// said "saved (success)" there, and the app found nothing — Alvaro's two finished pictures. The pictures folder sits
+/// under the Windows user name, so every José and Begoña would lose every picture. So it draws in a working folder
+/// under plain names, and the move to the real name is done here.
 ///
-/// A graphics card with less room than the model (6.7 GB) fails within seconds
-/// when other programs hold part of it: on a 6 GB card six pictures of eight
-/// did, "need 750 MB, available 0-237 MB", with the chat engine already let go
-/// (2026-10-08), and the last step, turning the drawing into a picture, can
-/// fall short too ("need 1022 MB, available 907 MB" on an 8 GB card,
-/// 2026-10-09). Then it runs once more keeping the weights in memory until
-/// each is needed, and reading the description and making the picture on the
-/// processor: slower, but it finishes.
+/// A graphics card with less room than the model (6.7 GB) fails within seconds when other programs hold part of it: on
+/// a 6 GB card six pictures of eight did, "need 750 MB, available 0-237 MB", with the chat engine already let go, and
+/// the last step, turning the drawing into a picture, can fall short too ("need 1022 MB, available 907 MB" on an 8 GB
+/// card, 2026-10-09). Then it runs once more keeping the weights in memory until each is needed, and reading the
+/// description and making the picture on the processor: slower, but it finishes.
 fn run_engine(
     engine: &Path,
     prompt: &str,
@@ -912,10 +902,9 @@ fn run_engine(
         }
     }
 
-    // Three steps, each only when the one before found the card too full:
-    // the card as usual; the card with as little of it as possible; the
-    // processor alone, slow but with room. Alvaro's 6 GB card was 50 MB
-    // short on the second step and every picture failed (2026-10-14).
+    // Three steps, each only when the one before found the card too full: the card as usual; the card with as little of
+    // it as possible; the processor alone, slow but with room. Alvaro's 6 GB card was 50 MB short on the second step
+    // and every picture failed.
     let mut result = run_engine_once(engine, prompt, width, height, seed, start_from.is_some(), &working, CardUse::Full, &mut on_progress);
     for next in [CardUse::Gentle, CardUse::Processor] {
         if !matches!(result, Err(EngineFailure::CardTooFull)) || CANCEL.load(Ordering::SeqCst) {
@@ -1147,9 +1136,8 @@ fn run_engine_once(
     // comes out. It never prints the description, and the file it writes has a
     // plain name, so no words from the description reach the log.
     let mut recent_problems: std::collections::VecDeque<String> = std::collections::VecDeque::new();
-    // The last lines whatever they say: three failures in a friend's log
-    // (2026-10-01) ended "exited (exit code: 0) without a picture" with no
-    // [ERROR] or [WARN] line, so nothing explained them.
+    // The last lines whatever they say: three failures in a friend's log ended "exited (exit code: 0) without a
+    // picture" with no [ERROR] or [WARN] line, so nothing explained them.
     let mut last_lines: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     let mut card_too_full = false;
     loop {
@@ -1478,8 +1466,8 @@ echo "[INFO   ] main.cpp:497  - save result image 0 to '$out' (success)"
         dir
     }
 
-    /// The engine is never handed a path: an accented folder became a new,
-    /// garbled one on Windows and the picture was lost (2026-10-08).
+    /// The engine is never handed a path: an accented folder became a new, garbled one on Windows and the picture was
+    /// lost.
     #[cfg(unix)]
     #[test]
     fn a_picture_reaches_a_folder_with_accents() {

@@ -14,9 +14,9 @@ const SUPPLY: &[&str] = &["supply", "oferta"];
 /// Words that ask for a drawing of the curves themselves.
 const DRAWN: &[&str] = &["draw", "graph", "diagram", "plot", "chart", "curve", "curves", "grafico", "grafica", "diagrama", "dibuja", "dibujame", "curva", "curvas", "grafic", "dibuixa"];
 
-/// A price ceiling or floor on the supply and demand diagram: the curves, the line below (ceiling) or above (floor)
-/// the meeting point, where it cuts each curve, and the shortage or surplus between. "draw the graph for the price
-/// ceiling" got a mind map with coordinates as branches (enemy set E04, m78 Qwen, 7 Dec).
+/// A price ceiling or floor on the supply and demand diagram: the curves, the line below (ceiling) or above (floor) the
+/// meeting point, where it cuts each curve, and the shortage or surplus between. "draw the graph for the price ceiling"
+/// got a mind map with coordinates as branches.
 fn intervention_diagram(plain: &str, message: &str, spanish: bool) -> Option<Value> {
     let padded = format!(" {plain} ");
     let has = |list: &[&str]| list.iter().any(|w| padded.contains(w));
@@ -64,8 +64,8 @@ pub fn diagram_to_show(message: &str, spanish: bool) -> Option<Value> {
     if let Some(card) = intervention_diagram(&plain, message, spanish) {
         return Some(card);
     }
-    // Each word with the sentence or clause it is in: "when demand falls? price and
-    // quantity" is a fall in demand, and then the price (robot, 2026-11-05).
+    // Each word with the sentence or clause it is in: "when demand falls? price and quantity" is a fall in demand, and
+    // then the price.
     let pieces: Vec<String> = message.split(['.', '?', '!', ';', ',', '¿', '¡', ':']).map(crate::routing::normalize).collect();
     let (words, clause): (Vec<&str>, Vec<usize>) =
         pieces.iter().enumerate().flat_map(|(c, piece)| piece.split_whitespace().map(move |w| (w, c))).unzip();

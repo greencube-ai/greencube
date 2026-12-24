@@ -1,9 +1,7 @@
-//! Flowcharts and cycles drawn by code: the engine names the steps in order
-//! and says whether the last leads back to the first; the screen lays out the
-//! boxes and arrows. Every engine answered "draw me a diagram of the water
-//! cycle" and "make a flowchart of …" with a web page with no drawing, code to
-//! run, or nothing (robot, 2026-10-28). Like graphs (see `graph`): the model
-//! names what, code draws.
+//! Flowcharts and cycles drawn by code: the engine names the steps in order and says whether the last leads back to the
+//! first; the screen lays out the boxes and arrows. Every engine answered "draw me a diagram of the water cycle" and
+//! "make a flowchart of …" with a web page with no drawing, code to run, or nothing. Like graphs (see `graph`): the
+//! model names what, code draws.
 
 use serde_json::{json, Value};
 
@@ -15,9 +13,8 @@ step ::= "\"" letter letter [^"\\\n{}\[\]<→>_]{1,70} "\""
 letter ::= [a-zA-Z\u00C0-\u024F\u0370-\u1FFF\u3040-\uFFDC]
 "#;
 
-/// The same with up to ten steps, for a process that ends: "desde la oferta hasta el
-/// primer día" stopped at the offer, its eighth step (robot, 2026-11-04). A cycle keeps
-/// eight, as many as its ring holds.
+/// The same with up to ten steps, for a process that ends: "desde la oferta hasta el primer día" stopped at the offer,
+/// its eighth step. A cycle keeps eight, as many as its ring holds.
 pub const LONG_FORM_GRAMMAR: &str = r#"root ::= "{\"type\":\"flow\",\"title\":" text ",\"cycle\":" ("true" | "false") ",\"steps\":[" step "," step "," step ("," step){0,7} "]}" "</greencube_artifact>"
 text ::= "\"" [^"\\\n{}\[\]<]{2,60} "\""
 step ::= "\"" letter letter [^"\\\n{}\[\]<→>_]{1,70} "\""
@@ -29,9 +26,8 @@ fn ends(message: &str) -> bool {
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    // "dibuja el proceso de la fotosíntesis paso a paso" drew a ring (robot, 2026-11-04).
-    // Causes lead to what they cause: the causes of World War I were drawn as a ring,
-    // the last pointing back to the first (robot, 2026-11-06).
+    // "dibuja el proceso de la fotosíntesis paso a paso" drew a ring. Causes lead to what they cause: the causes of
+    // World War I were drawn as a ring, the last pointing back to the first.
     has(&[
         "flowchart", "flowcharts", "steps", "step", "pasos", "paso", "flujo", "flow", "process", "proceso", "causes", "cause", "causas", "causa", "consequences", "consecuencias", "reasons",
         "razones", "factors", "factores", "effects", "efectos",
@@ -47,9 +43,8 @@ pub fn grammar_for(message: &str) -> &'static str {
     }
 }
 
-/// Arrows the engine wrote as formulas, as the screen shows them: E2B's flow in text
-/// was "$\downarrow$" and "$\rightarrow$ Sí", so no line of it read as an arrow
-/// (robot, 2026-11-04).
+/// Arrows the engine wrote as formulas, as the screen shows them: E2B's flow in text was "$\downarrow$" and
+/// "$\rightarrow$ Sí", so no line of it read as an arrow.
 fn plain_arrows(text: &str) -> String {
     const ARROWS: &[(&str, &str)] = &[
         ("longrightarrow", "→"), ("Longrightarrow", "→"), ("rightarrow", "→"), ("Rightarrow", "→"), ("to", "→"), ("downarrow", "↓"), ("Downarrow", "↓"), ("uparrow", "↑"), ("leftarrow", "←"),
@@ -102,11 +97,10 @@ fn same_step(a: &str, b: &str) -> bool {
     !a.is_empty() && (a == b || (a.len().min(b.len()) >= 8 && (a.contains(&b) || b.contains(&a))))
 }
 
-/// The two branches of a question the form wrote as one line of steps. E2B's ticket
-/// flowchart said "Yes → Assign to On-Call Person → Handle Ticket" and "No → Add to
-/// Queue → Wait for Assignment → Handle Ticket" in its reply, and its form listed all of
-/// it in a row, so the drawing went on straight past the question (robot, 2026-11-04).
-/// The reply's own lines put each step on its branch; the steps both reach follow.
+/// The two branches of a question the form wrote as one line of steps. E2B's ticket flowchart said "Yes → Assign to
+/// On-Call Person → Handle Ticket" and "No → Add to Queue → Wait for Assignment → Handle Ticket" in its reply, and its
+/// form listed all of it in a row, so the drawing went on straight past the question. The reply's own lines put each
+/// step on its branch; the steps both reach follow.
 fn with_branches_from(steps: Vec<String>, reply: &str) -> Vec<String> {
     let Some(q) = steps.iter().position(|s| s.trim_end_matches(')').trim_end().ends_with('?')) else {
         return steps;
@@ -161,15 +155,15 @@ fn split_answers(step: &str) -> Option<(String, String)> {
     (yes_word != "No" && no_word == "No").then(|| (format!("{yes_word}: {yes}"), format!("{no_word}: {no}")))
 }
 
-/// A step the form's length cut off ends where a thought or at least a word ends:
-/// "shrinking back to a", "Citrate (" on the screen (robot, 2026-11-01).
+/// A step the form's length cut off ends where a thought or at least a word ends: "shrinking back to a", "Citrate (" on
+/// the screen.
 pub(crate) fn whole_at_the_limit(step: &str) -> String {
     if step.chars().count() < 70 {
         return step.to_string();
     }
     let end = [", ", "; ", " -- ", ". "].iter().filter_map(|mark| step.rfind(mark)).max().filter(|at| *at >= 12).or_else(|| {
-        // A verb whose object was cut goes with the "y" before it: "para romper H₂O y
-        // generar", "para fijar CO₂ y crear" (robot, 2026-11-04).
+        // A verb whose object was cut goes with the "y" before it: "para romper H₂O y generar", "para fijar CO₂ y
+        // crear".
         let last_space = step.rfind(' ')?;
         let cut = &step[..last_space];
         [" y ", " e ", " o ", " and ", " or ", " para ", " to "]
@@ -180,8 +174,7 @@ pub(crate) fn whole_at_the_limit(step: &str) -> String {
             .or(Some(last_space))
     });
     let cut = end.map_or(step, |at| &step[..at]).trim_end_matches([',', ';', ':', '-', '(', ' ']);
-    // Nor on a word that only leads into the one cut off: "Rechazar la", "nitratos por",
-    // "atmosférico a" (robot, 2026-11-03).
+    // Nor on a word that only leads into the one cut off: "Rechazar la", "nitratos por", "atmosférico a".
     const LEADS: &[&str] = &[
         "a", "an", "the", "of", "to", "and", "or", "by", "for", "with", "in", "on", "at", "into", "from", "its", "their", "de", "del", "la", "el", "los", "las", "un", "una", "y",
         "o", "e", "u", "en", "con", "por", "para", "al", "su", "sus", "que", "como", "lo",
@@ -195,9 +188,8 @@ pub(crate) fn whole_at_the_limit(step: &str) -> String {
 
 const ELEMENTS: &[&str] = &["H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar", "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", "Sb", "Te", "I", "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og"];
 
-/// Formulas in a step with their subscripts, as a textbook writes them: "N2" and
-/// "NO3" stood in the nitrogen cycle's boxes as plain letters and numbers (robot,
-/// 2026-11-03). Only a run of real element symbols with a number: "B12" or "A4" stay.
+/// Formulas in a step with their subscripts, as a textbook writes them: "N2" and "NO3" stood in the nitrogen cycle's
+/// boxes as plain letters and numbers. Only a run of real element symbols with a number: "B12" or "A4" stay.
 pub(crate) fn with_formula_subscripts(step: &str) -> String {
     const LOW: [char; 10] = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
     let formula = |token: &str| {
@@ -233,7 +225,7 @@ pub(crate) fn with_formula_subscripts(step: &str) -> String {
     let mut out = String::with_capacity(step.len());
     let mut token = String::new();
     let flush = |token: &mut String, out: &mut String| {
-        // A number before it counts molecules: "6CO2" is 6CO₂ (robot, 2026-11-04).
+        // A number before it counts molecules: "6CO2" is 6CO₂.
         let digits = token.len() - token.trim_start_matches(|c: char| c.is_ascii_digit()).len();
         if formula(token) {
             out.extend(token.chars().map(|c| c.to_digit(10).map_or(c, |d| LOW[d as usize])));
@@ -257,10 +249,9 @@ pub(crate) fn with_formula_subscripts(step: &str) -> String {
     out
 }
 
-/// A flowchart or a list of steps ends; only one the person calls a cycle goes
-/// back to its start. E4B drew "Fin" leading back to "Inicio" (robot, 2026-11-01).
-/// The reply the engine wrote before the form places each step of a question's
-/// branches (`with_branches_from`).
+/// A flowchart or a list of steps ends; only one the person calls a cycle goes back to its start. E4B drew "Fin"
+/// leading back to "Inicio". The reply the engine wrote before the form places each step of a question's branches
+/// (`with_branches_from`).
 pub fn card_for(form: &Value, message: &str, reply: &str) -> Option<Value> {
     let mut card = card_from_form(form)?;
     if ends(message) {
@@ -286,7 +277,7 @@ pub fn card_from_form(form: &Value) -> Option<Value> {
         // Numbers, bullets and arrows the engine put before a step: the
         // drawing numbers them and draws the arrows ("-> Larva", E4B).
         let step = step.trim().trim_start_matches(|c: char| c.is_ascii_digit() || ".)-–>→•*·:".contains(c) || c.is_whitespace()).trim_end_matches(['-', '–', ' ']).trim().to_string();
-        // "Step 1: Introduction" under the drawing's own "2.": its number twice (robot, 2026-11-04).
+        // "Step 1: Introduction" under the drawing's own "2.": its number twice.
         let numbered = match step.split_once(':') {
             Some((label, rest)) if !rest.trim().is_empty() && label.split_once(' ').is_some_and(|(word, n)| ["step", "paso"].contains(&word.to_lowercase().as_str()) && n.trim().chars().all(|c| c.is_ascii_digit())) => Some(rest.trim().to_string()),
             _ => None,
@@ -294,7 +285,7 @@ pub fn card_from_form(form: &Value) -> Option<Value> {
         let step = numbered.unwrap_or(step);
         // A quote left over from splitting "A','B" is alone; "print 'Odd'" keeps both.
         let step = if step.matches('\'').count() % 2 == 1 { step.trim_start_matches('\'').trim_end_matches('\'').to_string() } else { step };
-        // "Citrato ➡️ Isocitrato": the emoji showed as a blue box (robot, 2026-11-04).
+        // "Citrato ➡️ Isocitrato": the emoji showed as a blue box.
         let step = ["➡️", "➡", "⇒", "⟶", "⮕"].iter().fold(step, |s, arrow| s.replace(arrow, "→"));
         let step = with_formula_subscripts(&whole_at_the_limit(&step).replace(" -- ", " → "));
         // The diamond is the question: "Pregunta: ¿Está lloviendo?" said so twice.
@@ -319,9 +310,8 @@ pub fn card_from_form(form: &Value) -> Option<Value> {
     Some(json!({ "type": "flow", "title": title, "cycle": cycle, "steps": steps }))
 }
 
-/// The steps written out in arrows above the drawing of them: "→ Sí", "↓", "Quedarse
-/// en casa", "↓", "Fin" ran down the chat beside the flowchart card (robot, 2026-11-04).
-/// A run of short lines where arrows stand alone on at least a third of them goes.
+/// The steps written out in arrows above the drawing of them: "→ Sí", "↓", "Quedarse en casa", "↓", "Fin" ran down the
+/// chat beside the flowchart card. A run of short lines where arrows stand alone on at least a third of them goes.
 /// Prose with an arrow in it stays.
 pub fn without_text_flow(reply: &str) -> Option<String> {
     let reply = plain_arrows(reply);
@@ -375,9 +365,8 @@ pub fn without_text_flow(reply: &str) -> Option<String> {
     Some(text)
 }
 
-/// Lines that are the drawing's steps strung on arrows: "Start → Ticket Received →
-/// Check Urgency → Is Urgent?" above the flowchart of exactly that (robot, 2026-11-04).
-/// A line goes when half or more of its parts, and at least two, are the card's steps.
+/// Lines that are the drawing's steps strung on arrows: "Start → Ticket Received → Check Urgency → Is Urgent?" above
+/// the flowchart of exactly that. A line goes when half or more of its parts, and at least two, are the card's steps.
 pub fn without_steps_in_arrows(reply: &str, steps: &[String]) -> Option<String> {
     let plain = plain_arrows(reply);
     let parts_of_steps: Vec<String> = steps
@@ -433,19 +422,18 @@ pub fn asks_for_a_flow(message: &str) -> bool {
     if has(MADE) {
         return false;
     }
-    // Talk about a diagram, not a request for one: "cómo se llama el diagrama ese de
-    // causas con forma de espina de pez" drew a flowchart (robot, 2026-11-07).
+    // Talk about a diagram, not a request for one: "cómo se llama el diagrama ese de causas con forma de espina de pez"
+    // drew a flowchart.
     if crate::visual_intent::talks_about_a_visual(message) {
         return false;
     }
-    // A concept map asked for by name is one, not a flowchart: "make me a concept map
-    // of the causes of World War 1" was drawn as a ring of steps (robot, 2026-11-06).
+    // A concept map asked for by name is one, not a flowchart: "make me a concept map of the causes of World War 1" was
+    // drawn as a ring of steps.
     if ["concept map", "mind map", "mapa conceptual", "mapa mental", "mapas conceptuales", "carte mentale", "mappa concettuale", "mindmap"].iter().any(|p| phrase(p) || words.contains(p)) {
         return false;
     }
-    // A question about flowcharts is not one to draw: "what is a flowchart
-    // and what are the different shapes used for" drew a coffee recipe
-    // (robot, 2026-10-30).
+    // A question about flowcharts is not one to draw: "what is a flowchart and what are the different shapes used for"
+    // drew a coffee recipe.
     let about_them = ["what is", "what are", "que es", "que son", "explain what", "explica que"].iter().any(|p| phrase(p))
         && !has(&["make", "draw", "create", "hazme", "haz", "dibuja", "dibujame", "crea", "creame"]);
     if has(&["flowchart", "flowcharts"]) || phrase("flow chart") || phrase("diagrama de flujo") || phrase("diagramas de flujo") {

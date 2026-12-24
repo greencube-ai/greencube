@@ -20,9 +20,8 @@ pub fn chart_asked(message: &str) -> bool {
         || (wants_to_see_it(&spaced) && pairs_in(message).len() >= 3)
 }
 
-/// Their numbers, and a wish to see them rather than a chart word: "got these
-/// grades: maths 6, english 8 … i wanna see them side by side", "temps this
-/// week … want to see the trend" were answered in text (robot, 2026-11-07).
+/// Their numbers, and a wish to see them rather than a chart word: "got these grades: maths 6, english 8 … i wanna see
+/// them side by side", "temps this week … want to see the trend" were answered in text.
 fn wants_to_see_it(spaced: &str) -> bool {
     const SEE: &[&str] = &[
         " see them ", " see it ", " see the trend ", " see how ", " side by side ", " visualize ", " visualise ",
@@ -321,7 +320,7 @@ fn chart_title(message: &str) -> String {
     let words: Vec<&str> = plain.iter().map(String::as_str).collect();
     const KIND: &[&str] = &["chart", "graph", "histogram", "barras", "sectores", "circular", "grafico", "grafica", "diagrama", "barres", "balkendiagramm", "plot"];
     const JOINT: &[&str] = &["of", "de", "for", "para", "sobre", "on", "des", "du", "von", "do", "da", "di", "del"];
-    // Words that only ask, never a title: "pie chart pls" was titled "Pls" (robot, 2026-11-07).
+    // Words that only ask, never a title: "pie chart pls" was titled "Pls".
     const FILLER: &[&str] = &["pls", "plz", "please", "porfa", "porfi", "por", "favor", "now", "ahora", "me", "it", "lo", "la", "this", "esto", "eso", "that"];
     let start = words.iter().rposition(|w| KIND.contains(w)).map(|at| at + 1).unwrap_or(0);
     let skip = words[start..].iter().take_while(|w| JOINT.contains(w)).count();
@@ -349,7 +348,7 @@ fn chart_title(message: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Numbers given with a wish to see them, no chart word (2026-11-07).
+    /// Numbers given with a wish to see them, no chart word.
     #[test]
     fn numbers_to_see_are_charted() {
         assert!(chart_asked("my spending this month: food 120, rent 400, games 60, bus 30. want to see them side by side"));

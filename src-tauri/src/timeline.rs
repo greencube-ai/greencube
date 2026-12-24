@@ -1,8 +1,6 @@
-//! Timelines drawn by code: the engine fills a short form after its answer
-//! (each event's date, name and a few words) and the screen lays them out in
-//! order. "hazme una línea del tiempo de la Segunda Guerra Mundial" had no
-//! drawing to go to (2026-11-06). Like flowcharts and concept maps: the engine
-//! names what, code checks it and draws it.
+//! Timelines drawn by code: the engine fills a short form after its answer (each event's date, name and a few words)
+//! and the screen lays them out in order. "hazme una línea del tiempo de la Segunda Guerra Mundial" had no drawing to
+//! go to. Like flowcharts and concept maps: the engine names what, code checks it and draws it.
 
 use serde_json::{json, Value};
 
@@ -52,9 +50,8 @@ pub fn card_from_form(form: &Value) -> Option<Value> {
         }
         items.push(entry);
     }
-    // In the order of time, whatever order the engine wrote them in: "476, 451,
-    // 493" came back for the Middle Ages (robot, Qwen, 2026-11-07). Only when every
-    // date has a year; a stable sort keeps same-year events as written.
+    // In the order of time, whatever order the engine wrote them in: "476, 451, 493" came back for the Middle Ages.
+    // Only when every date has a year; a stable sort keeps same-year events as written.
     let years: Vec<Option<i64>> = items.iter().map(|i| i.get("date").and_then(Value::as_str).and_then(year_of)).collect();
     if years.iter().all(Option::is_some) {
         let mut paired: Vec<(i64, Value)> = years.into_iter().flatten().zip(items).collect();

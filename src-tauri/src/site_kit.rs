@@ -1,8 +1,7 @@
-//! Websites the way decks work: the engine writes the words, code owns the look
-//! and the buttons. Left to plan a clothing site by itself, E2B wrote seven files
-//! around an invented Firebase and router in 9 minutes, E4B took 15, and both came
-//! back plain with buttons that did nothing (robot, 2026-10-31). A form under a
-//! grammar works on any engine, and what it fills is drawn by the code below.
+//! Websites the way decks work: the engine writes the words, code owns the look and the buttons. Left to plan a
+//! clothing site by itself, E2B wrote seven files around an invented Firebase and router in 9 minutes, E4B took 15, and
+//! both came back plain with buttons that did nothing. A form under a grammar works on any engine, and what it fills is
+//! drawn by the code below.
 //!
 //! The result is an ordinary index.html, style.css and script.js, so the person
 //! owns it and every later change works as on any other project. The look lives in
@@ -45,8 +44,8 @@ fn look(id: &str) -> &'static Look {
     LOOKS.iter().find(|look| look.id == id).unwrap_or(&LOOKS[0])
 }
 
-/// What a request's own words say about the look. Left to choose in a form, every
-/// engine took the first on the list: ten sites, one look (robot, 2026-10-31).
+/// What a request's own words say about the look. Left to choose in a form, every engine took the first on the list:
+/// ten sites, one look.
 const LOOK_WORDS: &[(&str, &[&str])] = &[
     ("noir", &["dark", "oscuro", "oscura", "night", "noche", "luxury", "lujo", "elegant", "elegante", "jewelry", "jewellery", "joyeria", "wine", "vino", "vinos", "cocktail", "cocteles", "bar", "premium"]),
     ("street", &["bold", "street", "streetwear", "urban", "urbano", "urbana", "skate", "edgy", "atrevido", "atrevida", "punk", "rock", "band", "banda", "concert", "concierto", "festival", "gym", "gimnasio", "boxing", "boxeo", "tattoo", "tatuajes", "barber", "barberia", "clothing", "ropa"]),
@@ -69,9 +68,8 @@ fn look_for(request: &str) -> &'static Look {
     })
 }
 
-/// A page by any name, said for what it is for: "página de bienvenida para mi club",
-/// "a one-pager for my bakery", "micrositio para la boda". Lists of page names kept
-/// missing the next one: 0 of 5 new names made a page (robot, 2026-11-03). Not a page
+/// A page by any name, said for what it is for: "página de bienvenida para mi club", "a one-pager for my bakery",
+/// "micrositio para la boda". Lists of page names kept missing the next one: 0 of 5 new names made a page. Not a page
 /// of a book or a report, a colouring page, a social network's page, or "page 3".
 fn page_named_for_a_purpose(plain: &str) -> bool {
     let spaced = format!(" {plain} ");
@@ -100,8 +98,8 @@ pub fn asks_for_a_website(request: &str) -> bool {
         "portfolio", "online store", "online shop", "storefront", "sitio web", "sitio", "pagina web", "web", "pagina de aterrizaje",
         "tienda online", "tienda en linea", "portafolio", "webseite", "site web", "sito web", "site internet", "strona", "сайт", "网站", "網站", "ウェブサイト", "웹사이트",
     ];
-    // Only what needs logic of its own. "We fix leaks" is a plumber, "todo" is Spanish
-    // for "all", "next to the beach" is an address (robot, 2026-10-31).
+    // Only what needs logic of its own. "We fix leaks" is a plumber, "todo" is Spanish for "all", "next to the beach"
+    // is an address.
     const NOT_A_SITE: &[&str] = &[
         "app", "aplicacion", "game", "juego", "calculator", "calculadora", "calendar", "calendario", "todo list", "tracker", "dashboard", "login", "signup",
         "database", "base de datos", "backend", "api", "react", "vue", "angular", "svelte", "nextjs", "node", "python", "php", "django",
@@ -124,8 +122,7 @@ pub fn chat_asks_for_a_web(request: &str) -> bool {
         " sitio web ", " sitio ", " pagina web ", " web ", " portafolio ", " tienda online ", " online store ", " online shop ",
         // "Una página" alone may be of a book; one where people do something is a site.
         " una pagina donde ", " una pagina para ", " una pagina que ", " una pagina con ",
-        // The kinds of page by name: "página de aterrizaje para una academia" was text on
-        // all three engines (robot, 2026-11-02).
+        // The kinds of page by name: "página de aterrizaje para una academia" was text on all three engines.
         " pagina de aterrizaje ", " pagina de inicio ", " pagina de presentacion ", " pagina de ventas ", " pagina de captura ", " sales page ",
         // The same in English: "a page where I can type a quote".
         " a page where ", " a page that ", " a page to ", " a page with ",
@@ -166,10 +163,9 @@ pub fn chat_asks_for_a_web(request: &str) -> bool {
     ASKS.iter().any(|ask| spaced.contains(ask)) || OPENS.iter().any(|open| plain.starts_with(open)) || named_first
 }
 
-/// A small tool that lives on a page: "conversor de euros a dólares", "countdown to
-/// my exam". What these are for needs a working box, and text about converting
-/// cannot be that (robot, 2026-11-02). Buying one, or one in a language that is not
-/// the page's, is something else.
+/// A small tool that lives on a page: "conversor de euros a dólares", "countdown to my exam". What these are for needs
+/// a working box, and text about converting cannot be that. Buying one, or one in a language that is not the page's, is
+/// something else.
 fn asks_for_a_small_tool(plain: &str) -> bool {
     let spaced = format!(" {plain} ");
     const TOOLS: &[&str] = &[
@@ -264,9 +260,8 @@ pub fn look_of(index: &str) -> Option<&'static str> {
     LOOKS.iter().find(|look| index.contains(&format!("class=\"s-{}\"", look.id))).map(|look| look.id)
 }
 
-/// Right after a site, one more for something else: "hazme otra para mi gimnasio",
-/// "now one for my gym". No word for a site in it, so it came back as text (robot,
-/// 2026-11-03). The request to draw, with the word put in, or None.
+/// Right after a site, one more for something else: "hazme otra para mi gimnasio", "now one for my gym". No word for a
+/// site in it, so it came back as text. The request to draw, with the word put in, or None.
 pub fn another_site_asked(message: &str) -> Option<String> {
     let plain = crate::routing::normalize(message);
     let spaced = format!(" {plain} ");
@@ -318,9 +313,8 @@ fn items_asked(request: &str) -> Option<usize> {
         })
 }
 
-/// The words on buttons and the form, in the two languages the app can tell for
-/// sure. E2B filled these with commas at the end of a long form (robot, 2026-10-31),
-/// and code knows them anyway. In any other language the engine writes them.
+/// The words on buttons and the form, in the two languages the app can tell for sure. E2B filled these with commas at
+/// the end of a long form, and code knows them anyway. In any other language the engine writes them.
 const LABEL_KEYS: &[&str] = &["add", "cart", "total", "empty", "checkout", "thanks", "ask", "contact", "your_name", "email", "message", "send", "sent", "fill"];
 const ENGLISH: &[&str] = &["Add to cart", "Cart", "Total", "Your cart is empty", "Checkout", "Thank you for your order!", "Ask about this", "Contact", "Your name", "Email", "Message", "Send", "Thanks! We will get back to you soon.", "Please fill in every box."];
 const SPANISH: &[&str] = &["Añadir a la cesta", "Cesta", "Total", "Tu cesta está vacía", "Pagar", "¡Gracias por tu pedido!", "Preguntar por esto", "Contacto", "Tu nombre", "Correo", "Mensaje", "Enviar", "¡Gracias! Te responderemos pronto.", "Rellena todos los campos."];
@@ -361,8 +355,8 @@ fn sells_things(request: &str) -> bool {
     plain.split_whitespace().any(|word| SELLS.contains(&word))
 }
 
-/// Buttons that show and hide things only when the request wants them: asked for
-/// nothing, E2B made two called "Show" and "Hide" (robot, 2026-10-31).
+/// Buttons that show and hide things only when the request wants them: asked for nothing, E2B made two called "Show"
+/// and "Hide".
 fn wants_panels(request: &str) -> bool {
     let plain = format!(" {} ", crate::routing::normalize(request));
     ["button", "buttons", "boton", "botones", "hide", "toggle", "oculta", "ocultar", "desplegable", "show or hide"].iter().any(|word| plain.contains(&format!(" {word} ")))
@@ -881,8 +875,8 @@ fn costs_nothing_for_no_reason(item: &Value) -> bool {
     zero && !["free", "gratis", "gratuit"].iter().any(|word| said("name").contains(word) || said("detail").contains(word))
 }
 
-/// A colour with no partner: pictures in a neutral grey behind black or grey, as
-/// "black and white, very minimal" came with a blue picture background (robot, 2026-10-31).
+/// A colour with no partner: pictures in a neutral grey behind black or grey, as "black and white, very minimal" came
+/// with a blue picture background.
 fn neutral_partner(colours: &[&'static str]) -> Option<&'static str> {
     (colours.len() == 1 && matches!(colours[0], "#111111" | "#5f6670")).then_some("#d4d4d4")
 }
@@ -891,9 +885,9 @@ fn neutral_partner(colours: &[&'static str]) -> Option<&'static str> {
 pub fn render(form: &Value, request: &str) -> Option<Vec<(String, String)>> {
     let form = &without_notes_to_self(form);
     let raw_name = form.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    // The app's own name is no name for someone's business: a coffee roaster's shop came out as
-    // "GreenCube" in its header and footer, "The Alchemist's Bean" in its text (robot B05,
-    // 17 Nov). The name the page's own text gives wins, else one is made up as for any placeholder.
+    // The app's own name is no name for someone's business: a coffee roaster's shop came out as "GreenCube" in its
+    // header and footer, "The Alchemist's Bean" in its text. The name the page's own text gives wins, else one is made
+    // up as for any placeholder.
     let ours = crate::routing::normalize(&raw_name).replace(' ', "") == "greencube" && !crate::routing::normalize(request).replace(' ', "").contains("greencube");
     let from_text = if ours { name_in_text(form) } else { None };
     let placeholder = is_placeholder_name(&raw_name) || ours;
@@ -1147,8 +1141,8 @@ pub fn change_prompt(change: &str, form: &Value) -> String {
     )
 }
 
-/// A thing still there keeps its price unless a new one was written: E2B filled the
-/// form again and the avocado toast came back with none (robot, 2026-10-31).
+/// A thing still there keeps its price unless a new one was written: E2B filled the form again and the avocado toast
+/// came back with none.
 pub fn prices_kept(new_form: &mut Value, old_form: &Value) {
     let Some(old) = old_form.get("items").and_then(Value::as_array) else { return };
     let Some(items) = new_form.get_mut("items").and_then(Value::as_array_mut) else { return };

@@ -213,14 +213,11 @@ pub fn app_closing() {
 /// A model with layers left out of the card, and the engine that tried.
 type DoesNotFit = (String, GpuEngine);
 
-/// What to note once `model` is loaded. Measured on a T4 with 3.4 to 11 GB free
-/// (24 Dec 2026): with every layer on the card CUDA writes 8-34% faster than Vulkan,
-/// and 6-32% faster when only experts stay in memory. With some layers left out it
-/// was 16-36% slower on a small card, because CUDA keeps more of the card for itself
-/// and fewer layers fit (slower on a GTX 1650 too); that cost shrinks on a bigger
-/// card, but Vulkan is never worse there than what people had. A model CUDA could
-/// not fit stays noted when Vulkan then fits it, or the two would take turns at
-/// every start.
+/// What to note once `model` is loaded. Measured on a T4 with 3.4 to 11 GB free: with every layer on the card CUDA
+/// writes 8-34% faster than Vulkan, and 6-32% faster when only experts stay in memory. With some layers left out it was
+/// 16-36% slower on a small card, because CUDA keeps more of the card for itself and fewer layers fit (slower on a GTX
+/// 1650 too); that cost shrinks on a bigger card, but Vulkan is never worse there than what people had. A model CUDA
+/// could not fit stays noted when Vulkan then fits it, or the two would take turns at every start.
 fn after_loading(noted: Option<DoesNotFit>, model: &str, engine: GpuEngine, fits: bool) -> Option<DoesNotFit> {
     let cuda_could_not = engine == GpuEngine::Vulkan && noted.as_ref().is_some_and(|(name, by)| name == model && *by == GpuEngine::Cuda);
     if cuda_could_not {

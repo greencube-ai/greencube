@@ -165,9 +165,8 @@ fn answers(quiz: &[Question], message: &str) -> Option<Vec<(usize, Pick)>> {
         .or_else(|| numbers_in_a_row(quiz, message))
 }
 
-/// "B", "la b", "i think c?": one letter and nothing else is their answer to the first question.
-/// "quiz me on my bio notes" then "B" got "provide the notes you want me to quiz you on" (fresh
-/// set d, m36, 24 Nov): a lone letter was never graded.
+/// "B", "la b", "i think c?": one letter and nothing else is their answer to the first question. "quiz me on my bio
+/// notes" then "B" got "provide the notes you want me to quiz you on": a lone letter was never graded.
 fn one_letter(quiz: &[Question], message: &str) -> Option<Vec<(usize, Pick)>> {
     const FILLER: &[&str] = &[
         "la", "el", "the", "answer", "respuesta", "resposta", "i", "think", "creo", "crec", "que", "es", "is", "its", "it", "option", "opcion", "opcio",
@@ -437,8 +436,8 @@ pub fn graded(history: &[StoredMessage], message: &str) -> Option<String> {
         return None;
     }
     let quiz = current_quiz(history)?;
-    // "idk" one question at a time: the answer to the first question not answered yet, then the next one.
-    // It got "I don't have access to your files... the [...] sections" (hater set X036, Qwen, m57, 1 Dec).
+    // "idk" one question at a time: the answer to the first question not answered yet, then the next one. It got "I
+    // don't have access to your files... the [...] sections".
     if let Some(note) = dont_know(history, &quiz, message) {
         return Some(note);
     }
@@ -886,7 +885,7 @@ mod tests {
         assert!(shown.starts_with("**Pregunta 4.** Q four?"), "{shown}");
         assert!(shown.contains("a) a4") && shown.contains("b) b4") && !shown.contains("answer"), "{shown}");
         assert!(next_item_for_them(&h, "por que la 3 es la a", ("Pregunta", "Tarjeta")).is_none());
-        // A drawing card after the quiz does not hide it (E04, m83 Qwen).
+        // A drawing card after the quiz does not hide it.
         h.push(StoredMessage { id: 5, role: "user".into(), content: "explain that better".into() });
         h.push(StoredMessage { id: 6, role: "assistant".into(), content: "Text.\n\n<greencube_artifact>{\"type\":\"labelled\",\"title\":\"S and D\",\"labels\":[]}</greencube_artifact>".into() });
         assert!(card_with_items(&h).is_some_and(|c| c.get("questions").is_some()));
@@ -950,11 +949,10 @@ pub fn item_pointed_at(history: &[StoredMessage], message: &str) -> Option<Strin
     None
 }
 
-/// "why was that wrong?", "¿por qué?", "explain it": a short question right after they answered
-/// the quiz in the chat means the question they answered. With no number in it the engine asked
-/// "what is 'that'?" (fresh set d, m36, 24 Nov).
-/// "is the 3rd paragraph a rebuttal?", "que dice el segundo parrafo": that paragraph of the document on screen, from the
-/// card (long-chat set L03, m81 Cube 2B asked for the text). Questions only, never an edit.
+/// "why was that wrong?", "¿por qué?", "explain it": a short question right after they answered the quiz in the chat
+/// means the question they answered. With no number in it the engine asked "what is 'that'?". "is the 3rd paragraph a
+/// rebuttal?", "que dice el segundo parrafo": that paragraph of the document on screen, from the card (long-chat set
+/// L03, m81 Cube 2B asked for the text). Questions only, never an edit.
 fn paragraph_pointed_at(history: &[StoredMessage], message: &str, words: &[&str]) -> Option<String> {
     const PARAGRAPH: &[&str] = &["paragraph", "para", "parrafo", "paragraf", "paragrafo", "paragraphe"];
     const ORDINAL: &[(&str, usize)] = &[
@@ -994,7 +992,7 @@ fn paragraph_pointed_at(history: &[StoredMessage], message: &str, words: &[&str]
     Some(format!("Paragraph {} of the document on screen, as it stands now: \"{quoted}\"", if n == 0 { body.len() } else { n }))
 }
 
-/// The quiz played in the chat: the number of the last card question an answer after the card quoted (E04, m81 Cube 4B).
+/// The quiz played in the chat: the number of the last card question an answer after the card quoted.
 fn last_question_quoted(history: &[StoredMessage]) -> Option<usize> {
     let at = history.iter().enumerate().rev().filter(|(_, m)| m.role == "assistant").take(4).find(|(_, m)| m.content.contains("\"type\":\"quiz\""))?.0;
     let content = &history[at].content;
@@ -1069,8 +1067,8 @@ fn next_after_pointed(history: &[StoredMessage]) -> Option<usize> {
 }
 
 /// "ok sigue" under a quiz or flashcards, written for the person: question n+1 with its choices (never its answer), or
-/// card n+1's front. For when the engine wrote the whole set again instead (enemy E02, m83 Qwen). `labels` are the
-/// words for "Question" and "Card" in their language.
+/// card n+1's front. For when the engine wrote the whole set again instead. `labels` are the words for "Question" and
+/// "Card" in their language.
 pub fn next_item_for_them(history: &[StoredMessage], message: &str, labels: (&str, &str)) -> Option<String> {
     let plain = normalize(message);
     if !goes_to_next(&plain.split_whitespace().collect::<Vec<_>>()) {
@@ -1092,7 +1090,7 @@ pub fn next_item_for_them(history: &[StoredMessage], message: &str, labels: (&st
 }
 
 /// The newest quiz, flashcards or deck among the last 6 replies (every card in each), skipping drawings and documents
-/// in between: "ok next one" under a quiz found the supply-and-demand drawing and gave up (enemy E04, m83 Qwen).
+/// in between: "ok next one" under a quiz found the supply-and-demand drawing and gave up.
 pub(crate) fn card_with_items(history: &[StoredMessage]) -> Option<serde_json::Value> {
     history.iter().rev().filter(|m| m.role == "assistant").take(6).find_map(|m| {
         m.content.split("<greencube_artifact>").skip(1).collect::<Vec<_>>().into_iter().rev().find_map(|piece| {

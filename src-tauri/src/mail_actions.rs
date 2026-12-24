@@ -91,14 +91,14 @@ pub fn asked(message: &str) -> Option<(Action, String)> {
     // otra que se llame Personal"): the first is planned on its card; the folder of the second was
     // paired with the first's emails (devil set, m32, 22 Nov).
     let plain = first_of_two_moves(&plain);
-    // A question about it is advice, not an errand: "¿es seguro darle al botón de darse de baja?",
-    // "come faccio a disiscrivermi", "qué diferencia hay entre archivar y borrar" (fresh set, 16 Nov).
+    // A question about it is advice, not an errand: "¿es seguro darle al botón de darse de baja?", "come faccio a
+    // disiscrivermi", "qué diferencia hay entre archivar y borrar".
     const QUESTION: &[&str] = &[
         " how do i ", " how to ", " how can i ", " how does ", " what happens ", " what is the difference", " is it safe", " is it worth", " should i ", " worth it",
         " como ", " como lo hago", " como se ", " que pasa si ", " que diferencia", " es seguro", " vale la pena", " deberia ", " com puc ", " com es fa ", " es segur ",
         " how do you ", " how does one ", " in general", " en general", " generally", " explain ", " explica ",
         " comment ", " est ce que ", " come faccio", " come si ", " conviene ", " como faco ", " vale a pena ", " e seguro ",
-        // "¿Qué significa 'archivar una causa' en derecho?" planned an archive (fresh set c, m35, 23 Nov).
+        // "¿Qué significa 'archivar una causa' en derecho?" planned an archive.
         " que significa", " what does ", " what is ", " meaning of ", " que vol dir", " que quiere decir", " definition", " definicion",
     ];
     // Nor a report of what happened, a request for help finding something, or writing an email:
@@ -108,18 +108,16 @@ pub fn asked(message: &str) -> Option<(Action, String)> {
         " diferencia", " difference", " phishing", " es verdad", " is it true", " q raro", " que raro", " so weird", " help ", " ayuda", " encontrar", " encuentralo",
         " find it", " cant find", " can t find", " no encuentro", " archived", " i archived", " sin querer", " by mistake", " last week", " la semana pasada", " ayer ",
         " yesterday", " hace un mes", " a month ago", " me di de baja", " me he dado de baja", " already unsubscribed", " ja em vaig donar de baixa",
-        // A question about the app or about what was done, not an errand: "¿El programa borra correos
-        // sin preguntar?" planned an archive, "Entonces, ¿ya está dada de baja?" an unsubscribe (fresh
-        // set e, m37, 24 Nov).
+        // A question about the app or about what was done, not an errand: "¿El programa borra correos sin preguntar?"
+        // planned an archive, "Entonces, ¿ya está dada de baja?" an unsubscribe.
         " sin preguntar", " without asking", " sense preguntar", " el programa", " the app ", " la app ", " greencube", " ya esta ", " ja esta ", " is it ", " has it been",
         " ya me has", " ja m has", " esta dada de baja", " esta dado de baja", " ya estoy dado", " ya estoy dada",
     ];
     if QUESTION.iter().any(|q| plain.contains(q)) || NOT_AN_ERRAND.iter().any(|q| plain.contains(q)) || crate::mail_agent::writes_one(message) || crate::app_howto::in_general(message) {
         return None;
     }
-    // "Deixa a la safata d'entrada només el que sigui important de veritat", "leave only what matters
-    // in my inbox": the rest is archived, on a plan. It got advice on notification settings (fresh set
-    // f, m38, 24 Nov).
+    // "Deixa a la safata d'entrada només el que sigui important de veritat", "leave only what matters in my inbox": the
+    // rest is archived, on a plan. It got advice on notification settings.
     let keep_only = [" deixa", " deja", " dejame", " leave", " keep"].iter().any(|w| plain.contains(w))
         && [" nomes", " solo ", " only", " unicamente"].iter().any(|w| plain.contains(w))
         && [" important", " importa", " matters", " que val la pena", " que vale la pena"].iter().any(|w| plain.contains(w))
@@ -133,7 +131,7 @@ pub fn asked(message: &str) -> Option<(Action, String)> {
     let mail = [
         " email", " mail", " correo", " correu", " courriel", " newsletter", " inbox", " bandeja", " safata", " caixa de entrada", " boite de reception", " posta in arrivo",
         " promo", " suscripci", " subscription", " notificac", " notification", " lista de correo", " mailing list", " spam",
-        // "mueve los recibos de Netflix a una carpeta 'Casa'": receipts are mail (fresh set c, m35, 23 Nov).
+        // "mueve los recibos de Netflix a una carpeta 'Casa'": receipts are mail.
         " recibo", " receipt", " factura", " invoice", " rebut",
     ]
     .iter()
@@ -147,8 +145,8 @@ pub fn asked(message: &str) -> Option<(Action, String)> {
         " download", " descarga", " telecharg", " transferencia", " baixad", " escriptori", " bureau ", " documentos", " my documents", " mis documentos", " scaricati",
         " meeting", " reunion", " cita ", " appointment", " chat ", " conversa", " partida", " save ", " foto", " photo", " escritorio", " desktop", " drive ",
     ];
-    // A paid service's name moved to a named folder is its mail: "Move everything from Netflix into a
-    // folder called Bills" got "move them yourself" (fresh set d, m36, 24 Nov).
+    // A paid service's name moved to a named folder is its mail: "Move everything from Netflix into a folder called
+    // Bills" got "move them yourself".
     const SERVICES: &[&str] = &[" gym", " gimnasio", " gimnas", " youtube", " netflix", " disney", " hbo"];
     let only_services = OTHER.iter().filter(|o| plain.contains(*o)).all(|o| SERVICES.contains(o));
     let to_a_folder = [" folder", " carpeta", " label", " etiqueta"].iter().any(|f| plain.contains(f));
@@ -198,12 +196,12 @@ pub fn asked(message: &str) -> Option<(Action, String)> {
         " pon las ", " pasa los ", " pasa las ", " file ", " organiza ", " organize ", " organise ", " guarda ", " lo de ", " todo lo de ",
         " shove ", " sposta ", " verschieb ", " verplaats ", " mova ", " coloca ", " los de ", " las de ", " ponmelos ", " ponmelas ", " ponlos ", " ponlas ",
         " metemelos ", " metemelas ", " guardamelos ", " posa ls ", " posals ",
-        // "vull guardar el correu del dentista en una carpeta que es digui Salut" (fresh set b, m34, 23 Nov).
+        // "vull guardar el correu del dentista en una carpeta que es digui Salut".
         " guardar ", " desa ", " desar ", " moure ", " posa ", " posar ", " fica ", " ficar ",
     ];
     // "quitame de todas esas newsletters", "treu-me de les newsletters", "get me off these newsletters".
     let off_the_list = newsletter && [" quitame ", " quitame de", " kitame ", " sacame de", " treu me ", " treu me de", " get me off", " take me off", " me quiero salir", " salirme de", " borrame de", " desapuntame"].iter().any(|w| plain.contains(w));
-    // "treu-me del spotify ese q m envia mails": off a sender's mail, with a word for mail (fresh set e, m37).
+    // "treu-me del spotify ese q m envia mails": off a sender's mail, with a word for mail.
     let off_their_mail = names_mail && [" treu me d", " quitame d", " sacame d", " kitame d", " take me off", " get me off"].iter().any(|w| plain.contains(w));
     let unsubscribe = UNSUB.iter().any(|u| plain.contains(u)) || (STOP.iter().any(|s| plain.contains(s)) && mail) || (CANCEL.iter().any(|c| plain.contains(c)) && newsletter) || off_the_list || off_their_mail;
     // "Label everything from chase as Finance": a label from someone; "label the parts" is a drawing.
@@ -213,14 +211,14 @@ pub fn asked(message: &str) -> Option<(Action, String)> {
     if unsubscribe && !names_mail && crate::subscriptions::names_a_paid_service(message) {
         return None;
     }
-    // "quita lo de spam porfa", "kill all the promo emails", "get rid of the newsletters": a kind of
-    // bulk mail and a verb that clears it is an archive, shown first (fresh set c, m35, 23 Nov).
+    // "quita lo de spam porfa", "kill all the promo emails", "get rid of the newsletters": a kind of bulk mail and a
+    // verb that clears it is an archive, shown first.
     let clears = [" quita ", " quitame ", " sacame ", " remove ", " get rid of ", " kill ", " clear ", " limpia ", " limpiame ", " fuera ", " treu ", " treu me ", " elimina "]
         .iter()
         .any(|v| plain.contains(v));
     let clears_bulk = clears && is_bulk_mail(&plain) && !newsletter_unsub_words(&plain);
-    // "Bórreme todos los de ShopMax, que me agobian" got "I have no access" (fresh set d, m36). GreenCube
-    // archives instead of deleting; the card says so. Only with someone named (see below).
+    // "Bórreme todos los de ShopMax, que me agobian" got "I have no access". GreenCube archives instead of deleting;
+    // the card says so. Only with someone named (see below).
     let deletes = plain.split_whitespace().any(|w| {
         matches!(w, "borra" | "borrame" | "borreme" | "borralos" | "borralas" | "bormelos" | "delete" | "esborra" | "esborrar" | "trash" | "eliminalos" | "eliminalas" | "elimina" | "eliminame")
     }) && (mail || [" los de ", " las de ", " lo de ", " from ", " els de ", " les de ", " tot el de ", " todo lo de "].iter().any(|w| plain.contains(w)));
@@ -249,20 +247,19 @@ pub fn asked(message: &str) -> Option<(Action, String)> {
         None => plain.clone(),
     };
     let mut who = who_named(&before);
-    // The folder is where they go, never whose they are: "mou els de ShopMax a Promocions" read
-    // "shopmax promocions", took it for promotions and planned the Google and music emails (fresh
-    // set, m33, 23 Nov).
+    // The folder is where they go, never whose they are: "mou els de ShopMax a Promocions" read "shopmax promocions",
+    // took it for promotions and planned the Google and music emails.
     if let Action::Move(folder) = &action {
         let folder_words: Vec<String> = crate::routing::normalize(folder).split_whitespace().map(str::to_string).collect();
         who = who.split_whitespace().filter(|w| !folder_words.iter().any(|f| f == w)).collect::<Vec<_>>().join(" ");
     }
-    // A kind of mail with no one named: "archive all the promo junk", "borra la publicitat",
-    // "arxiva tot el que sigui de botigues" asked "Which emails?" (fresh set, m33, 23 Nov).
+    // A kind of mail with no one named: "archive all the promo junk", "borra la publicitat", "arxiva tot el que sigui
+    // de botigues" asked "Which emails?".
     if who.is_empty() && !matches!(action, Action::Unsubscribe) && is_bulk_mail(&before) {
         who = "newsletters".to_string();
     }
-    // "arxiva tot el que no sigui important", "archive everything that isn't important": the bulk mail.
-    // It asked "Which emails?" (fresh set d, m36, 24 Nov).
+    // "arxiva tot el que no sigui important", "archive everything that isn't important": the bulk mail. It asked "Which
+    // emails?".
     const NOT_IMPORTANT: &[&str] = &[
         " no sigui important", " no es important", " no sea important", " no es importante", " not important", " isn t important", " isnt important", " unimportant",
         " no importa", " no m importa", " que no importe",
@@ -277,10 +274,9 @@ pub fn asked(message: &str) -> Option<(Action, String)> {
     Some((action, who))
 }
 
-/// "don't unsubscribe from the music one", "no archives lo del banco", "never move Ana's": the action
-/// they say NOT to do. "Wait, don't unsubscribe from the music one, I like it" planned to unsubscribe
-/// from the music list, and "Yes, go" did it (fresh set d, m36, 24 Nov). A "no" that opens the
-/// message is a correction ("no, archive them"), not a negation.
+/// "don't unsubscribe from the music one", "no archives lo del banco", "never move Ana's": the action they say NOT to
+/// do. "Wait, don't unsubscribe from the music one, I like it" planned to unsubscribe from the music list, and "Yes,
+/// go" did it. A "no" that opens the message is a correction ("no, archive them"), not a negation.
 fn negated_action(plain: &str) -> bool {
     const NEG: &[&str] = &["dont", "t", "not", "no", "never", "nunca", "mai", "ni", "jamas"];
     // The forms that only follow a "no": "no archives", "no me borres", "no em donis de baixa".
@@ -298,9 +294,8 @@ fn negated_action(plain: &str) -> bool {
     })
 }
 
-/// Everyone else a mail action names after the first, joined by "and / y / i": "mete lo de Laura y
-/// lo del banco en una carpeta", "move Ana's and the coach's emails" planned only one of the two
-/// (fresh set b, m34, 23 Nov). Empty when there is only one.
+/// Everyone else a mail action names after the first, joined by "and / y / i": "mete lo de Laura y lo del banco en una
+/// carpeta", "move Ana's and the coach's emails" planned only one of the two. Empty when there is only one.
 pub fn also_named(message: &str, first: &str) -> Vec<String> {
     if first.is_empty() {
         return Vec::new();
@@ -337,12 +332,11 @@ pub fn also_named(message: &str, first: &str) -> Vec<String> {
     out
 }
 
-/// Who they said to leave alone, after "except", "keep", "pero no", "menys"...: "archive all the promo
-/// junk except the music one" archived the music newsletter with the rest (fresh set, m33, 23 Nov).
-/// Words of three letters or more, to drop the emails whose sender or subject has one.
-/// "Move the bank email and the Netflix receipts into Money": when receipts are asked for, a sender's
-/// other emails stay out. The Netflix "Novedades" newsletter went in with the three receipts (fresh
-/// set e, m37, 24 Nov). True for an item to keep.
+/// Who they said to leave alone, after "except", "keep", "pero no", "menys"...: "archive all the promo junk except the
+/// music one" archived the music newsletter with the rest. Words of three letters or more, to drop the emails whose
+/// sender or subject has one. "Move the bank email and the Netflix receipts into Money": when receipts are asked for, a
+/// sender's other emails stay out. The Netflix "Novedades" newsletter went in with the three receipts. True for an item
+/// to keep.
 pub fn fits_receipts_asked(message: &str, items: &[(String, String)], from: &str, subject: &str) -> bool {
     const RECEIPT: &[&str] = &["recibo", "receipt", "factura", "invoice", "rebut", "payment", "pago", "cobro", "charge", "renewal", "renovacion", "comprobante", "bill "];
     let plain = format!(" {} ", crate::routing::normalize(message));
@@ -450,14 +444,13 @@ fn who_named(plain: &str) -> String {
         "subscriptions", "inbox", "bandeja", "entrada", "everything", "everyone", "me", "them", "it", "de", "del", "la", "el", "lo", "su", "sus", "lista", "list", "mailing", "lists",
         "caixa", "safata", "o", "os", "as", "do", "da", "dos", "das", "a", "un", "una", "one", "old", "viejos", "antiguos", "ya", "leido", "read", "receipts", "facturas", "ofertas",
         "offers", "spam", "an", "minha", "meu", "teu", "que", "q", "for", "good", "nada", "only", "solo", "con", "with", "by", "por", "para", "amb", "avec", "com",
-        // The asking itself is never who: "date de baja de todas las newsletters" planned for "date",
-        // "dona'm de baixa de tot..." for "tot", "...y de quién" for "quien" (fresh set b, m34, 23 Nov).
+        // The asking itself is never who: "date de baja de todas las newsletters" planned for "date", "dona'm de baixa
+        // de tot..." for "tot", "...y de quién" for "quien".
         "date", "dame", "darme", "darte", "dona", "donam", "donar", "tot", "tota", "totes", "tots", "quien", "qui", "who", "cuantas", "cuantos", "quantes", "quants",
         "how", "many", "sigui", "sea", "sean", "siguin", "dime", "dimelo", "digues", "tell", "show", "ensename", "everything", "anything", "todas", "cosa", "cosas", "coses", "algo", "something", "these", "those",
-        // "unsubscribe from all of them" planned for "of"; "kítame de todas las listas" for "kitame"
-        // and "listas" (set d, m43, 26 Nov).
+        // "unsubscribe from all of them" planned for "of"; "kítame de todas las listas" for "kitame" and "listas".
         "of", "off", "from", "listas", "llistes", "quitame", "kitame", "quitamelos", "sacame", "treume", "treu", "remove", "unsubscribe", "desuscribeme", "desuscribirme",
-        // "borra el correo de correos q es un timo" planned 19 emails for "es" (set i, m53, 30 Nov).
+        // "borra el correo de correos q es un timo" planned 19 emails for "es".
         "es", "son", "era", "timo", "estafa", "scam", "fraude", "fake", "phishing", "engany", "engano",
     ];
     const STOP: &[&str] = &[
@@ -470,7 +463,7 @@ fn who_named(plain: &str) -> String {
     const FROM: &[&str] = &["from", "de", "del", "von", "van", "da", "do", "des", "du", "di", "of", "dels", "dalla", "dal"];
     let words: Vec<&str> = plain.split_whitespace().collect();
     // 0. "get me off shopmax's list", "take me off their newsletter": who comes after "off". It
-    // planned every newsletter (fresh set f, m38, 24 Nov).
+    // planned every newsletter.
     if let Some(at) = words.windows(3).position(|w| matches!(w[0], "get" | "take" | "keep") && w[1] == "me" && w[2] == "off") {
         let found = clean(&words[at + 3..]);
         if !found.is_empty() && !["their", "this", "that", "your"].contains(&found.as_str()) {
@@ -694,7 +687,7 @@ fn is_bulk_mail(who: &str) -> bool {
     [
         " newsletter", " publicidad", " publicitat", " advertising", " ads ", " promo", " promocion", " ofertas", " offers", " marketing", " spam", " junk", " basura",
         " boletin", " butlleti", " anuncios", " deals", " comercial", " tiendas", " botigues", " shops", " stores", " publi ",
-        // "Unsubscribe me from the shopping and travel spam" found none (set g, m40c, 25 Nov).
+        // "Unsubscribe me from the shopping and travel spam" found none.
         " shopping", " travel", " viajes", " vuelos", " flights", " viatges",
     ]
     .iter()
@@ -723,8 +716,8 @@ pub fn imap_plan(email: &str, app_password: &str, action: &Action, about: &str) 
     // promo junk" (agent set, 22 Nov: "unsubscribe me from the newsletters" found one email by the
     // word "unsubscribe" and missed both newsletters; "arxiva els correus de publicitat" found none).
     const BULK: &str = "OR HEADER List-Unsubscribe \"\" TEXT \"unsubscribe\"";
-    // "archiva todos los recibos de compras" looked for a sender called "compras" and found none
-    // (set g, m40c, 25 Nov): purchase receipts, by what their subjects say.
+    // "archiva todos los recibos de compras" looked for a sender called "compras" and found none: purchase receipts, by
+    // what their subjects say.
     let receipts = {
         let plain = format!(" {} ", crate::routing::normalize(&who));
         [" recibo", " receipt", " ticket", " compras", " purchases", " pedidos", " orders", " rebuts", " compres", " justificante"].iter().any(|w| plain.contains(w))
@@ -771,7 +764,7 @@ pub fn imap_plan(email: &str, app_password: &str, action: &Action, about: &str) 
             let (Some(uid), Some(raw)) = (f.uid, f.header()) else { continue };
             let parsed = mail_parser::MessageParser::default().parse(raw);
             // With the sender's name, as Gmail gives it: "deja lo de la clínica" could not find
-            // "citas@sonrisa-example.es" on the card (fresh set c, m35, 23 Nov).
+            // "citas@sonrisa-example.es" on the card.
             let first = parsed.as_ref().and_then(|m| m.from()).and_then(|l| l.first());
             let address = first.and_then(|a| a.address()).unwrap_or_default().to_string();
             let from = match first.and_then(|a| a.name()).filter(|n| !n.trim().is_empty()) {
@@ -932,7 +925,7 @@ mod tests {
 
     #[test]
     fn who_to_leave_alone_is_not_who_it_is_about() {
-        // What isn't important is the bulk mail; the bank and HR stay out (fresh set d, 24 Nov).
+        // What isn't important is the bulk mail; the bank and HR stay out.
         assert_eq!(asked("archive everything that isnt important but DONT touch anything from the bank or HR"), Some((Action::Archive, "newsletters".to_string())));
         assert_eq!(asked("archiva todo menos lo del banco"), Some((Action::Archive, String::new())));
         assert_eq!(asked("archive the emails from shopmax but keep the ones from laura").map(|(_, who)| who), Some("shopmax".to_string()));

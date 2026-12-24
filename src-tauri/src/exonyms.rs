@@ -1,8 +1,7 @@
-//! Country, team and city names in the reply's language. Online answers are written from
-//! sources that are mostly English, and a small engine copies the names: "Spain ganó la
-//! Eurocopa... Germany tiene tres títulos... Soviet Union" (Hector, 18 Nov). The code puts them
-//! in Spanish or Catalan; no prompt words, any engine. Only whole capitalised words in prose:
-//! links, file names and anything glued to `/ _ . -` stay as they are.
+//! Country, team and city names in the reply's language. Online answers are written from sources that are mostly
+//! English, and a small engine copies the names: "Spain ganó la Eurocopa... Germany tiene tres títulos... Soviet
+//! Union". The code puts them in Spanish or Catalan; no prompt words, any engine. Only whole capitalised words in
+//! prose: links, file names and anything glued to `/ _ . -` stay as they are.
 
 const NAMES: &[(&str, &str, &str)] = &[
     // English, Spanish, Catalan. Longer names first so "West Germany" wins over "Germany".
@@ -76,9 +75,8 @@ pub fn localized(text: &str, lang: &str) -> Option<String> {
     if !matches!(lang, "es" | "ca") {
         return None;
     }
-    // A source's title is the page's own name: "List of United States cities by population" came
-    // out as "List of Estados Unidos cities" in a deck's sources line (Breaker R9-16, m19, 20 Nov).
-    // Link texts and the sources line stay as they are.
+    // A source's title is the page's own name: "List of United States cities by population" came out as "List of
+    // Estados Unidos cities" in a deck's sources line. Link texts and the sources line stay as they are.
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
     let mut prose = String::new();

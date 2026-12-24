@@ -1,9 +1,8 @@
 //! Sports from data, not from web pages.
 //!
-//! Fixtures and league tables live in pages built by scripts or behind bot
-//! checks, so the web search found the right sites (LaLiga, Flashscore) and
-//! read no score from them: 7 of 10 sports questions came back "could not
-//! verify" on E2B (2026-10-04). Public sports data answers them in a second.
+//! Fixtures and league tables live in pages built by scripts or behind bot checks, so the web search found the right
+//! sites (LaLiga, Flashscore) and read no score from them: 7 of 10 sports questions came back "could not verify" on
+//! E2B. Public sports data answers them in a second.
 //!
 //! Sources, tried in order so one being down never leaves the question empty:
 //! ESPN's public JSON (football leagues, the Champions League, the NBA),
@@ -29,9 +28,8 @@ pub enum Ask {
     /// "¿Cómo va el Barça?", "how is Liverpool doing": where a team stands in
     /// its league and how its last game went.
     TeamStatus,
-    /// "What NBA games are there this weekend": a league's games coming up.
-    /// Asked this, the app gave the NBA table three times (2026-10-13): there
-    /// was no way to read a league's coming games, so the table stood in.
+    /// "What NBA games are there this weekend": a league's games coming up. Asked this, the app gave the NBA table
+    /// three times: there was no way to read a league's coming games, so the table stood in.
     Fixtures,
 }
 
@@ -147,8 +145,8 @@ pub fn ask_kind(query: &str) -> Option<Ask> {
     let words: Vec<&str> = q.split_whitespace().collect();
     let squeezed_words: Vec<&str> = squeezed.split_whitespace().collect();
     let has = |phrases: &[&str]| phrases.iter().any(|p| has_phrase(&words, p) || has_phrase(&squeezed_words, p));
-    // Said with "not" before it, a word asks for anything but that: "not the
-    // standings, the games this weekend" got the table (2026-10-13).
+    // Said with "not" before it, a word asks for anything but that: "not the standings, the games this weekend" got the
+    // table.
     let has_unsaid = |phrases: &[&str]| phrases.iter().any(|p| has_phrase(&words, p) && !said_not(&words, p));
     // "Com va" is how Catalan asks it.
     let doing = has(&[" como va ", " como van ", " com va ", " com van ", " que tal va ", " que tal van ", " como le va ", " como les va "])
@@ -221,11 +219,9 @@ pub fn lookup(query: &str) -> Option<Found> {
 /// score"), the table of a league it names, else how the team it names is
 /// doing.
 ///
-/// With no asking word, the table or a team's state stands in only for a
-/// question that is little more than the name ("la liga", "liverpool
-/// score"): "who is top scorer in la liga this season" got the league table
-/// (2026-10-14). Data that answers another question is not an answer; the
-/// web is asked instead.
+/// With no asking word, the table or a team's state stands in only for a question that is little more than the name
+/// ("la liga", "liverpool score"): "who is top scorer in la liga this season" got the league table. Data that answers
+/// another question is not an answer; the web is asked instead.
 pub fn lookup_known_sports(query: &str) -> Option<Found> {
     let ask = match ask_kind(query) {
         Some(ask) => ask,
@@ -330,9 +326,8 @@ fn lookup_as(query: &str, ask: Ask) -> Option<Found> {
         }
         Ask::NextMatch | Ask::LastResult => {
             let team = team_in(query)?;
-            // Two teams named: their game, or nothing (the web answers). "el último
-            // Barça - Madrid" got Barcelona's last game, against Atlético (robot,
-            // 2026-11-09).
+            // Two teams named: their game, or nothing (the web answers). "el último Barça - Madrid" got Barcelona's
+            // last game, against Atlético.
             if let Some(other) = opponent_in(query, &team) {
                 return espn_team_match_against(&team, &other, ask);
             }
@@ -368,10 +363,9 @@ fn espn_team_standing(team: &Team) -> Option<Found> {
     })
 }
 
-/// A group's rows in the league's own order. ESPN sends football by rank but
-/// the NBA in no order: the Knicks, seeded 15th of 15, came first and were
-/// called top of the East (2026-10-13). Rows say their place ("rank", or
-/// "playoffSeed" where there is no rank); rows without one keep their turn.
+/// A group's rows in the league's own order. ESPN sends football by rank but the NBA in no order: the Knicks, seeded
+/// 15th of 15, came first and were called top of the East. Rows say their place ("rank", or "playoffSeed" where there
+/// is no rank); rows without one keep their turn.
 fn entries_in_order(group: &serde_json::Value) -> Vec<serde_json::Value> {
     let mut entries = group["standings"]["entries"].as_array().cloned().unwrap_or_default();
     let place = place_of;
@@ -525,9 +519,9 @@ fn team_in(query: &str) -> Option<Team> {
     pick_team(query, &teams())
 }
 
-/// "y el madrid?" after "como quedo el barça en su ultimo partido": the same question about the
-/// team the follow-up names. The search was written for Barcelona again and gave nothing (Breaker
-/// R8-14, 20 Nov). Only for a sports question and a follow-up of a few words.
+/// "y el madrid?" after "como quedo el barça en su ultimo partido": the same question about the team the follow-up
+/// names. The search was written for Barcelona again and gave nothing. Only for a sports question and a follow-up of a
+/// few words.
 pub fn swap_team(anchor: &str, follow_up: &str) -> Option<String> {
     if ask_kind(anchor).is_none() || follow_up.split_whitespace().count() > 5 {
         return None;
@@ -1254,8 +1248,8 @@ mod tests {
         assert!(!game_involves("Barcelona at Atlético Madrid", &team("Real Madrid", "Real Madrid")));
     }
 
-    /// Typed in a hurry, as a friend did (2026-10-09): the careful spelling was
-    /// answered from the data and these fell through to "could not verify".
+    /// Typed in a hurry, as a friend did: the careful spelling was answered from the data and these fell through to
+    /// "could not verify".
     #[test]
     fn a_question_typed_in_a_hurry_is_still_a_sports_question() {
         let teams = vec![team("Real Madrid", "Real Madrid"), team("Atlético Madrid", "Atlético"), team("Barcelona", "Barcelona")];
@@ -1301,7 +1295,7 @@ mod tests {
         assert_eq!((t.year(), t.month() as u8, t.day(), t.hour()), (2026, 10, 11, 19));
     }
 
-    /// Asked by Hector (2026-10-13), each answered with the NBA table.
+    /// Asked by Hector, each answered with the NBA table.
     #[test]
     fn games_coming_up_are_not_the_table() {
         assert_eq!(ask_kind("what nba games are there this weekend"), Some(Ask::Fixtures));

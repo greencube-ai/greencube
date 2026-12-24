@@ -70,8 +70,7 @@ pub fn atom_asked(message: &str) -> Option<usize> {
         "draw", "dibuja", "dibujame", "dibujalo", "dibujala", "dibujalos", "dibujalas", "dibujamelo", "dibujamela", "diagram", "diagrama", "model", "modelo", "sketch", "esquema", "show", "muestrame",
         "representa", "picture", "imagen", "look", "looks", "dibujar", "dibujo", "pinta", "pintame", "ve", "ves", "muestra", "ensena", "ensename",
     ];
-    // Made with its shells is drawn too: "hazme el átomo de oxígeno con sus
-    // capas de electrones" (robot, 2026-10-30).
+    // Made with its shells is drawn too: "hazme el átomo de oxígeno con sus capas de electrones".
     let made_with_shells = has(&["make", "hazme", "haz", "create", "crea", "creame"])
         && has(&["atom", "atomo"])
         && has(&["shells", "capas", "orbitas", "electron", "electrons", "electrones"]);

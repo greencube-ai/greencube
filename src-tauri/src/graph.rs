@@ -293,12 +293,10 @@ fn wrapped(inside: &str) -> String {
     }
 }
 
-/// Maths as engines and textbooks write it, in the reader's own words:
-/// "\sqrt{x - 5}" is "sqrt(x - 5)", "\frac{x + 1}{x - 2}" "(x + 1)/(x - 2)",
-/// "x^{4}" "x^4", "√x" "sqrt(x)", "∛x" "cbrt(x)", "x⁴" "x^4". A radical
-/// function written in LaTeX was never drawn: 2 of 10 radical and 4 of 8
-/// rational forms read (Hector, 2026-11-06). None when a command is not one
-/// it knows, or a brace never closes: never guessed.
+/// Maths as engines and textbooks write it, in the reader's own words: "\sqrt{x - 5}" is "sqrt(x - 5)", "\frac{x + 1}{x
+/// - 2}" "(x + 1)/(x - 2)", "x^{4}" "x^4", "√x" "sqrt(x)", "∛x" "cbrt(x)", "x⁴" "x^4". A radical function written in
+/// LaTeX was never drawn: 2 of 10 radical and 4 of 8 rational forms read. None when a command is not one it knows, or a
+/// brace never closes: never guessed.
 fn plain_maths(text: &str) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
@@ -561,11 +559,9 @@ fn read_formula(text: &str) -> Option<Expr> {
     (parser.at == parser.tokens.len()).then_some(expr)
 }
 
-/// A general form with numbers put in for its letters: asked what linear,
-/// quadratic and exponential functions look like, E4B filled the form with
-/// "mx + b"-like formulas and nothing was drawn (robot, 2026-10-29). "mx + b"
-/// becomes "2*x + 1", "ab^x" "1*2^x" (a base is 2, so the curve grows); None
-/// when a word is not one of those letters. Only tried when the formula
+/// A general form with numbers put in for its letters: asked what linear, quadratic and exponential functions look
+/// like, E4B filled the form with "mx + b"-like formulas and nothing was drawn. "mx + b" becomes "2*x + 1", "ab^x"
+/// "1*2^x" (a base is 2, so the curve grows); None when a word is not one of those letters. Only tried when the formula
 /// itself does not read.
 fn with_example_numbers(text: &str) -> Option<String> {
     const EXAMPLE: &[(char, &str)] = &[('m', "2"), ('k', "2"), ('n', "2"), ('a', "1"), ('b', "1"), ('c', "1"), ('d', "1"), ('h', "1"), ('p', "1"), ('q', "1")];
@@ -636,12 +632,10 @@ fn shown_formula(text: &str) -> String {
     out
 }
 
-/// The functions the person typed: "graph y = x^2 - 4x + 3 and show where…"
-/// gives "y = x^2 - 4x + 3", "representa la recta y = -2x + 4 y dime…" gives
-/// "y = -2x + 4" (that "y" is Spanish for "and"). The longest stretch after
-/// "y =" or "f(x) =" that reads as maths in x. They win over the engine's form:
-/// E2B filled forms the code could not read for both of those, and nothing
-/// was drawn though the function was right there (robot, 2026-10-29).
+/// The functions the person typed: "graph y = x^2 - 4x + 3 and show where…" gives "y = x^2 - 4x + 3", "representa la
+/// recta y = -2x + 4 y dime…" gives "y = -2x + 4" (that "y" is Spanish for "and"). The longest stretch after "y =" or
+/// "f(x) =" that reads as maths in x. They win over the engine's form: E2B filled forms the code could not read for
+/// both of those, and nothing was drawn though the function was right there.
 pub fn functions_in(message: &str) -> Vec<String> {
     // The marks around maths are not maths: "$f(x) = \sqrt{x}$", "\(y = x^2\)".
     let message = &message.replace("\\(", " ").replace("\\)", " ").replace("\\[", " ").replace("\\]", " ").replace('$', " ");
@@ -669,9 +663,8 @@ pub fn functions_in(message: &str) -> Vec<String> {
             let candidate = words[..n].join(" ");
             let candidate = candidate.trim_end_matches([',', '.', ';', '?', '!', ':']);
             if read_formula(candidate).is_some_and(|expr| expr.uses_x()) {
-                // The maths goes on past what reads: "3x^4 \cdot (x - 1)" was read as
-                // 3x^4, a different curve (2026-11-06). Nothing is drawn rather than
-                // part of it.
+                // The maths goes on past what reads: "3x^4 \cdot (x - 1)" was read as 3x^4, a different curve. Nothing
+                // is drawn rather than part of it.
                 let ended = candidate.len() < words[..n].join(" ").len();
                 if !ended && words.get(n).is_some_and(|next| maths_goes_on(next, words.get(n + 1).copied())) {
                     log::info!("[graph] not drawn: the formula goes on past what reads ({candidate} | {})", words[n]);
@@ -714,11 +707,10 @@ fn maths_goes_on(next: &str, after: Option<&str>) -> bool {
     }
 }
 
-/// A graph that helps, asked for or not: the function the person typed in a question
-/// about it ("tengo examen mañana y no entiendo f(x) = x^2 - 4x + 3"), or, when they
-/// asked about functions without one, the example the answer worked with. Drawn by
-/// code from the formula itself, so the engine spends nothing on it (Hector,
-/// 2026-11-03). None when no formula reads whole: no wrong graph is ever shown.
+/// A graph that helps, asked for or not: the function the person typed in a question about it ("tengo examen mañana y
+/// no entiendo f(x) = x^2 - 4x + 3"), or, when they asked about functions without one, the example the answer worked
+/// with. Drawn by code from the formula itself, so the engine spends nothing on it. None when no formula reads whole:
+/// no wrong graph is ever shown.
 pub fn function_to_show(message: &str, answer: &str) -> Option<Value> {
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -757,8 +749,8 @@ pub fn function_to_show(message: &str, answer: &str) -> Option<Value> {
         if !has(ABOUT) {
             return None;
         }
-        // Words with an everyday meaning are a function only beside some maths: "mi calle
-        // tiene tanta pendiente que el coche patina" drew y = 2x + 1 (robot, 13 Nov).
+        // Words with an everyday meaning are a function only beside some maths: "mi calle tiene tanta pendiente que el
+        // coche patina" drew y = 2x + 1.
         const EVERYDAY: &[&str] = &["slope", "pendiente", "intercept", "corte", "cortes", "domain", "dominio", "range", "recorrido", "vertex", "vertice"];
         const MATHS: &[&str] = &[
             "function", "functions", "funcion", "funciones", "line", "lines", "linea", "recta", "rectas", "graph", "graphs", "grafica", "graficas", "equation", "ecuacion",
@@ -772,11 +764,9 @@ pub fn function_to_show(message: &str, answer: &str) -> Option<Value> {
         let bare = answer.replace("\\(", " ").replace("\\)", " ").replace('$', " ").replace("\\cdot", "*").replace("\\,", "");
         let from_answer: Vec<String> = functions_in(&bare).into_iter().take(2).collect();
         if from_answer.is_empty() {
-            // The answer wrote the general form ("f(x) = a·b^x") or its own letter
-            // ("P(t) = 100·2^t"): the family's plainest member, as a textbook draws it
-            // (robot, 2026-11-04).
-            // Radical, rational and polynomial only as functions: "rational numbers",
-            // "números racionales" and "dividing polynomials" draw nothing.
+            // The answer wrote the general form ("f(x) = a·b^x") or its own letter ("P(t) = 100·2^t"): the family's
+            // plainest member, as a textbook draws it. Radical, rational and polynomial only as functions: "rational
+            // numbers", "números racionales" and "dividing polynomials" draw nothing.
             let as_functions = has(&["function", "functions", "funcion", "funciones", "graph", "graphs", "grafica", "graficas", "domain", "dominio", "range", "recorrido", "asymptote", "asymptotes", "asintota", "asintotas", "end", "behaviour", "behavior", "comportamiento"]);
             const FUNCTION_FAMILIES: &[(&[&str], &str)] = &[
                 (&["radical", "radicals", "radicales", "irracional", "irracionales", "sqrt"], "y = √x"),
@@ -786,7 +776,7 @@ pub fn function_to_show(message: &str, answer: &str) -> Option<Value> {
                 (&["polynomial", "polynomials", "polinomio", "polinomios", "polinomica", "polinomicas"], "y = x^3 - 4x"),
             ];
             // About that family in the answer too: a pasted maths study guide naming "radical, rational and quadratic
-            // functions" drew y = √x beside "which section would you like to start with?" (Hector, 0.1.53, 9 Dec).
+            // functions" drew y = √x beside "which section would you like to start with?".
             let answer_plain = crate::routing::normalize(answer);
             let answer_words: Vec<&str> = answer_plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
             // Only under pasted material (its "sketch graphs of..." asks nothing now): a short "funciones irracionales, dominio" is
@@ -818,9 +808,8 @@ pub fn function_to_show(message: &str, answer: &str) -> Option<Value> {
     card_from_form(&json!({ "type": "graph", "title": title, "functions": functions }), false)
 }
 
-/// A curve known by name, with no maths in the message: "show me a sigmoid curve",
-/// "la curva de campana de Gauss". No engine could fill a form for these (robot,
-/// 2026-11-01). A changed one is not this one: "skewed" stays with the engine.
+/// A curve known by name, with no maths in the message: "show me a sigmoid curve", "la curva de campana de Gauss". No
+/// engine could fill a form for these. A changed one is not this one: "skewed" stays with the engine.
 fn curve_named(message: &str) -> Option<&'static str> {
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -838,10 +827,9 @@ fn curve_named(message: &str) -> Option<&'static str> {
     (has(&["sigmoid", "sigmoide"]) || (a_curve && has(&["logistic", "logistica"]))).then_some("y = 1/(1 + e^(-x))")
 }
 
-/// One formula named with no "y =": "the graph of 1/x", "la parábola de x al
-/// cuadrado". E2B and E4B filled forms the code could not read for "e^x" and
-/// nothing was drawn (robot, 2026-10-31). Only when it is the only maths in the
-/// message: "of sin(x) and cos(x)" is two, and left to the form.
+/// One formula named with no "y =": "the graph of 1/x", "la parábola de x al cuadrado". E2B and E4B filled forms the
+/// code could not read for "e^x" and nothing was drawn. Only when it is the only maths in the message: "of sin(x) and
+/// cos(x)" is two, and left to the form.
 fn formula_named(message: &str) -> Option<String> {
     if let Some(formula) = curve_named(message) {
         return Some(formula.to_string());
@@ -948,13 +936,11 @@ fn snapped(v: f64) -> f64 {
 }
 
 /// The card the screen draws, from the form the engine filled:
-/// {"type":"graph","title":…,"functions":["…"],"from":"…","to":"…"}.
-/// The range is the engine's only when the person named one ("between 0 and
-/// 2π"); otherwise code frames what matters, zeros, turning points and where
-/// the curves cross: E4B framed y = 2x - 3 and y = -x^2 + 4 on [-10, 0],
-/// which hid the top of the parabola and one crossing (2026-10-29).
-/// Functions that do not read are left out; None when none is left, or the
-/// range does not make sense, so no wrong graph is ever shown.
+/// {"type":"graph","title":…,"functions":["…"],"from":"…","to":"…"}. The range is the engine's only when the person
+/// named one ("between 0 and 2π"); otherwise code frames what matters, zeros, turning points and where the curves
+/// cross: E4B framed y = 2x - 3 and y = -x^2 + 4 on [-10, 0], which hid the top of the parabola and one crossing.
+/// Functions that do not read are left out; None when none is left, or the range does not make sense, so no wrong graph
+/// is ever shown.
 pub fn card_from_form(form: &Value, range_named: bool) -> Option<Value> {
     let title = form.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let bound = |key: &str| form.get(key).and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| n.to_string()))).and_then(|t| read_bound(&t));
@@ -975,8 +961,8 @@ pub fn card_from_form(form: &Value, range_named: bool) -> Option<Value> {
                 (expr, shown_formula(filled.trim()))
             }
         };
-        // The same function twice is one curve: E2B's form for "find the roots and the
-        // vertex" listed f(x) = x^2 - 5x + 6 twice (robot, 2026-11-04).
+        // The same function twice is one curve: E2B's form for "find the roots and the vertex" listed f(x) = x^2 - 5x +
+        // 6 twice.
         if exprs.iter().any(|seen: &Expr| [-2.3, 0.7, 1.9, 3.1].iter().all(|x| (seen.at(*x) - expr.at(*x)).abs() < 1e-9)) {
             continue;
         }
@@ -1018,13 +1004,13 @@ pub fn card_from_form(form: &Value, range_named: bool) -> Option<Value> {
             let pad = ((high - low) * 0.3).max(if has_poles { 4.0 } else { 2.0 });
             (from, to) = ((low - pad).floor(), (high + pad).ceil());
         } else if xs.is_empty() && exprs.iter().any(|e| [-10.0, 10.0].iter().any(|x| e.at(*x).abs() > 200.0)) {
-            // Nothing to frame it by, and it shoots off: y = 2^x on [-10, 10] was a flat
-            // line and a wall (robot, 2026-11-04). Near the origin its shape shows.
+            // Nothing to frame it by, and it shoots off: y = 2^x on [-10, 10] was a flat line and a wall. Near the
+            // origin its shape shows.
             (from, to) = (-4.0, 4.0);
         }
     }
-    // An engine's frame too wide to show anything, on a curve with nothing to
-    // frame it by: "-1000000" to "10000000" for e^x left no picture (2026-10-31).
+    // An engine's frame too wide to show anything, on a curve with nothing to frame it by: "-1000000" to "10000000" for
+    // e^x left no picture.
     if !range_named && to - from > 1000.0 {
         (from, to) = (-10.0, 10.0);
     }
@@ -1080,8 +1066,8 @@ pub fn card_from_form(form: &Value, range_named: bool) -> Option<Value> {
             }
         }
     }
-    // A straight line's y-intercept, the b of y = mx + b: "what does the slope mean in
-    // y = 3x - 2" marked only (0.67, 0) (robot, 2026-11-04).
+    // A straight line's y-intercept, the b of y = mx + b: "what does the slope mean in y = 3x - 2" marked only (0.67,
+    // 0).
     for &i in &kept {
         let f = |x: f64| exprs[i].at(x);
         let straight = [(-1.0, 0.0, 1.0), (0.0, 1.0, 2.0)].iter().all(|(a, b, c)| (f(*a) - 2.0 * f(*b) + f(*c)).abs() < 1e-9);
@@ -1090,8 +1076,8 @@ pub fn card_from_form(form: &Value, range_named: bool) -> Option<Value> {
             marks.push(json!({ "x": 0.0, "y": snapped(y), "label": format!("(0, {})", shown(y)) }));
         }
     }
-    // And its turning points, the vertex of a parabola: "cómo sacar el vértice de f(x) =
-    // x^2 - 6x + 5" got a graph with the roots marked and not the vertex (robot, 2026-11-04).
+    // And its turning points, the vertex of a parabola: "cómo sacar el vértice de f(x) = x^2 - 6x + 5" got a graph with
+    // the roots marked and not the vertex.
     for &i in &kept {
         let own: Vec<f64> = turns.iter().filter(|(f, _)| *f == i).map(|(_, x)| *x).collect();
         if own.len() <= 2 {
@@ -1099,9 +1085,9 @@ pub fn card_from_form(form: &Value, range_named: bool) -> Option<Value> {
             for x in own {
                 let (y, before, after) = (exprs[i].at(x), exprs[i].at(x - d), exprs[i].at(x + d));
                 if y.is_finite() && before.is_finite() && after.is_finite() && (before - y) * (after - y) > 0.0 {
-                    // Named, so the picture says which is which: Qwen's summary swapped the
-                    // maximum and the minimum of x^3 - 12x beside a graph that showed them
-                    // the right way round (robot, 2026-11-05). "max"/"min" read in both languages.
+                    // Named, so the picture says which is which: Qwen's summary swapped the maximum and the minimum of
+                    // x^3 - 12x beside a graph that showed them the right way round. "max"/"min" read in both
+                    // languages.
                     let kind = if before > y { "min" } else { "max" };
                     marks.push(json!({ "x": snapped(x), "y": snapped(y), "label": format!("{kind} ({}, {})", shown(x), shown(y)) }));
                 }
@@ -1121,8 +1107,7 @@ pub fn card_from_form(form: &Value, range_named: bool) -> Option<Value> {
             }
         }
     }
-    // One mark per point: y = x and y = x^2 both cross at (0, 0), and its
-    // label printed twice on top of itself (Qwen, 2026-10-29).
+    // One mark per point: y = x and y = x^2 both cross at (0, 0), and its label printed twice on top of itself.
     let mut seen: Vec<(f64, f64)> = Vec::new();
     marks.retain(|m| {
         let (x, y) = (m["x"].as_f64().unwrap_or(f64::NAN), m["y"].as_f64().unwrap_or(f64::NAN));
@@ -1332,8 +1317,8 @@ bound ::= "\"" [0-9pi.π-]{1,8} "\""
 /// are not enough ("the plot of the novel", "dibuja un perro"): it needs a
 /// function, a formula or a named curve too.
 pub fn asks_for_a_graph(message: &str) -> bool {
-    // Forces on a slope are arrows on a ramp, not y = mx + b: "draw the forces on a
-    // sledge sliding down a snowy slope" drew y = 2x + 1 (robot, 2026-11-07).
+    // Forces on a slope are arrows on a ramp, not y = mx + b: "draw the forces on a sledge sliding down a snowy slope"
+    // drew y = 2x + 1.
     if crate::forces::asked(message) && functions_in(message).is_empty() {
         return false;
     }
@@ -1439,12 +1424,10 @@ mod asked_tests {
     }
 }
 
-/// A reply that opens by saying it cannot draw, with the graph card right
-/// beside it: that sentence is no longer true, so it goes, and a "However,"
-/// that leaned on it with it. E2B opened "Como modelo de lenguaje, no puedo
-/// generar gráficos visuales directamente. Sin embargo, puedo describirte…"
-/// above the graph (2026-10-29). Only the first sentence, and only when it
-/// both says it cannot and names a picture.
+/// A reply that opens by saying it cannot draw, with the graph card right beside it: that sentence is no longer true,
+/// so it goes, and a "However," that leaned on it with it. E2B opened "Como modelo de lenguaje, no puedo generar
+/// gráficos visuales directamente. Sin embargo, puedo describirte…" above the graph. Only the first sentence, and only
+/// when it both says it cannot and names a picture.
 pub fn without_cant_draw_opening(reply: &str) -> Option<String> {
     let body = reply.trim_start();
     let lead = reply.len() - body.len();
@@ -1473,7 +1456,7 @@ pub fn without_cant_draw_opening(reply: &str) -> Option<String> {
 pub fn without_lean_opening(reply: &str) -> Option<String> {
     let body = reply.trim_start();
     let lead = reply.len() - body.len();
-    // Portuguese, French, Italian, German too: "No entanto, posso descrever..." above the animal cell (m93 Cube 2B, 10 Dec).
+    // Portuguese, French, Italian, German too: "No entanto, posso descrever..." above the animal cell.
     let rest = ["However, ", "However ", "Sin embargo, ", "Sin embargo ", "But ", "Pero ", "No obstant això, ", "No obstant, ", "Tanmateix, ", "That said, ", "Dicho esto, ",
         "No entanto, ", "Contudo, ", "Porém, ", "Cependant, ", "Toutefois, ", "Tuttavia, ", "Comunque, ", "Allerdings ", "Jedoch ", "Dennoch "]
         .iter()
@@ -1483,10 +1466,9 @@ pub fn without_lean_opening(reply: &str) -> Option<String> {
     Some(format!("{}{}{}", &reply[..lead], first.to_uppercase(), chars.as_str()))
 }
 
-/// A sentence offering to describe a picture, beside the drawing itself: "If you need a
-/// visual representation, I can describe the key features of each stage" under the
-/// mitosis flowchart; "I can describe the carbon cycle to you in detail, which you can
-/// use to create your diagram" over the carbon cycle (robot, 2026-11-04).
+/// A sentence offering to describe a picture, beside the drawing itself: "If you need a visual representation, I can
+/// describe the key features of each stage" under the mitosis flowchart; "I can describe the carbon cycle to you in
+/// detail, which you can use to create your diagram" over the carbon cycle.
 pub fn without_visual_offer(reply: &str) -> Option<String> {
     let picture = |l: &str| ["visual", "diagram", "drawing", "dibujo", "dibujar", "draw", "esquema", "illustrat", "ilustra", "representation", "representaci", "gráfic", "grafic", "graph", "sketch", "boceto", "dibuix", "image", "imagen", "imatge", "imagem"].iter().any(|w| l.contains(w));
     let offer = |s: &str| {
@@ -1512,7 +1494,7 @@ pub fn without_visual_offer(reply: &str) -> Option<String> {
     // el eje Y como Precio…", with the graph itself right beside it (robot r068).
     let imagined = |line: &str| {
         let l = line.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-        // A short bold label first: "**Para dibujar:** Imagina un tubo largo" (n-m95-2B N11, 10 Dec).
+        // A short bold label first: "**Para dibujar:** Imagina un tubo largo".
         let l = match l.split_once(":**") {
             Some((label, rest)) if label.chars().count() <= 30 => rest.trim_start().to_string(),
             _ => l,
@@ -1561,8 +1543,8 @@ pub fn without_visual_offer(reply: &str) -> Option<String> {
     Some(text.trim_end().trim_start_matches(['\n', '\r']).to_string())
 }
 
-/// A line's sentences, not broken at "e.g." or "i.e.": "If you would like me to write code (e.g., in Python...) to generate
-/// a diagram, please let me know" was read as two halves and neither looked like an offer (m93 Cube 2B, 10 Dec).
+/// A line's sentences, not broken at "e.g." or "i.e.": "If you would like me to write code (e.g., in Python...) to
+/// generate a diagram, please let me know" was read as two halves and neither looked like an offer.
 fn sentences_of(line: &str) -> Vec<&str> {
     let lower = line.to_ascii_lowercase();
     let at = |s: usize, pat: &str| lower.get(s..s + pat.len()) == Some(pat);
@@ -1609,15 +1591,14 @@ pub fn without_cant_draw_sentence(reply: &str) -> Option<String> {
     }
 }
 
-/// A sentence anywhere that says it cannot draw, with the drawing right below it:
-/// "Since I cannot draw an image, this description serves as the sketch." came
-/// near the end of E2B's cubic, above its graph (robot, 2026-11-05). It needs a
-/// picture word, so "we cannot draw conclusions" stays.
+/// A sentence anywhere that says it cannot draw, with the drawing right below it: "Since I cannot draw an image, this
+/// description serves as the sketch." came near the end of E2B's cubic, above its graph. It needs a picture word, so
+/// "we cannot draw conclusions" stays.
 const CANNOT_DRAW: &[&str] = &[
     "cannot", "can't", "can not", "unable to", "i'm unable", "i am unable", "no puedo", "no es posible", "only generate text", "only produce text", "text-based",
     "solo puedo generar texto", "sólo puedo generar texto", "només puc", "no puc", "je ne peux pas", "je ne peux", "ne peut pas", "não posso", "non posso",
     "only text", "solo texto", "sólo texto", "i can only", "solo puedo", "sólo puedo", "don't have the ability to", "do not have the ability to",
-    // "Als Textmodell kann ich keine Bilder zeichnen" above the plant cell (m93 Cube 2B, 10 Dec).
+    // "Als Textmodell kann ich keine Bilder zeichnen" above the plant cell.
     "kann ich keine", "kann keine", "kann ich nicht", "não consigo", "non riesco", "non sono in grado", "je ne suis pas en mesure", "pas en mesure", "no soc capaç", "no sóc capaç",
     "ik kan geen", "kan geen",
 ];
@@ -1680,13 +1661,10 @@ pub fn without_cant_draw_anywhere(reply: &str) -> Option<String> {
     Some(text.trim_end().to_string())
 }
 
-/// A drawing made of text characters, with the real one right beside it:
-/// Llama 3.2 drew a series circuit and a plant cell as boxes of "+---+" and
-/// "| Lamp 1 |", which showed as broken table lines (robot, 2026-10-30).
-/// Three or more lines in a row that are box edges, box rows or arrows go,
-/// with a code fence around them. A Markdown table (it has a "|---|" row)
-/// stays.
-/// Code that plots the figure the app has just drawn, when the message asked for no code (enemy set E04, m81 Qwen).
+/// A drawing made of text characters, with the real one right beside it: Llama 3.2 drew a series circuit and a plant
+/// cell as boxes of "+---+" and "| Lamp 1 |", which showed as broken table lines. Three or more lines in a row that are
+/// box edges, box rows or arrows go, with a code fence around them. A Markdown table (it has a "|---|" row) stays. Code
+/// that plots the figure the app has just drawn, when the message asked for no code.
 pub fn without_plot_code(reply: &str, message: &str) -> Option<String> {
     let asked = format!(" {} ", crate::routing::normalize(message));
     const CODE: &[&str] = &[" code ", " codigo ", " codi ", " python ", " matplotlib ", " script ", " programa ", " program ", " r ", " excel ", " formula "];
@@ -1733,9 +1711,8 @@ pub fn without_text_drawing(reply: &str) -> Option<String> {
     without_drawn_lines(fenced.as_deref().unwrap_or(reply)).or(fenced)
 }
 
-/// A diagram the engine wrote as code or as text in a fence, with the real one beside
-/// it: Qwen's mermaid ("graph TD", "style C fill:#9f9") and "[PUPA] | v [IMAGO]" sat
-/// above the flowchart (robot, 2026-11-03). Other code in a fence stays.
+/// A diagram the engine wrote as code or as text in a fence, with the real one beside it: Qwen's mermaid ("graph TD",
+/// "style C fill:#9f9") and "[PUPA] | v [IMAGO]" sat above the flowchart. Other code in a fence stays.
 fn without_fenced_diagram(reply: &str) -> Option<String> {
     const LANGS: &[&str] = &["mermaid", "graphviz", "dot", "plantuml", "flowchart"];
     const STARTS: &[&str] = &["graph ", "graph\t", "flowchart ", "sequencediagram", "classdiagram", "statediagram", "digraph", "gantt", "mindmap"];
@@ -1771,8 +1748,8 @@ fn without_fenced_diagram(reply: &str) -> Option<String> {
         let body: Vec<&str> = lines[i + 1..body_end].iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
         let first = body.first().map(|l| l.to_lowercase()).unwrap_or_default();
         let plain = lang.is_empty() || lang == "text" || lang == "plaintext";
-        // Most of its lines drawn, not all: Qwen's tides box mixed boxes with words and was
-        // left beside the real figure (robot, 13 Nov).
+        // Most of its lines drawn, not all: Qwen's tides box mixed boxes with words and was left beside the real
+        // figure.
         let drawn = body.iter().filter(|l| boxy(l)).count();
         // Letters standing alone ("N        N") are part of a drawing too.
         let sparse = |l: &str| l.split_whitespace().all(|w| w.chars().count() <= 2);
@@ -1942,7 +1919,7 @@ console.log(b);
         assert!(super::without_text_drawing(code).is_none(), "real code stays");
     }
 
-    /// A steep street is no line to graph; the slope of a line still is (robot, 13 Nov).
+    /// A steep street is no line to graph; the slope of a line still is.
     #[test]
     fn everyday_slope_is_no_function() {
         assert!(super::function_to_show("mi calle tiene tanta pendiente que el coche patina cuando hiela, que neumaticos me compro?", "").is_none());
@@ -2214,7 +2191,7 @@ console.log(b);
 
     #[test]
     fn a_drawing_in_text_characters_goes_and_a_table_stays() {
-        // Llama 3.2's series circuit (robot, 2026-10-30).
+        // Llama 3.2's series circuit.
         let reply = "Here is a series circuit with a battery and two lamps:\n\n+---------------+\n| Battery (12V) |\n+---------------+\n|\n|\nv\n+---------------+\n| Lamp 1 (10W) |\n+---------------+\n\nThe current is the same everywhere.\n\n| Part | Role |\n|---|---|\n| Battery | pushes |\n| Lamp | lights |";
         let kept = without_text_drawing(reply).unwrap();
         assert_eq!(
@@ -2241,7 +2218,7 @@ console.log(b);
         assert_eq!(with_example_numbers("x^2 + 1"), None);
     }
 
-    /// The two graphs E2B drew nothing for (robot, 2026-10-29).
+    /// The two graphs E2B drew nothing for.
     #[test]
     fn the_functions_a_person_typed_are_read_from_the_message() {
         assert_eq!(functions_in("graph y = x^2 - 4x + 3 and show where it crosses the x axis"), ["y = x^2 - 4x + 3"]);
@@ -2360,9 +2337,8 @@ The vertex is (1, 2).").is_none());
 
     #[test]
     fn code_frames_what_matters_unless_the_range_was_named() {
-        // E4B's form for "y = 2x - 3 and y = -x^2 + 4" framed [-10, 0]
-        // (2026-10-29): the parabola's top, the crossing at 2 and the meeting
-        // at x = 1 were off the graph.
+        // E4B's form for "y = 2x - 3 and y = -x^2 + 4" framed [-10, 0]: the parabola's top, the crossing at 2 and the
+        // meeting at x = 1 were off the graph.
         let form = json!({"title":"","functions":["2x - 3","y = -x^2 + 4"],"from":"-10","to":"0"});
         let card = card_from_form(&form, false).unwrap();
         let (from, to) = (card["x"][0].as_f64().unwrap(), card["x"][1].as_f64().unwrap());

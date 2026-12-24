@@ -283,12 +283,10 @@ fn measure(
     model: &llama_cpp_2::model::LlamaModel,
 ) -> Option<Sample> {
     let ctx_size = result.context_size;
-    // Fixed benchmark prompt, deterministic, and long enough to time reading.
-    // It was the question alone, ~10 tokens: the first pass's fixed start-up
-    // cost swamped it, and friends' logs (2026-10-01) filed "reads 2 tok/s"
-    // for a graphics card that reads ~2,000, and E2B measured 14-16 tok/s on
-    // the laptop where it reads a real 1,300-token chat prompt at 35. That
-    // number sets how much conversation the app believes it can afford to read.
+    // Fixed benchmark prompt, deterministic, and long enough to time reading. It was the question alone, ~10 tokens:
+    // the first pass's fixed start-up cost swamped it, and friends' logs filed "reads 2 tok/s" for a graphics card that
+    // reads ~2,000, and E2B measured 14-16 tok/s on the laptop where it reads a real 1,300-token chat prompt at 35.
+    // That number sets how much conversation the app believes it can afford to read.
     let prompt = format!("{}\n{BENCH_QUESTION}", BENCH_PASSAGE.repeat(16));
     let prompt = prompt.as_str();
 
@@ -305,10 +303,9 @@ fn measure(
     result.tokenize_ms = Some(tok_start.elapsed().as_millis() as u64);
     result.prefill_tokens = Some(tokens.len());
 
-    // The context chat itself makes: the same threads, cache type and batch.
-    // llama.cpp's defaults timed a different engine setup — on the laptop E2B
-    // wrote at ~6 tok/s here and ~14 in chat (2026-10-04) — and the processor
-    // side of the card-or-processor comparison was handicapped the same way.
+    // The context chat itself makes: the same threads, cache type and batch. llama.cpp's defaults timed a different
+    // engine setup — on the laptop E2B wrote at ~6 tok/s here and ~14 in chat — and the processor side of the
+    // card-or-processor comparison was handicapped the same way.
     let bench_ctx_size = ctx_size.min(4096);
     let mut ctx = match crate::inference::new_side_context(backend, model, bench_ctx_size) {
         Ok((c, _)) => c,
@@ -411,11 +408,9 @@ fn measure(
 
 // ── Card or processor ──────────────────────────────────────────────────────
 //
-// Whether offloading to the graphics chip helps cannot be read off the
-// specification: on an Intel Core Ultra 5 125U (2026-09-20) the small engine
-// wrote faster on the processor and the larger one gained from the chip. So
-// measure, once a day, and let the machine in front of us decide. Two ways
-// that went wrong (2026-10-19):
+// Whether offloading to the graphics chip helps cannot be read off the specification: on an Intel Core Ultra 5 125U the
+// small engine wrote faster on the processor and the larger one gained from the chip. So measure, once a day, and let
+// the machine in front of us decide. Two ways that went wrong:
 //
 // - One number, no margin. Only writing was compared, and whichever side was
 //   a hair quicker won. On the laptop the processor measured 13.5-16.4 tok/s
@@ -744,11 +739,9 @@ pub fn engine_held_back_for_testing() -> bool {
     cfg!(debug_assertions) && std::env::var("GREENCUBE_NO_PRELOAD").is_ok_and(|value| value == "1")
 }
 
-/// None in the last 24 hours, or the last one was made by another version of
-/// the app: a new version can change the speed (0.1.42 put engines on the
-/// graphics card), and the old number would stand for a day. A friend's log
-/// (2026-10-01) showed 0.1.42 skipping its check because a pre-August build
-/// had measured on the processor that morning.
+/// None in the last 24 hours, or the last one was made by another version of the app: a new version can change the
+/// speed (0.1.42 put engines on the graphics card), and the old number would stand for a day. A friend's log showed
+/// 0.1.42 skipping its check because a pre-August build had measured on the processor that morning.
 fn is_due(last: Option<&BenchmarkResult>, now: u64) -> bool {
     match last {
         None => true,
@@ -891,10 +884,9 @@ mod tests {
         assert_eq!(verdict_for_bench((120.0, 5.5), (15.0, 6.0)), Some("graphics card"));
     }
 
-    /// The laptop, E2B (2026-10-19). In the app the card is quicker: reads 199
-    /// and writes 15.2 tok/s, the processor 166 and 13.6. The daily test's
-    /// worst round for the card (reads ~300, writes 13.9, against the
-    /// processor's ~219 and 16.1) used to hand the day to the processor.
+    /// The laptop, E2B. In the app the card is quicker: reads 199 and writes 15.2 tok/s, the processor 166 and 13.6.
+    /// The daily test's worst round for the card (reads ~300, writes 13.9, against the processor's ~219 and 16.1) used
+    /// to hand the day to the processor.
     #[test]
     fn the_processor_has_to_be_clearly_quicker_to_leave_the_card() {
         let in_the_app = (typical_message_secs(199.0, 15.2).unwrap(), typical_message_secs(166.0, 13.6).unwrap());
