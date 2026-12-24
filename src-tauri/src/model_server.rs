@@ -489,12 +489,10 @@ struct Sent {
     calls: Vec<(String, bool, String)>,
 }
 
-/// Where the next request of this conversation will part from `prompt`: the end of
-/// its messages, before the opening the template adds for the reply. An agent's next
-/// request repeats every message, then adds the reply and the tool's result, so a
-/// checkpoint here leaves it only those to read. Engines that cannot rewind (Qwen3.5,
-/// any hybrid) depend on it: without it every second request read the whole prompt
-/// again, ~10,700 tokens and about 160 s on the laptop (night of 17 Dec).
+/// Where the next request of this conversation will part from `prompt`: the end of its messages, before the opening the
+/// template adds for the reply. An agent's next request repeats every message, then adds the reply and the tool's
+/// result, so a checkpoint here leaves it only those to read. Engines that cannot rewind (Qwen3.5, any hybrid) depend
+/// on it: without it every second request read the whole prompt again, ~10,700 tokens and about 160 s on the laptop.
 fn next_request_parts_at<'a>(prompt: &'a str, generation_prompt: &str) -> Option<&'a str> {
     if generation_prompt.is_empty() {
         return None;

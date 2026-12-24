@@ -12,17 +12,15 @@ const SEARCH_TIMEOUT_SECS: u64 = 3;
 const MAX_PAGE_TEXT_CHARS: usize = 8_000;
 const MAX_LINKS: usize = 24;
 const MAX_LABEL_CHARS: usize = 120;
-// Modern news pages are mostly script: CNN's technology page was 4.6 MB and
-// was refused outright at the old 2 MB limit, so its articles were never read
-// (2026-09-28). Pages are now read up to this much, and a bigger one is cut
-// here rather than refused; the text sits between the scripts.
+// Modern news pages are mostly script: CNN's technology page was 4.6 MB and was refused outright at the old 2 MB limit,
+// so its articles were never read. Pages are now read up to this much, and a bigger one is cut here rather than
+// refused; the text sits between the scripts.
 const MAX_PAGE_BODY_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SEARCH_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
-/// How GreenCube names itself to public data services (Wikipedia, Wikidata,
-/// Open-Meteo...): the app, a site and a contact, as Wikimedia's rules ask.
-/// Nothing about the person. Unnamed callers are throttled far sooner:
-/// "GreenCube/1.0" got Wikipedia's "429 Too Many Requests" (2026-10-04).
+/// How GreenCube names itself to public data services (Wikipedia, Wikidata, Open-Meteo...): the app, a site and a
+/// contact, as Wikimedia's rules ask. Nothing about the person. Unnamed callers are throttled far sooner:
+/// "GreenCube/1.0" got Wikipedia's "429 Too Many Requests".
 pub const USER_AGENT_APP: &str =
     concat!("GreenCube/", env!("CARGO_PKG_VERSION"), " (https://greencube.app; support@greencube.app)");
 
@@ -652,8 +650,8 @@ mod tests {
         assert_eq!(super::decode_page(title.as_bytes(), Some("text/html; charset=iso-8859-1")), title, "valid UTF-8 stays UTF-8");
     }
 
-    /// Real links from a Bing results page (2026-09-19). Each must come back as
-    /// the page itself, not as a bing.com redirect nothing can read.
+    /// Real links from a Bing results page. Each must come back as the page itself, not as a bing.com redirect nothing
+    /// can read.
     #[test]
     fn bing_click_tracking_links_resolve_to_the_real_page() {
         let base = reqwest::Url::parse("https://www.bing.com/search?q=starship").unwrap();

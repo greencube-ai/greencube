@@ -1,8 +1,7 @@
-//! Small tools the app makes itself: a calculator has one right shape, so no engine
-//! writes it. E2B took 124 s over a calculator with its 1 key among the operators, and
-//! 5 of 8 tools asked for came back as text or code on every engine (robot, 2026-11-02).
-//! Asked for by name in the chat, these open at once and work on any engine. A tool
-//! with a job of its own ("mortgage calculator") stays with the engine.
+//! Small tools the app makes itself: a calculator has one right shape, so no engine writes it. E2B took 124 s over a
+//! calculator with its 1 key among the operators, and 5 of 8 tools asked for came back as text or code on every engine.
+//! Asked for by name in the chat, these open at once and work on any engine. A tool with a job of its own ("mortgage
+//! calculator") stays with the engine.
 
 const STYLE: &str = r#"*{box-sizing:border-box}
 html,body{margin:0;min-height:100%}

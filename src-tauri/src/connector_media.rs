@@ -29,26 +29,22 @@ impl Connector for Media {
     fn actions(&self) -> Vec<ActionSpec> {
         let spec = |id: &str, title: &str, asks: Asks, fields: Vec<Field>| ActionSpec { id: id.into(), connector: "media".into(), title: title.into(), asks, fields, risk: Risk::Change };
         let what = vec![Field { name: "what".into(), kind: FieldKind::Text, required: false }];
-        // Spanish "pon" / Catalan "posa" also put tables, examples and slides in order: they ask for music only with
-        // a sign of it ("algo de", "la de", a style); English "play" opening a message is enough
-        // unless a game or sport follows (fresh helper set, 18 Nov).
-        // "Play devil's advocate against my essay's thesis" opened Spotify (set g, m40c, 25 Nov).
+        // Spanish "pon" / Catalan "posa" also put tables, examples and slides in order: they ask for music only with a
+        // sign of it ("algo de", "la de", a style); English "play" opening a message is enough unless a game or sport
+        // follows (fresh helper set, 18 Nov). "Play devil's advocate against my essay's thesis" opened Spotify.
         let games = list(&["devil s advocate", "devils advocate", "abogado del diablo", "advocat del diable", "play along", "the part of", "el papel de", "dumb", "the victim", "hard to get", "fair",
             "football", "futbol", "fortnite", "minecraft", "roblox", "game", "games", "juego", "joc", "chess", "ajedrez", "basketball", "baloncesto", "tennis", "tenis", "cards", "cartas", "partido", "match", "video", "role", "ejemplo", "exemple", "example", "la mesa", "atencion",
-            // An order or a place in a card: "pon la de causas primero" with a deck on screen opened
-            // Spotify (Breaker R9-04, 20 Nov).
+            // An order or a place in a card: "pon la de causas primero" with a deck on screen opened Spotify.
             "primero", "primera", "primer", "al principio", "al final", "first", "diapo", "diapos", "diapositiva", "slide", "pregunta", "tarjeta", "flashcard",
-            // "ponme a prueba con lo de mitosis, 10 preguntas tipo test" opened Spotify (set j, m51, 30 Nov).
+            // "ponme a prueba con lo de mitosis, 10 preguntas tipo test" opened Spotify.
             "prueba", "a prueba", "preguntas", "test", "quiz", "examen", "examina", "examiname", "repaso", "deberes", "homework",
-            // Their folders and files: "posa les fotos i la música de Descàrregues en carpetes" opened
-            // Spotify, and "pon el song.mp3 que tengo en descargas" searched Spotify for it (fresh sets,
-            // 23 Nov).
+            // Their folders and files: "posa les fotos i la música de Descàrregues en carpetes" opened Spotify, and
+            // "pon el song.mp3 que tengo en descargas" searched Spotify for it.
             "carpeta", "carpetas", "carpetes", "folder", "folders", "descargas", "descarregues", "downloads", "escritorio", "escriptori", "desktop", "documentos", "documents",
             "archivo", "archivos", "fitxer", "fitxers", "file", "files", "mp3", "fotos", "photos",
-            // "play that song I downloaded" searched Spotify for "that downloaded" (fresh set c, m35).
+            // "play that song I downloaded" searched Spotify for "that downloaded".
             "downloaded", "i downloaded", "descargue", "descargué", "me baje", "me bajé", "que baje", "vaig baixar", "baixada",
-            // Adding a line to a draft: "pon también lo de navidad, llego el 23" under a reply card
-            // opened Spotify (set h H111, m43 and m45, 27 Nov).
+            // Adding a line to a draft: "pon también lo de navidad, llego el 23" under a reply card opened Spotify.
             "tambien", "tambe", "pon que", "posa que", "ponle", "posa-li", "posali", "añade", "anade", "afegeix", "llego", "arribo", "en el correo", "en el mensaje", "al correo", "al mensaje"]);
         let play = Asks {
             verbs: list(PLAY_VERBS),
@@ -64,8 +60,8 @@ impl Connector for Media {
         let mut actions = vec![
             spec("media.play", "Play music", play, what),
             spec("media.pause", "Pause", Asks { verbs: list(&["pause", "pausa", "stop", "atura", "quita", "calla"]), things: list(MUSIC), alone: list(&["pause it", "pausalo", "pausala", "para la musica", "para la cancion"]), short: list(&["pause", "pausa", "pausalo", "pausala", "stop", "atura"]), not_with: not_time.clone(), hints: list(&["mute", "silencio", "silence", "shh", "puase", "pasue", "hold on"]), ..Default::default() }, vec![]),
-            // Jumping inside a song, which a media key can't do: said so, nothing pressed. "skip to the
-            // guitar solo" pressed Next and said "Next song." (fresh set d, m36, 24 Nov).
+            // Jumping inside a song, which a media key can't do: said so, nothing pressed. "skip to the guitar solo"
+            // pressed Next and said "Next song.".
             spec("media.seek", "Jump inside a song", Asks {
                 alone: list(&[
                     "skip to the", "jump to the", "go to the solo", "go to the chorus", "fast forward", "skip ahead", "rewind", "salta al", "salta a la", "ves al", "ve al", "adelanta la",
@@ -168,7 +164,7 @@ pub fn what_to_play(message: &str) -> String {
         "la", "el", "de", "del", "en", "in", "by", "song", "songs", "music", "track", "cancion", "canciones", "musica", "canco", "tema", "spotify", "please", "pls", "porfa", "can", "you", "could", "me", "my",
         "i", "want", "quiero", "vull", "puedes", "pots", "now", "ahora", "ara", "please", "bro", "tio", "plis", "m", "paly", "plya", "u", "need", "open", "spotfy", "and", "pa", "motivarme", "lo", "los", "las", "gang",
         "spoti", "it", "this", "that", "eso", "esto",
-        // "posa'm alguna cosa de Txarango" searched for "cosa Txarango" (set j, m52, 30 Nov).
+        // "posa'm alguna cosa de Txarango" searched for "cosa Txarango".
         "cosa", "fica", "algun", "algo", "something", "anything", "res",
     ];
     let mut words: Vec<String> = crate::routing::normalize(message).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();

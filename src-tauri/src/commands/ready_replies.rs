@@ -81,10 +81,9 @@ impl Turn<'_> {
         self.bookings_on_a_day().or_else(|| self.whatsapp_card()).or_else(|| crate::agent_core::act_in_code(self.prompt))
     }
 
-    /// "next" under a quiz or flashcards is the next question, not the next song: it pressed the
-    /// media key and said "Next song." (fresh set, m32 and m33, 23 Nov).
-    /// And "ok next" in a chat of answers with no music asked in it is the next part (enemy set, m70, 6 Dec: four
-    /// "Next song." in study chats).
+    /// "next" under a quiz or flashcards is the next question, not the next song: it pressed the media key and said
+    /// "Next song.". And "ok next" in a chat of answers with no music asked in it is the next part (enemy set, m70, 6
+    /// Dec: four "Next song." in study chats).
     fn next_under_a_card(&self) -> bool {
         bare_next(self.prompt)
             && self.conversation_id.is_some()
@@ -138,7 +137,7 @@ impl Turn<'_> {
         if let Some(folder) = folder_tidy::open_folder_asked(prompt, home) {
             return Some(self.opened("files.open_folder", "opened the folder", &folder));
         }
-        // "abre el contrato del piso": that file opens. It was summarised instead (set j, Qwen, m55, 30 Nov).
+        // "abre el contrato del piso": that file opens. It was summarised instead.
         if let Some(file) = files_agent::open_named_asked(prompt, home) {
             return Some(self.opened("files.open", "opened the file named,", &file));
         }
@@ -238,7 +237,7 @@ impl Turn<'_> {
     fn bookings_on_a_day(&self) -> Option<Done> {
         let (prompt, today) = (self.prompt, local_now().date());
         let day = connector_booking::schedule_asked(prompt, today).or_else(|| {
-            // "¿y el miércoles?" after "¿Tengo algún plan el sábado?" lost the question (fresh set f).
+            // "¿y el miércoles?" after "¿Tengo algún plan el sábado?" lost the question.
             let last = self.last_answer()?;
             let after_bookings = connector_booking::is_bookings_list(last)
                 || ["Nothing booked on ", "No tienes nada reservado", "No tens res reservat"].iter().any(|h| last.trim_start().starts_with(h));
@@ -252,9 +251,8 @@ impl Turn<'_> {
             "bookings.upcoming".to_string(),
             listed.map(|text| match day {
                 None => text,
-                // A day already gone: the services list what is coming, so "nothing" would be a guess.
-                // "What did I have booked yesterday?" got the next ones, then "yes, yesterday's was
-                // Calendly" (fresh set d, m36, 24 Nov).
+                // A day already gone: the services list what is coming, so "nothing" would be a guess. "What did I have
+                // booked yesterday?" got the next ones, then "yes, yesterday's was Calendly".
                 Some(d) if d < today => say(
                     "I can only see bookings from today on in Cal.com and Calendly, not past ones. Past bookings are in each service's own page.",
                     "Solo veo las reservas de hoy en adelante en Cal.com y Calendly, no las pasadas. Las pasadas están en la página de cada servicio.",
@@ -312,7 +310,7 @@ impl Turn<'_> {
         format!("{said}{mail_note}")
     }
 
-    /// A WhatsApp message: the card first, with Send on it (Hector, 23 Nov). Nothing opens before.
+    /// A WhatsApp message: the card first, with Send on it. Nothing opens before.
     fn whatsapp_card(&self) -> Option<Done> {
         let with_file = files_agent::whatsapp_with_file(self.prompt, &self.home);
         if with_file.is_some() {
@@ -327,8 +325,8 @@ impl Turn<'_> {
     fn sources_again(&self) -> Option<String> {
         let (mut answers, mut questions) = (self.said_by("assistant"), self.said_by("user"));
         let (answer, question) = (answers.next()?, questions.next().unwrap_or_default());
-        // The last answer was the one before in another language ("i en castella?"): its
-        // sources are that one's. "d'on ho has tret?" got "no source" (Breaker R9-11, 20 Nov).
+        // The last answer was the one before in another language ("i en castella?"): its sources are that one's. "d'on
+        // ho has tret?" got "no source".
         let (answer, question) = match (answers.next(), questions.next()) {
             (Some(before), Some(asked_before)) if only_asks_another_language(question) && !answer.contains("Sources: ") => (before, asked_before),
             _ => (answer, question),
@@ -376,16 +374,15 @@ impl Turn<'_> {
     /// "what am I paying for every month", "cancel my netflix": answered in code, no engine.
     fn subscriptions(&self) -> Option<String> {
         let prompt = self.prompt;
-        // "cuánto me cobra fibrasur este mes y qué día?": FibraSur writes to the inbox and is no
-        // subscription the app knows; the list of subscriptions came back without it (m46 check set
-        // C18, both engines). Their email answers instead.
+        // "cuánto me cobra fibrasur este mes y qué día?": FibraSur writes to the inbox and is no subscription the app
+        // knows; the list of subscriptions came back without it. Their email answers instead.
         let ask = subscriptions::asked(prompt)
             .filter(|ask| {
                 !(matches!(ask, subscriptions::Ask::List)
                     && !subscriptions::names_a_paid_service(prompt)
                     && (!mail_agent::senders_named(prompt, &inbox_senders(self.state, prompt)).is_empty()
-                        // "¿cuánto me he gastado este mes y en qué se me va más el dinero?" got "I read receipts from your
-                        // email" with the budget CSV on the PC (hater set, m53, 30 Nov): their files answer it.
+                        // "¿cuánto me he gastado este mes y en qué se me va más el dinero?" got "I read receipts from
+                        // your email" with the budget CSV on the PC: their files answer it.
                         || !files_agent::own_life(&self.home, prompt).is_empty()))
             })
             .or_else(|| {
@@ -397,10 +394,9 @@ impl Turn<'_> {
                     .or_else(|| subscriptions::pronoun_cancel(prompt, self.question_before(prompt).unwrap_or(""), last))
             })?;
         emit_chat_activity(self.app, "planning", "Reading your receipts");
-        // "qué estoy pagando cada mes" read as English (robot, 21 Nov): Spanish by its
-        // accents and words too.
-        // A short follow-up ("y netflix?") shows no language: the chat's last question does
-        // (it came back in English in a Spanish chat, fresh set c, m35, 23 Nov).
+        // "qué estoy pagando cada mes" read as English: Spanish by its accents and words too. A short follow-up ("y
+        // netflix?") shows no language: the chat's last question does (it came back in English in a Spanish chat, fresh
+        // set c, m35, 23 Nov).
         let typed = self.typed;
         let before = self.question_before(typed).unwrap_or_default();
         let lang = es_or_ca(crate::app_lang::of(typed), typed)
@@ -475,11 +471,11 @@ impl Turn<'_> {
         when(app_howto::asks_about_own_files_too(self.typed), || app_howto::files_never_touched(self.last_answer()?, self.lang()))
     }
 
-    /// "resúmeme mi archivo 'Informe laboratorio química 2.docx'" with no such file: said plainly (hater X025, m57).
+    /// "resúmeme mi archivo 'Informe laboratorio química 2.docx'" with no such file: said plainly.
     fn no_such_file(&self) -> Option<String> {
         let name = files_agent::missing_quoted_file(self.typed, &self.home)?;
         log_activity("files", format!("the file named in quotes is not there: {name}"));
-        // Outside the quotes: "resúmeme mi archivo '...'" was answered in English (X025, m58).
+        // Outside the quotes: "resúmeme mi archivo '...'" was answered in English.
         let outside = self.typed.replace(&name, " ");
         let lang = match reply_lang_of(&outside) {
             Lang::En if has_spanish_letters(&outside) => Lang::Es,
@@ -489,8 +485,7 @@ impl Turn<'_> {
     }
 
     /// "k", "ok", "lol", "gracias" after an answer that asked nothing: a short line from the app. Qwen echoed "k" back
-    /// and others wrote a feature list (hater set X076, X068, Qwen, m57, 1 Dec). After a question, "ok" may be a yes:
-    /// that stays the engine's.
+    /// and others wrote a feature list. After a question, "ok" may be a yes: that stays the engine's.
     fn short_thanks(&self) -> Option<String> {
         let kind = ack_kind(self.typed)?;
         // A new chat asked nothing: "k" as the first message was echoed back (X076 on m58, every robot item is a new chat).
@@ -510,10 +505,10 @@ impl Turn<'_> {
         }
         let artifacts = self.cards()?;
         self.stored.as_ref()?;
-        // The card two or three replies back too: "put the original back" came after two questions about the CV (enemy set, m73, 6 Dec).
+        // The card two or three replies back too: "put the original back" came after two questions about the CV.
         let last = self.said_by("assistant").take(3).collect::<Vec<_>>().join("\n");
         let reply = undo_reply(&artifacts, &last, self.typed, of_chat(self.typed, &self.last_questions()))?;
-        // One version only, and the chat went on past the card: "go back to the one before" is the answer before (E06 T4, m78).
+        // One version only, and the chat went on past the card: "go back to the one before" is the answer before.
         if !self.last_answer().is_some_and(contains_artifact_block) && !contains_artifact_block(&reply) {
             return None;
         }
@@ -565,8 +560,8 @@ impl Turn<'_> {
         Some(said.join("\n\n"))
     }
 
-    /// "why are you showing me my files??" with none shown: the engine said it cannot see files at all, which is false
-    /// (E17, m86 Qwen). The app says what happened and when it looks at files.
+    /// "why are you showing me my files??" with none shown: the engine said it cannot see files at all, which is false.
+    /// The app says what happened and when it looks at files.
     fn why_files_are_shown(&self) -> Option<String> {
         if !asks_why_files_are_shown(self.typed) {
             return None;
@@ -587,7 +582,7 @@ impl Turn<'_> {
             return Some(steps);
         }
         // "search online" / "it is on" while the switch is off: the app knows, so the app says it. "it is on" got a
-        // description of Excel files in Downloads (Hector, 0.1.52, 4 Dec).
+        // description of Excel files in Downloads.
         if !online_mode_enabled() {
             if let Some(said) = online_is_off_reply(self.typed, self.lang()) {
                 log_activity("chat", "asked for the web with Online off: said where the switch is".to_string());

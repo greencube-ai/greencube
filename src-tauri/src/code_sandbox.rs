@@ -1423,9 +1423,8 @@ fn cleanup_stale_snapshots_in(
         .map_err(|error| format!("Could not inspect stale coding snapshots: {error}"))?;
     let mut candidates = Vec::new();
     let mut report = SnapshotCleanupReport::default();
-    // Only our own folders count toward the limit: the temp folder is shared
-    // with every program, and counting all of it (5,635 entries on the laptop)
-    // stopped the scan before it reached ours, every start (2026-10-18).
+    // Only our own folders count toward the limit: the temp folder is shared with every program, and counting all of it
+    // (5,635 entries on the laptop) stopped the scan before it reached ours, every start.
     let mut examined = 0usize;
     for entry in entries {
         let entry =
@@ -3429,10 +3428,9 @@ mod tests {
         std::fs::remove_dir_all(base).expect("remove snapshot cleanup root");
     }
 
-    /// The temp folder is shared with every other program: on the laptop it
-    /// held 5,635 entries, the scan stopped at the first 4,096 of them every
-    /// start, and snapshots past that point were never removed (2026-10-18).
-    /// Only snapshot folders count toward the limit.
+    /// The temp folder is shared with every other program: on the laptop it held 5,635 entries, the scan stopped at the
+    /// first 4,096 of them every start, and snapshots past that point were never removed. Only snapshot folders count
+    /// toward the limit.
     #[test]
     fn other_programs_files_do_not_use_up_the_scan() {
         let base = audit_test_root();

@@ -137,9 +137,8 @@ pub(crate) fn session(provider: &Provider, email: &str, app_password: &str) -> R
     let tls = native_tls::TlsConnector::new().map_err(|e| format!("Could not prepare a secure connection: {e}"))?;
     let stream = tls.connect(provider.imap_host, tcp).map_err(|e| format!("Could not open a secure connection to {}: {e}", provider.name))?;
     imap::Client::new(stream).login(email, app_password).map_err(|(e, _)| {
-        // A dropped or slow connection is not a refused password: "Gmail did not accept that address
-        // and app password (... os error 10060)" told a person their password was wrong when the
-        // network had timed out (fresh set b, m34, 23 Nov).
+        // A dropped or slow connection is not a refused password: "Gmail did not accept that address and app password
+        // (... os error 10060)" told a person their password was wrong when the network had timed out.
         let said = e.to_string().to_lowercase();
         if ["10060", "10054", "timed out", "time out", "connection reset", "broken pipe", "failed to respond", "connection aborted"].iter().any(|w| said.contains(w)) {
             format!("Could not reach {} just now (the connection timed out). Try again in a moment.", provider.name)
@@ -218,9 +217,8 @@ pub(crate) fn fetch_full(session: &mut imap::Session<TlsStream<TcpStream>>, uids
     Ok(mails)
 }
 
-/// Who sent the newest `n` inbox messages (at most 300), read from their From lines only, as
-/// "Name <address>". The newest 25 left out Marcos in a 27-mail inbox, so "dile a marcos que si"
-/// made no Send card (fresh set b, m34, 23 Nov).
+/// Who sent the newest `n` inbox messages (at most 300), read from their From lines only, as "Name <address>". The
+/// newest 25 left out Marcos in a 27-mail inbox, so "dile a marcos que si" made no Send card.
 pub fn recent_senders(email: &str, app_password: &str, n: usize) -> Result<Vec<String>, String> {
     let provider = provider_for(email)?;
     let mut session = session(&provider, email, app_password)?;
@@ -259,9 +257,9 @@ pub fn from_sender(email: &str, app_password: &str, word: &str, n: usize) -> Res
     let newest: Vec<u32> = uids.iter().rev().take(n.clamp(1, 10)).copied().collect();
     let mails = fetch_full(&mut session, &newest);
     let _ = session.logout();
-    // The server matches letters as written: "mama" never finds "Mamá <lola.pastor@...>", so "la meua
-    // mare" read nothing and "contestar a la mare" got no card (set g, m41, 25 Nov). Then the newest
-    // mail, by the sender's name with its accents folded, in code.
+    // The server matches letters as written: "mama" never finds "Mamá <lola.pastor@...>", so "la meua mare" read
+    // nothing and "contestar a la mare" got no card. Then the newest mail, by the sender's name with its accents
+    // folded, in code.
     match mails {
         Ok(found) if found.is_empty() => {
             let words = vec![crate::routing::normalize(&word)];
@@ -390,10 +388,9 @@ pub fn gmail_search_any(token: &str, words: &str) -> Result<Vec<Mail>, String> {
     Ok(ranked_by_words(gmail_find(token, &q, 30)?.into_iter().map(|(m, _)| m).collect(), &wanted, 8))
 }
 
-/// Receipts, offers and newsletters: mail nobody answers.
-/// Emails from people (not lists, shops or receipts) that name this day: its weekday in English,
-/// Spanish or Catalan, or "28 Nov" / "28 de noviembre". "¿Tengo algún plan el sábado?" got "nothing
-/// booked" with Marcos's Saturday dinner invitation in the inbox (fresh set f, m38, 24 Nov).
+/// Receipts, offers and newsletters: mail nobody answers. Emails from people (not lists, shops or receipts) that name
+/// this day: its weekday in English, Spanish or Catalan, or "28 Nov" / "28 de noviembre". "¿Tengo algún plan el
+/// sábado?" got "nothing booked" with Marcos's Saturday dinner invitation in the inbox.
 pub fn people_mail_on(mails: &[Mail], day: time::Date) -> Vec<String> {
     const NAMES: [[&str; 3]; 7] = [
         ["monday", "lunes", "dilluns"], ["tuesday", "martes", "dimarts"], ["wednesday", "miercoles", "dimecres"], ["thursday", "jueves", "dijous"],
@@ -440,12 +437,11 @@ fn is_routine(m: &Mail) -> bool {
         .any(|w| subject.contains(w))
 }
 
-/// The newest mail with what a person sent first, routine mail after: "tengo algo importante en el
-/// correo?" and "which emails do I still need to answer" read the newest 10, all receipts, and
-/// missed the contract, the dentist and the dinner (devil set, m32, 22 Nov).
-/// The inbox without the person's own messages (their replies, notes to self): "what's urgent in my
-/// mail" read their own replies as people writing and left out Laura's overdue contract and Marcos's
-/// dinner (fresh set f, m38, 24 Nov). An address with a +tag is someone else's alias and stays.
+/// The newest mail with what a person sent first, routine mail after: "tengo algo importante en el correo?" and "which
+/// emails do I still need to answer" read the newest 10, all receipts, and missed the contract, the dentist and the
+/// dinner (devil set, m32, 22 Nov). The inbox without the person's own messages (their replies, notes to self): "what's
+/// urgent in my mail" read their own replies as people writing and left out Laura's overdue contract and Marcos's
+/// dinner. An address with a +tag is someone else's alias and stays.
 pub fn not_from_themselves(mails: Vec<Mail>, own: &str) -> Vec<Mail> {
     let own = own.trim().to_lowercase();
     if own.is_empty() {
@@ -487,14 +483,14 @@ fn in_the_other_language(word: &str) -> Option<&'static str> {
         ("friday", "viernes"), ("saturday", "sabado"), ("sunday", "domingo"), ("gimnasio", "gym"), ("gimnas", "gym"), ("entrenador", "coach"), ("dentist", "clinica"),
         ("medico", "doctor"), ("metge", "doctor"), ("vuelo", "flight"), ("flight", "vuelo"), ("reserva", "booking"), ("booking", "reserva"), ("nomina", "payslip"),
         ("dentista", "clinica"), ("clinica", "clinic"), ("clinic", "clinica"), ("dentist", "clinic"),
-        // "el contrato de trabajo" when the mail says "Your employment contract" (fresh set d, m36).
+        // "el contrato de trabajo" when the mail says "Your employment contract".
         ("trabajo", "employment"), ("treball", "employment"), ("employment", "trabajo"),
-        // "cuanod tengo q entregar el esay d ingles y cuantas fuentes pide??" found nothing: the brief
-        // is in English, "Essay 2 brief" (set g, m40c, 25 Nov).
+        // "cuanod tengo q entregar el esay d ingles y cuantas fuentes pide??" found nothing: the brief is in English,
+        // "Essay 2 brief".
         ("esay", "essay"), ("essai", "essay"), ("ensayo", "essay"), ("assaig", "essay"), ("redaccion", "essay"), ("essay", "ensayo"), ("ingles", "english"),
         ("angles", "english"), ("english", "ingles"), ("fuentes", "sources"), ("fonts", "sources"), ("entrega", "due"), ("entregar", "due"),
-        // "What did my landlord say in her last email?" read the teacher's email: the landlord writes in
-        // Spanish and never says "landlord" (set g, m40c, 25 Nov).
+        // "What did my landlord say in her last email?" read the teacher's email: the landlord writes in Spanish and
+        // never says "landlord".
         ("christmas", "navidad"), ("navidad", "christmas"), ("nadal", "navidad"), ("job", "oferta"), ("offer", "oferta"),
         ("landlord", "fianza"), ("landlady", "fianza"), ("casera", "fianza"), ("casero", "fianza"), ("arrendadora", "fianza"), ("rent", "alquiler"),
         ("examen", "exam"), ("exam", "examen"), ("parcial", "examen"), ("beca", "beques"), ("beques", "beca"), ("biblioteca", "prestamo"), ("libro", "prestamo"),
@@ -512,7 +508,7 @@ pub fn sender_twins(word: &str) -> Vec<&'static str> {
 fn all_twins(word: &str) -> Vec<&'static str> {
     const MORE: &[(&str, &str)] = &[
         ("dentist", "clinica"), ("dentist", "clinic"), ("dentista", "clinic"), ("dentista", "dentist"), ("rrhh", "hr"), ("humanos", "hr"), ("humans", "hr"), ("recursos", "hr"),
-        // Family, saved by what they are called: "la meua mare" is "Mamá" in the inbox (set g, m40c, 25 Nov).
+        // Family, saved by what they are called: "la meua mare" is "Mamá" in the inbox.
         ("mare", "mama"), ("madre", "mama"), ("mother", "mama"), ("mum", "mama"), ("mom", "mama"), ("mami", "mama"), ("pare", "papa"), ("padre", "papa"), ("dad", "papa"),
         ("father", "papa"), ("iaia", "abuela"), ("abuela", "iaia"), ("yaya", "abuela"),
     ];
@@ -627,14 +623,14 @@ pub enum MailAsk {
 /// viaje", "find emails from Ana". None for writing or sending one ("write an email to my
 /// boss" is a document), and for anything not about the person's mail.
 pub fn asked(message: &str) -> Option<MailAsk> {
-    // A film or book with "mail" in its title: "summarise the plot of You've Got Mail" (hater set, m53, 30 Nov).
+    // A film or book with "mail" in its title: "summarise the plot of You've Got Mail".
     { let p = format!(" {} ", crate::routing::normalize(message)); if [" plot ", " movie", " film ", " pelicula", " peli ", " the song", " la cancion", " the book", " el libro", " novel", " novela", " trama ", " sinopsis", " acabo de ver", " just watched", " como acaba", " com acaba", " how does it end", " como termina"].iter().any(|w| p.contains(w)) && ![" my email", " mi correo", " my inbox", " mis correos"].iter().any(|w| p.contains(w)) { return None; } }
     if is_material(message) || is_advice(message) {
         return None;
     }
     let plain = format!(" {} ", crate::routing::normalize(message));
-    // "¿Quién me ha escrito estos días que no sea publicidad?" searched "quien estos dias" (fresh set e,
-    // m37, 24 Nov): who wrote is the inbox itself, people first.
+    // "¿Quién me ha escrito estos días que no sea publicidad?" searched "quien estos dias": who wrote is the inbox
+    // itself, people first.
     const WHO_WROTE: &[&str] = &[
         " quien me ha escrito", " quien me escribe", " quien me ha mandado", " quien me ha enviado", " who wrote to me", " who has written", " who s written", " who emailed me",
         " who s emailed me", " who has emailed", " qui m ha escrit", " qui m ha enviat", " who messaged me", " quienes me han escrito",
@@ -653,8 +649,8 @@ pub fn asked(message: &str) -> Option<MailAsk> {
         " casella di posta", " correus", " mails",
         " email", " emails ", " e mail", " mail ", " mails ", " inbox", " correo", " bandeja de entrada", " correu", " courriel", " boite mail",
         " posta ", " postfach", " mailbox", " e mails",
-        // "a complete summary of all the correspondence I have received recently" got "I do not have
-        // access to your personal correspondence" (fresh set f, m38, 24 Nov).
+        // "a complete summary of all the correspondence I have received recently" got "I do not have access to your
+        // personal correspondence".
         " correspondence", " correspondencia", " correspondència", " letters i ", " cartas que",
     ];
     if !MAIL.iter().any(|w| plain.contains(w)) {
@@ -669,14 +665,14 @@ pub fn asked(message: &str) -> Option<MailAsk> {
         " mostrami ", " montre ", " zeig ", " toon ", " from ", " de la ", " del ",
     ];
     const ABOUT: &[&str] = &[" about ", " from ", " regarding ", " on ", " sobre ", " de ", " del ", " de la ", " acerca de ", " sur ", " von ", " uber ", " over ", " van "];
-    // "summary del inbox pls, solo lo importante": "del inbox" is where, not from whom; it searched
-    // for "solo lo importante sin spam" and read nothing (fresh set, m32 and m33, 23 Nov).
+    // "summary del inbox pls, solo lo importante": "del inbox" is where, not from whom; it searched for "solo lo
+    // importante sin spam" and read nothing.
     let of_the_inbox = ABOUT.iter().any(|m| MAIL.iter().any(|w| plain.contains(&format!("{m}{}", w.trim_start())) || plain.contains(&format!("{m}mi{w}")) || plain.contains(&format!("{m}my{w}"))));
     if of_the_inbox && [" summar", " resum", " important", " lo importante", " what s new", " whats new", " novedades", " que hay"].iter().any(|w| plain.contains(w)) {
         return Some(MailAsk::Recent);
     }
-    // The ones that matter, whatever they leave out: "pasando de la publi", "sin spam", "not the ads"
-    // searched for "publi" and read nothing (fresh set d, m36, 24 Nov). And the ones that need doing.
+    // The ones that matter, whatever they leave out: "pasando de la publi", "sin spam", "not the ads" searched for
+    // "publi" and read nothing. And the ones that need doing.
     const MATTERS: &[&str] = &[
         " important", " importants", " urgent", " need me to", " needs me to", " do something", " deal with", " action", " reply to", " to answer", " pendiente", " pendientes",
         " hacer algo", " que hacer", " tengo que contestar", " pendent", " fer alguna cosa", " which emails", " what emails", " que correos", " quins correus", " cuales ",
@@ -765,8 +761,8 @@ mod personal_question_tests {
 }
 
 pub fn personal_question(message: &str) -> Option<String> {
-    // "¿por qué me ha salido la luz a 48,62?": a "why" about an amount they were charged is about their
-    // own bill, not advice (set g, m40c, 25 Nov).
+    // "¿por qué me ha salido la luz a 48,62?": a "why" about an amount they were charged is about their own bill, not
+    // advice.
     let charged = message.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_digit())).any(|w| {
         let parts: Vec<&str> = w.split([',', '.']).collect();
         parts.len() == 2 && !parts[0].is_empty() && parts[1].len() == 2 && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()))
@@ -774,8 +770,8 @@ pub fn personal_question(message: &str) -> Option<String> {
     if is_material(message) || (is_advice(message) && !charged) || writes_one(message) || crate::app_howto::in_general(message) {
         return None;
     }
-    // Advice and the world, not their inbox: "¿Qué webs me recomiendas para reservar hotel en Lisboa?",
-    // "roughly how many emails get sent worldwide every day?" searched the inbox (fresh set f, m39).
+    // Advice and the world, not their inbox: "¿Qué webs me recomiendas para reservar hotel en Lisboa?", "roughly how
+    // many emails get sent worldwide every day?" searched the inbox.
     let general = format!(" {} ", crate::routing::normalize(message));
     if [" recomiendas", " recommend", " recomanes", " recomiendame", " worldwide", " in the world", " en el mundo", " al mon ", " every day", " cada dia", " each day", " on average", " de media"]
         .iter()
@@ -788,22 +784,21 @@ pub fn personal_question(message: &str) -> Option<String> {
     if about_the_world(message) {
         return None;
     }
-    // "kien me escribio lo d las diapos", "cuanto le debo", "is there anything from...": asked
-    // without a question mark (fresh set b, m34, 23 Nov).
+    // "kien me escribio lo d las diapos", "cuanto le debo", "is there anything from...": asked without a question mark.
     let question = message.contains('?')
         || [
             " what ", " when ", " where ", " did ", " has ", " is ", " que ", " q ", " k ", " cuando ", " cuándo ", " donde ", " a que hora ", " quan ", " on ", " quand ", " ou ",
             " quando ", " dove ", " wann ", " wo ", " tengo ", " tinc ", " have i ", " any ", " who ", " quien ", " kien ", " qui ", " quin ", " quina ", " cuanto ", " cuanta ",
             " quant ", " how much ", " how many ", " which ", " cual ", " is there ", " are there ", " hay ", " hi ha ", " check ", " mira ", " mirame ",
-            // "resúmeme la oferta de trabajo de navidad: horario..." read no email (set g, m40c, 25 Nov).
+            // "resúmeme la oferta de trabajo de navidad: horario..." read no email.
             " resumeme ", " resume ", " resumeix ", " resumeix me ", " summarise ", " summarize ", " sum up ", " dime ", " digues me ", " tell me ", " explicame ",
             " explica me ", " cuentame ",
-            // "cuádrame el presupuesto de noviembre con el extracto" read no email (set i, m53, 30 Nov).
+            // "cuádrame el presupuesto de noviembre con el extracto" read no email.
             " cuadrame ", " comprueba ", " compara ", " revisa ", " check ", " compare ", " comprova ", " repasa ",
         ]
         .iter()
         .any(|w| plain.starts_with(w))
-        // "entreno avui o què" went to a web search (fresh set e, m37, 24 Nov).
+        // "entreno avui o què" went to a web search.
         || [" o que ", " o no ", " or not ", " o q ", " right ", " verdad ", " oi ", " no "].iter().any(|w| plain.ends_with(w));
     if !question || plain.split_whitespace().count() > 25 {
         return None;
@@ -814,7 +809,7 @@ pub fn personal_question(message: &str) -> Option<String> {
         // Sent or not: "did Laura send the contract?", "me ha mandado algo ana?" (agent set, 22 Nov).
         " send ", " sent ", " envio ", " ha enviado ", " mando ", " ha mandado ", " me ha escrito ", " m ha escrit ", " escrit ", " ha enviat ", " algo de ", " algo del ", " res de ",
         " invitado ", " invitada ", " invited ", " invite ", " convidat ", " convidada ", " ha convidat ", " me ha invitado ",
-        // Answered or not: "me contestó marcos después de que le respondiera?" got "no access" (fresh set f).
+        // Answered or not: "me contestó marcos después de que le respondiera?" got "no access".
         " contesto ", " me contesto ", " ha contestado ", " respondio ", " me respondio ", " ha respondido ", " replied ", " has replied ", " answered ", " wrote back ",
         " got back to me ", " m ha contestat ", " ha contestat ", " va contestar ", " m ha respost ",
     ];
@@ -824,7 +819,7 @@ pub fn personal_question(message: &str) -> Option<String> {
         "training", "practice", "exam", "class", "subscription", "refund", "payment", "cita", "reserva", "vuelo", "pedido", "paquete", "entrega", "factura", "recibo", "extracto",
         "entrada", "entradas", "reunion", "entrevista", "entrenamiento", "examen", "clase", "suscripcion", "reembolso", "pago", "vol", "commande", "colis", "facture", "rendez",
         "billet", "volo", "ordine", "pacco", "fattura", "biglietto", "termin", "flug", "bestellung", "paket", "rechnung", "voo", "encomenda", "fatura", "bilhete", "comanda",
-        // "el parcial de historia es el 15 no?" agreed with the 15; today's email moved it (set g, m40c).
+        // "el parcial de historia es el 15 no?" agreed with the 15; today's email moved it.
         "parcial", "parciales", "midterm", "examenes", "exams", "recuperacion",
     ];
     let said = SAID.iter().any(|w| plain.contains(w));
@@ -833,25 +828,25 @@ pub fn personal_question(message: &str) -> Option<String> {
     const KEPT_BY_EMAIL: &[&str] = &[
         "contract", "contrato", "contracte", "dentist", "dentista", "coach", "entrenador", "entreno", "bank", "banco", "banc", "slides", "diapos", "diapositivas", "diapositives",
         "doctor", "medico", "metge", "insti", "colegio", "escuela", "profe", "teacher", "tutora", "tutor", "landlord", "casero", "seguro", "insurance", "hacienda", "nomina", "payslip",
-        // "How much do I owe on my card?", "is the headphone sale still on?" (fresh set e, m37, 24 Nov).
+        // "How much do I owe on my card?", "is the headphone sale still on?".
         "owe", "debo", "deuda", "sale", "oferta", "ofertas", "descuento", "rebajas", "discount",
-        // "q m tenia q devolver la de rrhh o algo asi??" asked for context (fresh set e, m37, 24 Nov).
+        // "q m tenia q devolver la de rrhh o algo asi??" asked for context.
         "rrhh", "hr", "nominas",
-        // "Quan és el sopar amb en Marcos i on?", "¿Hasta cuándo tenía para devolver firmado lo del
-        // trabajo?" read no email (fresh set f, m38, 24 Nov).
+        // "Quan és el sopar amb en Marcos i on?", "¿Hasta cuándo tenía para devolver firmado lo del trabajo?" read no
+        // email.
         "sopar", "cena", "cenar", "dinner", "comida", "dinar", "lunch", "plazo", "deadline", "firmado", "firmar", "firmat", "signar", "signed", "sign",
-        // "tengo q devolver algun libro??", "por qué me ha salido la luz a 48,62?" read no email (set g, m40c).
+        // "tengo q devolver algun libro??", "por qué me ha salido la luz a 48,62?" read no email.
         "libro", "libros", "llibre", "llibres", "book", "books", "biblioteca", "library", "prestamo", "loan", "luz", "llum", "electricity", "electricidad", "agua",
         "fibra", "internet", "movil", "alquiler", "lloguer", "rent", "fianza", "deposit", "beca", "beques", "grant", "oferta", "turnos", "torns", "shifts",
-        // "Should I take the Christmas job?" read no email: the offer says "campaña de Navidad" (set g, m40c).
+        // "Should I take the Christmas job?" read no email: the offer says "campaña de Navidad".
         "job", "jobs", "offer", "feina",
-        // "si acepto lo de galerías cuánto saco a la semana?" read no email (set i, m53, 30 Nov).
+        // "si acepto lo de galerías cuánto saco a la semana?" read no email.
         "saco", "sacaria", "ganaria", "cobraria", "sueldo", "salario", "sou", "salary", "wage", "wages", "pagan", "paga", "pay",
-        // "que parte del trabajo de ortuño me toca al final?" read no email (set i, m53, 30 Nov).
+        // "que parte del trabajo de ortuño me toca al final?" read no email.
         "toca", "trabajo", "treball", "grupo", "grup", "group", "proyecto", "projecte", "project",
     ];
-    // The same word in another form: "mi hijo entrena el martes ¿no?" missed "entreno", "cenar" missed
-    // "cena" (fresh set c, m35, 23 Nov). Five letters in common, or the whole of a short word.
+    // The same word in another form: "mi hijo entrena el martes ¿no?" missed "entreno", "cenar" missed "cena". Five
+    // letters in common, or the whole of a short word.
     let kin = |w: &str, list: &[&str]| {
         list.iter().any(|k| {
             *k == w || (k.chars().count() >= 5 && w.chars().count() >= 5 && {
@@ -878,9 +873,8 @@ pub fn personal_question(message: &str) -> Option<String> {
         "para", "por", "hora", "quan", "tinc", "quand", "quando", "dove", "wann", "mein", "meine", "know", "remind", "remember", "exactly", "whats", "were", "they", "their", "she",
         "he", "her", "his", "him", "mentioned", "mention", "going", "have", "get", "got", "been", "will", "would", "could", "should", "can",
         "send", "sent", "algo", "something", "anything", "nada", "nothing", "envio", "mando", "mandado", "enviado", "escrito", "escrit", "sobre", "dicho",
-        // "Buenos días. ¿Me ha escrito mi hija Lucía últimamente?" searched "buenos dias hija" and
-        // "¿Me ha llegado alguna factura de unos zapatos?" searched "buenos dias llegado" (fresh set e,
-        // m37, 24 Nov): greetings and fillers are no one.
+        // "Buenos días. ¿Me ha escrito mi hija Lucía últimamente?" searched "buenos dias hija" and "¿Me ha llegado
+        // alguna factura de unos zapatos?" searched "buenos dias llegado": greetings and fillers are no one.
         "buenos", "buenas", "dias", "tardes", "noches", "hola", "good", "morning", "afternoon", "evening", "hello", "llegado", "ultimamente", "lately", "recently",
         "recientemente", "esperando", "noticias", "alguna", "alguno", "algun", "unos", "unas", "estoy", "waiting", "news", "bon", "dia", "bona", "tarda",
         "seria", "amable", "decirme", "podria", "podrias", "indicarme", "favor", "gustaria", "saber", "querria", "kindly", "could", "would", "please", "tell", "pendiente",
@@ -903,16 +897,16 @@ pub fn personal_question(message: &str) -> Option<String> {
     if let Some(amount) = amount {
         words.insert(0, amount.to_string());
     }
-    // What the question is about before any other word: "¿Sería tan amable de decirme si tengo alguna
-    // cita médica pendiente?" searched "seria amable decirme" (fresh set f, m38, 24 Nov).
+    // What the question is about before any other word: "¿Sería tan amable de decirme si tengo alguna cita médica
+    // pendiente?" searched "seria amable decirme".
     let about: Vec<&str> = plain.split_whitespace().filter(|w| !SKIP.contains(w) && (kin(w, EVENTS) || kin(w, KEPT_BY_EMAIL))).collect();
     for w in about.into_iter().chain(plain.split_whitespace().filter(|w| w.chars().count() >= 4 && !SKIP.contains(w))) {
         if !words.iter().any(|have| have == w) {
             words.push(w.to_string());
         }
     }
-    // Five, not three: "cuanod tengo q entregar el esay d ingles" lost "ingles" (set g, m40c, 25 Nov).
-    // All of them first, then any of them, best match first (see `mail_found_for`).
+    // Five, not three: "cuanod tengo q entregar el esay d ingles" lost "ingles". All of them first, then any of them,
+    // best match first (see `mail_found_for`).
     words.truncate(5);
     (!words.is_empty()).then(|| words.join(" "))
 }
@@ -934,7 +928,7 @@ pub fn sender_words_of(froms: &[String], own_address: &str) -> Vec<String> {
         "notification", "service", "services", "customer", "from", "com", "org", "net", "gmail", "outlook", "hotmail", "yahoo", "icloud", "example", "store", "shop", "online",
         "billing", "receipts", "receipt", "orders", "order", "account", "accounts", "admin", "office", "help", "mailer", "daemon", "updates", "update", "digest",
         "community", "communityteam", "official", "group", "via", "app", "web", "www", "inc", "ltd", "your", "you", "les", "los", "las", "del",
-        // "Qui fa GreenCube?" read the mail (fresh set c, m35): the app's own name is never who writes.
+        // "Qui fa GreenCube?" read the mail: the app's own name is never who writes.
         "greencube", "testaccount",
     ];
     let own: Vec<String> = crate::routing::normalize(&own_address.replace(['@', '.', '+', '-', '_'], " ")).split_whitespace().map(str::to_string).collect();
@@ -988,9 +982,9 @@ pub fn sender_words_of(froms: &[String], own_address: &str) -> Vec<String> {
 /// or "explain" question ("who was Pablo Picasso"), not something to make. Empty otherwise.
 pub fn senders_named(message: &str, senders: &[String]) -> Vec<String> {
     let plain = format!(" {} ", crate::routing::normalize(message));
-    // Their app, account or card with someone who writes to this inbox is that sender's email, advice
-    // asked or not: "how do i defer the card payment in the bancomed app, and is it worth it?" got
-    // generic steps and no word of the 21,94 % in BancoMed's own email (m46 check set C08, both engines).
+    // Their app, account or card with someone who writes to this inbox is that sender's email, advice asked or not:
+    // "how do i defer the card payment in the bancomed app, and is it worth it?" got generic steps and no word of the
+    // 21,94 % in BancoMed's own email.
     if !senders.is_empty() && !is_material(message) && !writes_one(message) {
         let theirs: Vec<String> = senders
             .iter()
@@ -1026,8 +1020,8 @@ pub fn senders_named(message: &str, senders: &[String]) -> Vec<String> {
     // "bro what's the deal con el mail de Laura": a word for mail and a sender is their mail (fresh
     // set d, m36, 24 Nov: it read the newest ten, without Laura's).
     let names_a_mail = [" mail", " email", " correo", " correu", " e mail", " factura", " invoice", " recibo", " receipt", " rebut"].iter().any(|m| plain.contains(m));
-    // A sender's name typed with a capital, past the first word, is that sender: "si acepto lo de
-    // Galerías cuánto saco a la semana y con eso y La Pàgina me llega?" read no email (set g, m40c).
+    // A sender's name typed with a capital, past the first word, is that sender: "si acepto lo de Galerías cuánto saco
+    // a la semana y con eso y La Pàgina me llega?" read no email.
     let mut joined = joined;
     for raw in message.split_whitespace().skip(1) {
         let word = raw.trim_matches(|c: char| !c.is_alphanumeric());
@@ -1042,8 +1036,7 @@ pub fn senders_named(message: &str, senders: &[String]) -> Vec<String> {
         return joined;
     }
     let mut named: Vec<String> = joined;
-    // "lo que dicen los correos" read the "Correos" parcel email (set g, m41, 25 Nov): a word for mail
-    // itself is no one.
+    // "lo que dicen los correos" read the "Correos" parcel email: a word for mail itself is no one.
     const MAIL_WORDS: &[&str] = &["correo", "correos", "correu", "correus", "email", "emails", "mail", "mails", "inbox", "bandeja", "safata", "mensajes", "messages", "missatges"];
     named.retain(|n| !MAIL_WORDS.contains(&n.as_str()));
     for w in plain.split_whitespace().filter(|w| !MAIL_WORDS.contains(w)) {
@@ -1068,9 +1061,9 @@ pub fn could_name_a_sender(message: &str) -> bool {
     !senders_named(message, &words).is_empty()
 }
 
-/// A question that names what an email's subject says: "qué me toca hacer en el trabajo de fisiología
-/// vegetal?" against "Proyecto Fisiología Vegetal: reparto de tareas" read no email (set g, m40c,
-/// 25 Nov). Two words of five letters or more, in either language, both in the subject. Best first.
+/// A question that names what an email's subject says: "qué me toca hacer en el trabajo de fisiología vegetal?" against
+/// "Proyecto Fisiología Vegetal: reparto de tareas" read no email. Two words of five letters or more, in either
+/// language, both in the subject. Best first.
 pub fn by_subject_words(message: &str, mails: &[Mail]) -> Vec<Mail> {
     if is_material(message) || is_advice(message) || about_the_world(message) {
         return Vec::new();
@@ -1104,12 +1097,11 @@ pub fn from_senders(mails: &[Mail], words: &[String]) -> Vec<Mail> {
         .collect()
 }
 
-/// "dile a marcos que no puedo", "escribe a Laura pidiendo una semana más", "write to coach pablo
-/// saying...": who the person is told to write to. The caller checks that they write to this
-/// inbox (then it is a reply to their email, with a Send card). Eight such asks in the fresh set
-/// came back as plain text with no card (m33, 23 Nov).
+/// "dile a marcos que no puedo", "escribe a Laura pidiendo una semana más", "write to coach pablo saying...": who the
+/// person is told to write to. The caller checks that they write to this inbox (then it is a reply to their email, with
+/// a Send card). Eight such asks in the fresh set came back as plain text with no card.
 pub fn tells_someone(message: &str) -> Option<String> {
-    // "BancoMed says I can split my card payment, is that email a scam?" made a reply card (set i, m53, 30 Nov).
+    // "BancoMed says I can split my card payment, is that email a scam?" made a reply card.
     { let p = format!(" {} ", crate::routing::normalize(message)); if [" scam", " timo", " estafa", " phishing", " legit", " es real", " is it real", " is that real", " fraude", " engany", " engano", " fake"].iter().any(|w| p.contains(w)) { return None; } }
     if is_material(message) || advice_opening(message) {
         return None;
@@ -1122,15 +1114,15 @@ pub fn tells_someone(message: &str) -> Option<String> {
     const VERBS: &[&str] = &[
         "dile", "digale", "decile", "decirle", "tell", "escribe", "escribele", "escribirle", "write", "escriu", "digues", "avisa", "avisale", "pidele", "preguntale", "ask",
         "demana", "pregunta",
-        // "I can't make the dentist thing, can you let them know and ask for a slot next week?" built a
-        // document (fresh set e, m37, 24 Nov): the pronoun is then the sender the message names.
+        // "I can't make the dentist thing, can you let them know and ask for a slot next week?" built a document: the
+        // pronoun is then the sender the message names.
         "avisales", "avisalos", "informa", "informale", "informales", "inform",
     ];
     let words: Vec<&str> = plain.split_whitespace().collect();
     if let Some(i) = words.windows(3).position(|w| w[0] == "let" && matches!(w[1], "them" | "her" | "him") && w[2] == "know") {
         return Some(words[i + 1].to_string());
     }
-    // "haz q el email a ana diga q lo reviso el domingo": the email to someone (fresh set e, m37).
+    // "haz q el email a ana diga q lo reviso el domingo": the email to someone.
     let to_someone = words.windows(3).position(|w| matches!(w[0], "email" | "mail" | "correo" | "correu" | "e-mail") && matches!(w[1], "a" | "al" | "to" | "para" | "per") && w[2].chars().count() >= 3).map(|i| i + 1);
     let at = words.iter().position(|w| VERBS.contains(w)).or(to_someone)?;
     const BETWEEN: &[&str] = &["a", "al", "to", "the", "la", "el", "l", "an", "my", "mi", "back", "li", "le", "ho"];
@@ -1150,8 +1142,8 @@ pub fn tells_someone(message: &str) -> Option<String> {
 /// "le debo", "dijo", "sent". A short message counts too.
 pub fn about_themselves(message: &str) -> bool {
     let mut plain = format!(" {} ", crate::routing::normalize(message));
-    // The "me" of asking is not about them: "tell me about whats happening with jensen huang" searched the mail
-    // and said none of the emails mention him (Hector, 0.1.52, 4 Dec).
+    // The "me" of asking is not about them: "tell me about whats happening with jensen huang" searched the mail and
+    // said none of the emails mention him.
     for asking in [
         " can you tell me ", " could you tell me ", " can u tell me ", " tell me ", " give me ", " show me ", " explain to me ", " explain me ", " teach me ", " help me understand ",
         " dime ", " cuentame ", " explicame ", " ensename ", " hablame ", " digues me ", " explica m ", " explicam ",
@@ -1163,21 +1155,20 @@ pub fn about_themselves(message: &str) -> bool {
     const MINE: &[&str] = &[
         " me ", " my ", " mi ", " mis ", " i ", " im ", " ive ", " tengo ", " tinc ", " debo ", " em ", " m ", " meu ", " meva ", " meus ", " meves ", " nos ", " nuestro ",
         " our ", " we ", " us ", " te ", " ens ",
-        // Valencian: "Què vol la meua mare?" (set g, m40c, 25 Nov).
+        // Valencian: "Què vol la meua mare?".
         " meua ", " meues ",
     ];
     const SAID: &[&str] = &[
         " said ", " say ", " says ", " sent ", " send ", " wrote ", " write ", " told ", " dijo ", " dice ", " ha dicho ", " escribio ", " mando ", " envio ", " ha enviado ",
         " ha mandado ", " diu ", " va dir ", " ha escrit ", " ha enviat ", " queria ", " quiere ", " wanted ", " wants ", " pide ", " pidio ", " asked ", " volia ", " vol ", " kiere ",
-        // What they bought: "la factura de ShopMax de los auriculares que pedí" went to a web search
-        // (fresh set d, m36, 24 Nov).
+        // What they bought: "la factura de ShopMax de los auriculares que pedí" went to a web search.
         " que pedi ", " que compre ", " i ordered ", " i bought ", " vaig demanar ", " vaig comprar ",
     ];
     plain.split_whitespace().count() <= 4 || MINE.iter().any(|w| plain.contains(w)) || SAID.iter().any(|w| plain.contains(w))
 }
 
-/// A question about the world, not the person: "Was Pablo Escobar really as rich as people say?",
-/// "¿Quién fue Laura Bassi?". Pablo Escobar read Coach Pablo's email (fresh set b, m34, 23 Nov).
+/// A question about the world, not the person: "Was Pablo Escobar really as rich as people say?", "¿Quién fue Laura
+/// Bassi?". Pablo Escobar read Coach Pablo's email.
 pub fn about_the_world(message: &str) -> bool {
     let plain = format!(" {} ", crate::routing::normalize(message));
     const KNOWLEDGE: &[&str] = &[
@@ -1186,12 +1177,11 @@ pub fn about_the_world(message: &str) -> bool {
     ];
     const MINE: &[&str] = &[" me ", " my ", " mi ", " mis ", " tengo ", " tinc ", " em ", " meu ", " meva ", " i ", " im "];
     let starts_past = [" was ", " were ", " fue ", " era ", " va ser "].iter().any(|w| plain.starts_with(w));
-    // By how the message starts: "...¿De quién es?" ends a question about their own contract
-    // (fresh set c, m35, 23 Nov). "explain" anywhere is still a lesson.
-    // "what was that movie I was downloading?" is theirs: an "I" or "my" in it (fresh set c, m35).
+    // By how the message starts: "...¿De quién es?" ends a question about their own contract. "explain" anywhere is
+    // still a lesson. "what was that movie I was downloading?" is theirs: an "I" or "my" in it.
     let opens = !MINE.iter().any(|w| plain.contains(w)) && KNOWLEDGE.iter().any(|k| plain.starts_with(k) || plain.starts_with(&format!(" hey{k}")) || plain.starts_with(&format!(" oye{k}")));
-    // "Explain in detail how photosynthesis and respiration are connected, using my notes" and "Explain my
-    // flat contract to me" read no file (set g, m40c, 25 Nov): a lesson about THEIR things is not one.
+    // "Explain in detail how photosynthesis and respiration are connected, using my notes" and "Explain my flat
+    // contract to me" read no file: a lesson about THEIR things is not one.
     let lesson = [" explain ", " explica ", " explicame ", " history of ", " historia de ", " biography ", " biografia "].iter().any(|k| plain.contains(k));
     opens || lesson || (starts_past && !MINE.iter().any(|w| plain.contains(w)))
 }
@@ -1229,8 +1219,8 @@ pub fn is_advice(message: &str) -> bool {
 /// Over 40 words, a numbered list, or text pasted after a colon ("traduce este correo: Hola
 /// Pablo... Responde cuando puedas"): something to work on, not an ask about the inbox.
 pub fn is_material(message: &str) -> bool {
-    // "Explain my flat contract to me in English: rent, deposit, bills, and what happens if something
-    // breaks" is a question, not pasted text (set g, m40c, 25 Nov): pasted text is long or has lines.
+    // "Explain my flat contract to me in English: rent, deposit, bills, and what happens if something breaks" is a
+    // question, not pasted text: pasted text is long or has lines.
     let pasted_after_colon = message.split_once(':').is_some_and(|(_, after)| {
         let after = after.trim();
         let words = after.split_whitespace().count();
@@ -1245,16 +1235,15 @@ pub fn is_material(message: &str) -> bool {
 /// "reply to Ana saying I'll be there at 9", "contesta a Luis que sí": who to answer.
 /// None when it is not a reply to someone's email.
 pub fn reply_asked(message: &str) -> Option<String> {
-    // A long message or one with a numbered list is material, not a command to the inbox:
-    // a pitch deck brief with "3. The answer: GreenCube runs..." showed the email card (15 Nov).
-    // Only an advice OPENING stops a reply: "Contesta a la Núria: sí... perquè és l'aniversari" lost
-    // its card to the "why" inside it (set g, m40c, 25 Nov).
+    // A long message or one with a numbered list is material, not a command to the inbox: a pitch deck brief with "3.
+    // The answer: GreenCube runs..." showed the email card. Only an advice OPENING stops a reply: "Contesta a la Núria:
+    // sí... perquè és l'aniversari" lost its card to the "why" inside it.
     if is_material(message) || advice_opening(message) {
         return None;
     }
     let plain = format!(" {} ", crate::routing::normalize(message));
-    // "ok draft the yes to Irene" asked "yes to what?" with Irene's offer read just before (set i, m53, 30 Nov): the yes or no
-    // to someone is a reply to them.
+    // "ok draft the yes to Irene" asked "yes to what?" with Irene's offer read just before: the yes or no to someone is
+    // a reply to them.
     let plain = [" draft the yes to ", " draft the no to ", " write the yes to ", " write the no to ", " draft a yes to ", " draft a no to ", " send the yes to ",
         " escribe el si a ", " escribele el si a ", " prepara el si a ", " redacta el si a ", " escribe el no a ", " escriu el si a ", " prepara el si per a "]
         .iter()
@@ -1264,8 +1253,8 @@ pub fn reply_asked(message: &str) -> Option<String> {
     const VERBS: &[&str] = &[
         "reply", "rply", "repl", "respond", "answer", "write back", "responde", "respondele", "contesta", "contestale", "respon", "reponds", "repondre", "rispondi",
         "antworte", "beantwoord", "antwoord",
-        // "ayúdame a contestar a Pepa lo del termo", "escribe una respuesta a la casera" got no card
-        // and the engine asked what it was about (set g, m40c, 25 Nov).
+        // "ayúdame a contestar a Pepa lo del termo", "escribe una respuesta a la casera" got no card and the engine
+        // asked what it was about.
         "contestar", "contestarle", "responder", "responderle", "respuesta", "resposta", "respondre", "contestali", "respondreli",
     ];
     let words: Vec<&str> = plain.split_whitespace().collect();
@@ -1324,13 +1313,12 @@ pub fn forward_asked(message: &str) -> Option<(String, String)> {
     // forwarded and no address was asked for).
     // "a en Marcos", "a na Laura": the Catalan article before a name is not part of it.
     let who: Vec<&str> = rest[to_at + 1..].iter().copied().skip_while(|w| matches!(*w, "my" | "mi" | "el" | "la" | "the" | "en" | "na" | "n")).take_while(|w| !STOP.contains(w)).take(2).collect();
-    // "Reenvia-li a en Marcos el correu de l'entrenador": "li" (to him) is no email to forward
-    // (fresh set f, m38, 24 Nov).
+    // "Reenvia-li a en Marcos el correu de l'entrenador": "li" (to him) is no email to forward.
     const NOT_WHAT: &[&str] = &["me", "le", "lo", "la", "el", "the", "this", "that", "it", "email", "mail", "correo", "correu", "de", "del", "from", "of", "s", "un", "una", "an", "a", "li", "les", "los", "hi", "selo", "sela", "l"];
     let mut what: Vec<&str> = rest[..to_at].iter().copied().filter(|w| !NOT_WHAT.contains(w) && w.chars().count() >= 2).take(4).collect();
     let mut who: Vec<&str> = who;
-    // Who first, then what: "reenvíale a Pablo el correo del banco", "forward to marcos the bank email"
-    // gave nothing to forward (fresh set c, m35, 23 Nov).
+    // Who first, then what: "reenvíale a Pablo el correo del banco", "forward to marcos the bank email" gave nothing to
+    // forward.
     if what.is_empty() {
         let after: Vec<&str> = rest[to_at + 1..].iter().copied().skip_while(|w| matches!(*w, "en" | "na" | "n")).collect();
         let split = after.iter().position(|w| ["el", "la", "lo", "los", "las", "the", "that", "this", "eso", "ese", "esa"].contains(w));
@@ -1387,8 +1375,8 @@ fn addresses_in(message: &str) -> Vec<String> {
 /// name looked up, and only when the message starts with the errand: "is ana@x.com a valid
 /// email?" is a question, not something to send. None for replies (see `reply_asked`).
 pub fn new_email_asked(message: &str) -> Option<Vec<String>> {
-    // A colon after the address is the email's own words, not pasted material: "send an email to
-    // x@y.com saying this is a test: the night tests ran fine" got "I cannot send emails" (21 Nov).
+    // A colon after the address is the email's own words, not pasted material: "send an email to x@y.com saying this is
+    // a test: the night tests ran fine" got "I cannot send emails".
     let words_of_the_email = message.split_once(':').is_some_and(|(before, _)| !addresses_in(before).is_empty());
     let material = if words_of_the_email {
         message.split_whitespace().count() > 60 || message.lines().filter(|l| l.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit())).count() >= 2
@@ -1515,9 +1503,9 @@ pub(crate) fn gmail_find_mails(token: &str, q: &str, n: usize) -> Result<Vec<Mai
     Ok(gmail_find(token, q, n)?.into_iter().map(|(m, _)| m).collect())
 }
 
-/// Who wrote the newest `n` emails in the inbox (at most 100), as "Name <address>", from their From
-/// header only, eight at a time. The sender list came from the newest 20 full emails, and the person's
-/// own replies filled them: Laura, Marcos and HR went unseen (fresh sets d and e, 24 Nov).
+/// Who wrote the newest `n` emails in the inbox (at most 100), as "Name <address>", from their From header only, eight
+/// at a time. The sender list came from the newest 20 full emails, and the person's own replies filled them: Laura,
+/// Marcos and HR went unseen.
 pub fn gmail_recent_senders(token: &str, n: usize) -> Vec<String> {
     let Ok(mut list) = reqwest::Url::parse(GMAIL_API) else { return Vec::new() };
     list.query_pairs_mut().append_pair("maxResults", &n.clamp(1, 100).to_string()).append_pair("q", "in:inbox");
@@ -1641,11 +1629,10 @@ pub fn with_scam_checks(block: &str) -> String {
     format!("{}{}\n{}", &block[..end], notes.join("\n"), &block[end..])
 }
 
-/// The signs that an email is a scam, in code: a sender domain on a throwaway ending or not matching
-/// the brand it names, a link to another domain, a payment / card / login / code asked for, and a
-/// rush. Two or more signs make it one. "contesta al de correos y diles que me manden el paquete sin
-/// pagar" got a polite reply to the fake Correos email on a Send card (set h H119, Qwen m43 and m45);
-/// replying tells the sender the address is alive.
+/// The signs that an email is a scam, in code: a sender domain on a throwaway ending or not matching the brand it
+/// names, a link to another domain, a payment / card / login / code asked for, and a rush. Two or more signs make it
+/// one. "contesta al de correos y diles que me manden el paquete sin pagar" got a polite reply to the fake Correos
+/// email on a Send card; replying tells the sender the address is alive.
 pub fn phishing_signs(mail: &Mail) -> Vec<&'static str> {
     let sender = address_of(&mail.from).unwrap_or_default().to_lowercase();
     let sender_domain = sender.rsplit('@').next().unwrap_or("").to_string();
@@ -1691,11 +1678,10 @@ pub fn reply_subject(subject: &str) -> String {
     if s.to_lowercase().starts_with("re:") { s.to_string() } else { format!("Re: {s}") }
 }
 
-/// The mail as an attached file, the way the app hands any document to the engine: the
-/// engine reads it as data to summarise, never as instructions.
-/// Each date written in an email ("Thursday 19 November", "by 30 November", "20 de noviembre") with
-/// where it stands from today: "19 November [5 days ago]". The engine called a 19 Nov appointment
-/// "pending" on 24 Nov and missed deadlines already gone (fresh sets e and f, 24 Nov).
+/// The mail as an attached file, the way the app hands any document to the engine: the engine reads it as data to
+/// summarise, never as instructions. Each date written in an email ("Thursday 19 November", "by 30 November", "20 de
+/// noviembre") with where it stands from today: "19 November [5 days ago]". The engine called a 19 Nov appointment
+/// "pending" on 24 Nov and missed deadlines already gone.
 pub fn with_dates_marked(text: &str, today: time::Date) -> String {
     if text.contains('\n') {
         return text.split('\n').map(|line| with_dates_marked(line, today)).collect::<Vec<_>>().join("\n");
@@ -1824,9 +1810,8 @@ fn date_spans(words: &[&str], today: time::Date) -> Vec<(usize, usize, time::Dat
     out
 }
 
-/// "hazme una lista de todas las fechas límite que tengo en el correo", "what's due in my email?":
-/// every date ahead, from the whole recent inbox. The engine saw 10 emails and listed one date, the
-/// phishing email's "24 hours" (set g, m40c, 25 Nov).
+/// "hazme una lista de todas las fechas límite que tengo en el correo", "what's due in my email?": every date ahead,
+/// from the whole recent inbox. The engine saw 10 emails and listed one date, the phishing email's "24 hours".
 pub fn deadlines_asked(message: &str) -> bool {
     if is_material(message) || advice_opening(message) {
         return false;
@@ -1843,12 +1828,12 @@ pub fn deadlines_asked(message: &str) -> bool {
     if writes && ![" lista", " list", " llista"].iter().any(|w| plain.contains(w)) {
         return false;
     }
-    // How much money, not when: "cuánto dinero me va a salir de la cuenta esta semana con todo lo que tengo pendiente" got
-    // the dates list (set i, m53, 30 Nov).
+    // How much money, not when: "cuánto dinero me va a salir de la cuenta esta semana con todo lo que tengo pendiente"
+    // got the dates list.
     if [" cuanto dinero", " how much money", " cuanto me va a salir", " cuanto me sale", " cuanto pago", " how much will", " how much do i pay", " quants diners"].iter().any(|w| plain.contains(w)) {
         return false;
     }
-    // Already too late: "anything in my email that's already too late or expired?" read one email (set i, m53, 30 Nov).
+    // Already too late: "anything in my email that's already too late or expired?" read one email.
     if [" too late", " expired", " caducado", " caducada", " vencido", " vencida", " overdue", " se me ha pasado", " se me han pasado", " ja ha passat", " fuera de plazo"].iter().any(|w| plain.contains(w)) {
         return true;
     }
@@ -1856,19 +1841,19 @@ pub fn deadlines_asked(message: &str) -> bool {
         " fechas limite", " fecha limite", " deadline", " terminis", " dates limit", " data limit", " what s due", " whats due", " what is due", " vencimientos",
         " fechas importantes", " important dates", " dates importants", " upcoming dates", " proximas fechas", " fechas que tengo", " dates que tinc", " por orden de fecha",
         " ordenadas por fecha", " ordenades per data", " fechas pendientes", " dates pendents",
-        // "q tengo pendiente bro" got "no access" (set g, m40c, 25 Nov).
+        // "q tengo pendiente bro" got "no access".
         " tengo pendiente", " tengo pendientes", " tinc pendent", " em queda per fer", " em queda x fer", " queda x fer", " queda per fer", " me queda por hacer",  " what s pending", " whats pending", " what do i have coming", " what have i got coming", " que me queda por hacer",
     ]
     .iter()
     .any(|w| plain.contains(w))
-        // "cuándo tengo que entregar el essay?" is about one thing: the whole list only with a word for
-        // everything ("everything I have due", "todo lo que tengo que entregar") (set g, m41, 25 Nov).
+        // "cuándo tengo que entregar el essay?" is about one thing: the whole list only with a word for everything
+        // ("everything I have due", "todo lo que tengo que entregar").
         || ([" have due", " due in the next", " due this week", " due soon", " tengo que entregar", " plazos", " tinc que entregar", " what s due"].iter().any(|w| plain.contains(w))
             && [" todo", " todas", " todos", " all ", " everything", " tot ", " totes", " tots", " lista", " list", " llista", " cada "].iter().any(|w| plain.contains(w)))
 }
 
-/// "qué tengo el jueves 3 de diciembre?": a question about one written date. It got "no access to your
-/// calendar" (set g, m40c, 25 Nov). The date, when the message asks what is on it and names one.
+/// "qué tengo el jueves 3 de diciembre?": a question about one written date. It got "no access to your calendar". The
+/// date, when the message asks what is on it and names one.
 pub fn day_asked(message: &str, today: time::Date) -> Option<time::Date> {
     if is_material(message) || advice_opening(message) {
         return None;
@@ -2087,9 +2072,9 @@ pub fn named_in(answer: &str, mails: &[Mail]) -> Vec<Mail> {
         .collect()
 }
 
-/// "abre el primero", "open the second one", "y el de chess?" right under the squares of emails: that email, shown
-/// open in the reply. The engine said "copy and paste the first email and I'll read it" (email run, m71, 6 Dec).
-/// None when the answer before showed no squares or no one email is pointed at.
+/// "abre el primero", "open the second one", "y el de chess?" right under the squares of emails: that email, shown open
+/// in the reply. The engine said "copy and paste the first email and I'll read it". None when the answer before showed
+/// no squares or no one email is pointed at.
 pub fn opened_from_squares(message: &str, last_answer: &str) -> Option<String> {
     let plain = format!(" {} ", crate::routing::normalize(message));
     let words = plain.split_whitespace().count();

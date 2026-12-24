@@ -128,8 +128,8 @@ pub(crate) fn run_brave_html_search(query: &str, limit: usize) -> ProviderSearch
     search_page("Brave", "https://search.brave.com/search", &params, query, limit, 5, crate::browser::extract_search_results_brave)
 }
 
-/// Asked with a form, as its own page does. DuckDuckGo Lite gave no results in 47 of 47
-/// tries in the logs (10-12 Nov): only the HTML page is asked.
+/// Asked with a form, as its own page does. DuckDuckGo Lite gave no results in 47 of 47 tries in the logs: only the
+/// HTML page is asked.
 pub(crate) fn run_duckduckgo_html_search(query: &str, limit: usize) -> ProviderSearchRun {
     const FORM_ADDRESS: &str = "https://html.duckduckgo.com/html/";
     run("DuckDuckGo", "https://duckduckgo.com/", query, |at| {
@@ -218,7 +218,7 @@ pub(crate) fn run_youcom_keyless_search(query: &str, limit: usize) -> ProviderSe
     let max = limit.clamp(1, 10);
     run("You.com", ADDRESS, query, |at| {
         at.asked = address_with(ADDRESS, &[("query", query), ("count", &max.to_string())]).expect("a fixed address");
-        // About a second as a rule; one answer took 6 s (2026-10-12).
+        // About a second as a rule; one answer took 6 s.
         let client = client(8)?;
         log::info!("[search] trying You.com");
         let response = wants_json(client.get(&at.asked)).send().map_err(|error| format!("Provider request failed: {error}"))?;
@@ -255,11 +255,9 @@ pub(crate) fn parse_youcom_results(value: &Value, max: usize) -> Vec<OperatorBro
                     said.insert(0, description.to_string());
                 }
             }
-            // Not "page_age": it is when You.com last saw the page, not when the
-            // text was written. A Reuters topic page's old summary ("the
-            // frontrunner for the Republican nomination in the 2024 election")
-            // came dated today, and the answer said "Reuters on October 12,
-            // 2026, stated…" (2026-10-12).
+            // Not "page_age": it is when You.com last saw the page, not when the text was written. A Reuters topic
+            // page's old summary ("the frontrunner for the Republican nomination in the 2024 election") came dated
+            // today, and the answer said "Reuters on October 12, 2026, stated…".
             let snippet = truncate_chars(&said.join(" "), 400);
             Some(OperatorBrowserWebSearchItem { title, url, snippet })
         })

@@ -104,7 +104,7 @@ pub fn save(ctx: &LlamaContext, path: &Path, tokens: &[LlamaToken]) -> Result<()
 }
 
 /// Every change of engine, prompt or build starts a new file, up to 230 MB, and the old ones stayed for good: 18 files,
-/// 1.6 GB, on one PC after six months (14 Dec). One still wanted after this long is simply read again.
+/// 1.6 GB, on one PC after six months. One still wanted after this long is simply read again.
 const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
 
 /// Deletes the caches beside `saved` last written longer ago than `age`. Never `saved` itself.

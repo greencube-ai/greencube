@@ -24,27 +24,26 @@ const MARKS: &[(Lang, &[&str])] = &[
     (Lang::Ca, &["m'ha", "t'ha", "l'ha", "s'ha", "n'ha", "escrit", "m'han", "t'han", "què", "és", "amb", "també", "això", "aquest", "aquesta", "vull", "avui", "demà", "perquè", "quin", "quina", "dels", "puc", "tinc", "molt", "gràcies", "fes", "fes-me", "sisplau", "més", "meu", "meva", "nosaltres", "escriu", "escriu-me", "fer", "per", "els", "fes-ne", "posa", "doncs", "seva", "seu", "necessito", "unes", "uns", "diapositives", "vuit", "dues", "aquestes", "aquests", "afegeix", "afegeix-ne", "quantes", "quants", "ara", "massa", "mica", "línia", "linia", "temps", "segona", "segon", "només", "nomes", "abans", "treu", "torna", "torna-la", "fes-ne", "vull", "esquema-ho", "pots", "ahir", "veïns", "veins", "signa", "reunió", "propera",
         // Everyday words typed without accents (night round, 16 Nov).
         "ho", "hi", "altra", "altres", "vegada", "dilluns", "dimarts", "dimecres", "dijous", "divendres", "dissabte", "diumenge", "ordinador", "fent", "siguin", "digues",
-        // "quant em costaria anar-me'n del pis al març?" was answered in Portuguese (set j, m51, 30 Nov).
+        // "quant em costaria anar-me'n del pis al març?" was answered in Portuguese.
         "quant", "em", "pis", "març", "anar", "vindre", "meua", "meues", "hauria", "estic", "tens", "teu", "teva", "teua", "llavors", "aleshores",
-        // "Les meues converses les llegeix algú de GreenCube?" was answered in French (hater set, m53, 30 Nov).
+        // "Les meues converses les llegeix algú de GreenCube?" was answered in French.
         "converses", "llegeix", "algú", "algu", "meus", "teues", "nostres", "vostres",
         // "una pregunta q no te res a veure, quants anys te la terra" read as Spanish (long-chat set L05, m78 Cube 4B).
         "res", "anys", "veure", "tornem", "tornem-hi", "entenc", "l'entenc", "gens", "aixo", "perque",
-        // "Sí o no: l'inventari de la botiga és esta nit?" got a Spanish note: Valencian writes "esta" (hater set X092, m55, 30 Nov).
+        // "Sí o no: l'inventari de la botiga és esta nit?" got a Spanish note: Valencian writes "esta".
         "botiga", "nit", "feina", "inventari", "l'inventari", "vesprada", "matí",
         // "qui va guanyar l'eurocopa femenina de l'any passat" read as French on "qui" (round 4, 19 Nov).
         "guanyar", "guanyat", "guanya", "passat", "l'any", "aquell", "aquella", "quan", "d'on",
-        // "i quin dia de la setmana cau", "quin idioma es parla a andorra", "com es diu 'núvol'" were
-        // read as Spanish or English (Breaker R9-03, R9-14, m19, 20 Nov).
+        // "i quin dia de la setmana cau", "quin idioma es parla a andorra", "com es diu 'núvol'" were read as Spanish
+        // or English.
         "setmana", "cau", "falten", "parla", "parlen", "diu", "explica'm", "digue'm", "l'aigua", "línies", "linies",
         // "respon a l'Ana" was answered in French, "deixa de cobrar-me Amazon Prime" in Portuguese
         // (agent set, Cube, m32, 22 Nov).
         "respon", "respon-li", "contesta-li", "digues-li", "envia-li", "escriu-li", "esborra", "arxiva", "endreça", "endreca", "correus", "correu", "baixades",
         "descàrregues", "descarregues", "cobrar-me", "deixa", "deixeu", "endreça'm", "endreca'm", "endreçam", "endrecam", "endreça", "posa'm", "busca'm", "troba", "troba'm", "fitxers", "cançó", "canço",
-        // "digues-li al Marcos que les postres les porto jo" was answered in French on its two "les"
-        // (fresh set d, m36, 24 Nov).
+        // "digues-li al Marcos que les postres les porto jo" was answered in French on its two "les".
         "jo", "porto", "li", "quantes", "quants", "reserves", "obre-me'l", "fes-me'n",
-        // "Llegeix-me les notes de fotosíntesi" was answered in French (fresh set e, m37, 24 Nov).
+        // "Llegeix-me les notes de fotosíntesi" was answered in French.
         "llegeix", "llegeix-me", "fotosíntesi", "fotosintesi", "apunts", "diapositives", "endreça", "arxiva'l"]),
     (Lang::Fr, &["je", "est", "les", "des", "une", "pour", "avec", "quoi", "quel", "quelle", "pourquoi", "comment", "aujourd'hui", "ça", "c'est", "merci", "stp", "svp", "moi", "fais", "fais-moi", "mon", "ma", "sur", "qui", "qu'est-ce", "et", "ajoute", "ajouter", "enlève", "enleve", "mets", "dans", "aussi", "plutôt", "plutot",
         // "j'ai un exposé sur ChatGPT vendredi, tu peux me faire un support" got a Spanish deck (online decks, 14 Nov).
@@ -53,16 +52,16 @@ const MARKS: &[(Lang, &[&str])] = &[
     // ("...sobre la Renaixença catalana, vuit com a molt") got a Portuguese deck (v152, d03, 11-11).
     (Lang::Pt, &["você", "voce", "não", "nao", "uma", "qual", "quanto", "hoje", "obrigado", "obrigada", "isso", "ganhou", "quem", "faz", "faça", "meu", "minha", "também", "porquê", "então", "vocês", "fazer", "muito", "obrigad", "pra", "põe", "acrescenta", "cartões", "exemplo", "faz-me", "mim", "tá", "falando", "dois", "duas", "uns", "umas", "coloca", "você", "agora", "fica", "também",
         "um", "melhor", "ainda", "tudo", "onde", "ele", "ela", "eles", "elas", "esse", "essa", "isto", "sim", "tem", "ao", "aos"]),
-    // "una", "ha", "come", "cosa" are everyday Spanish too: a Spanish rental contract read
-    // as Italian ("una" five times) and its answers came back in Italian (robot, 14 Nov).
+    // "una", "ha", "come", "cosa" are everyday Spanish too: a Spanish rental contract read as Italian ("una" five
+    // times) and its answers came back in Italian.
     (Lang::It, &["che", "è", "il", "della", "sono", "quando", "oggi", "perché", "grazie", "chi", "vinto", "fammi", "sulla", "anche", "questo", "questa", "molto",
         // "mi fai una presentazione su Civita di Bagnoregio?" got a Spanish deck (online decks, 14 Nov).
         "fai", "di", "puoi", "vorrei", "sul", "nel", "dei", "degli", "ciao",
         "mio", "mia", "tuo", "tua", "scrivi", "dimmi", "gli", "alla", "alle", "dal", "dalla", "nella", "nelle", "ho", "hai", "tutto", "tutti", "ancora", "sempre", "adesso", "dopo", "bene", "fare", "essere", "avere"]),
-    // Not "was" or "die", English words too: "No, November 26, 2025, was a Friday... was a
-    // Thursday" got the offline note in German (Qwen, Breaker R9-02, 20 Nov).
+    // Not "was" or "die", English words too: "No, November 26, 2025, was a Friday... was a Thursday" got the offline
+    // note in German.
     (Lang::De, &["der", "das", "ist", "und", "nicht", "wie", "heute", "ich", "bitte", "warum", "wer", "mir", "eine", "über", "mach", "danke", "auch"]),
-    // Dutch: "kun je een mailtje schrijven naar mijn huisbaas" was answered in Spanish (14 Nov).
+    // Dutch: "kun je een mailtje schrijven naar mijn huisbaas" was answered in Spanish.
     (Lang::Nl, &["een", "het", "ik", "niet", "mijn", "naar", "kun", "kunt", "zijn", "voor", "maar", "ook", "waarom", "graag", "bedankt", "alsjeblieft", "maak", "mij", "jij", "wij", "hoe", "deze", "dit", "nog", "heb", "wil", "morgen"]),
 ];
 
@@ -157,16 +156,14 @@ fn of_in(message: &str, ui: Option<Lang>) -> Lang {
             })
             .count()
     };
-    // French endings Spanish and Catalan never write ("chronologique", "française",
-    // "histoire"): one mark each, so a French marker word is still needed. "frise
-    // chronologique de la revolution francaise stp" was answered in Spanish (robot, 11-12).
+    // French endings Spanish and Catalan never write ("chronologique", "française", "histoire"): one mark each, so a
+    // French marker word is still needed. "frise chronologique de la revolution francaise stp" was answered in Spanish.
     let french_endings = words
         .iter()
         .filter(|w| w.chars().count() > 5 && ["ique", "iques", "aise", "aises", "oire", "oires", "eux", "euse"].iter().any(|e| w.ends_with(e)))
         .count();
-    // Catalan's past with "va": "qui va guanyar el nobel" (Spanish says "va a ganar", French
-    // "qui a gagné"). Read as French on "qui", then answered in Spanish, and "i en castellà?"
-    // then got the answer in Catalan (Breaker R9-11, 20 Nov).
+    // Catalan's past with "va": "qui va guanyar el nobel" (Spanish says "va a ganar", French "qui a gagné"). Read as
+    // French on "qui", then answered in Spanish, and "i en castellà?" then got the answer in Catalan.
     let catalan_past = words
         .windows(2)
         .filter(|pair| {
@@ -182,10 +179,9 @@ fn of_in(message: &str, ui: Option<Lang>) -> Lang {
         .map(|(lang, list)| (*lang, score(list) + 2 * ending(*lang) + if *lang == Lang::Fr { french_endings } else { 0 } + if *lang == Lang::Ca { catalan_past } else { 0 }))
         .max_by_key(|(_, s)| *s);
     let spanish = crate::commands::reads_as_spanish(message);
-    // A long text has a few marks of every language: a Spanish contract read as Italian,
-    // then French (robot, 14 Nov). Read as Spanish, another language must beat Spanish's
-    // own words. Catalan shares many of them, so it must beat only those it never writes;
-    // in a Catalan app not even those, or a pasted Spanish text decides over the request.
+    // A long text has a few marks of every language: a Spanish contract read as Italian, then French. Read as Spanish,
+    // another language must beat Spanish's own words. Catalan shares many of them, so it must beat only those it never
+    // writes; in a Catalan app not even those, or a pasted Spanish text decides over the request.
     let spanish_words = score(&["el", "los", "las", "del", "que", "por", "para", "con", "pero", "está", "también", "son", "hay", "muy", "sus", "este", "esta", "cuando", "donde", "como", "una"]);
     match best {
         // Two marks, or one with a letter only that language uses.
@@ -606,8 +602,8 @@ pub fn removed_note(lang: Lang, kind: &str, n: usize) -> String {
     }
 }
 
-/// Several removed at once, in one sentence: "quita las 3 ultimas" got "Hecho: he quitado la
-/// tarjeta 8. Hecho: he quitado la tarjeta 9. Hecho: ..." (Breaker R9-05, m19, 20 Nov).
+/// Several removed at once, in one sentence: "quita las 3 ultimas" got "Hecho: he quitado la tarjeta 8. Hecho: he
+/// quitado la tarjeta 9. Hecho: ...".
 pub fn removed_many_note(lang: Lang, kind: &str, numbers: &[usize]) -> String {
     if numbers.len() < 2 {
         return numbers.first().map(|n| removed_note(lang, kind, *n)).unwrap_or_default();
@@ -686,7 +682,7 @@ pub fn less_text_note(lang: Lang) -> &'static str {
     }
 }
 
-/// "why are you showing me my files??" with no file shown or read in the chat (E17, m86 Qwen).
+/// "why are you showing me my files??" with no file shown or read in the chat.
 pub fn no_files_shown_note(lang: Lang) -> &'static str {
     match lang {
         Lang::Es => "No he mostrado ni leído ningún archivo tuyo en este chat. GreenCube solo busca o abre tus archivos cuando se lo pides.",
@@ -696,7 +692,7 @@ pub fn no_files_shown_note(lang: Lang) -> &'static str {
 }
 
 /// "sigue", "continue" under a document that is already whole: said by code. The engine wrote the same essay again
-/// under "He añadido una sección de conclusiones" (enemy set, m73, 6 Dec).
+/// under "He añadido una sección de conclusiones".
 pub fn document_complete_note(lang: Lang, words: usize) -> String {
     match lang {
         Lang::Es => format!("El texto ya está completo ({words} palabras). Dime qué añado, por ejemplo otra sección, ejemplos o un final más largo, o cuántas palabras quieres, y lo cambio."),
@@ -711,7 +707,7 @@ pub fn document_complete_note(lang: Lang, words: usize) -> String {
 }
 
 /// "why is it so short thats not 500" with 492 there: the count, by code. The engine said "I expanded the essay" and
-/// wrote nothing (enemy set, m73, 6 Dec).
+/// wrote nothing.
 pub fn length_close_note(lang: Lang, have: usize, asked: usize) -> String {
     match lang {
         Lang::Es => format!("Tiene {have} palabras, cerca de las {asked} que pediste. Si lo quieres más largo, dime cuántas palabras."),
@@ -725,7 +721,7 @@ pub fn length_close_note(lang: Lang, have: usize, asked: usize) -> String {
     }
 }
 
-/// A length the document already has: kept as it is, by code (enemy set E18, m75, 7 Dec).
+/// A length the document already has: kept as it is, by code.
 pub fn length_already_note(lang: Lang, have: usize, asked: usize, ceiling: bool) -> String {
     if ceiling {
         return match lang {
@@ -752,7 +748,7 @@ pub fn length_already_note(lang: Lang, have: usize, asked: usize, ceiling: bool)
 }
 
 /// A reply that said it changed a file: the app changes no file's words. "I have added milk to `shopping list.txt`"
-/// with milk already on it (enemy set, m73, 6 Dec).
+/// with milk already on it.
 pub fn file_unchanged_note(lang: Lang, name: &str) -> String {
     let named;
     let name = if name.trim().is_empty() {
@@ -796,9 +792,8 @@ pub fn made_a_document_note(lang: Lang) -> &'static str {
     }
 }
 
-/// "count the words": the document's words, counted by code. The engine said "approximately 380" of an essay of
-/// 492 (enemy set, m73, 6 Dec).
-/// "why is it so long now": the count, and how to change it (E15, m88 Qwen).
+/// "count the words": the document's words, counted by code. The engine said "approximately 380" of an essay of 492.
+/// "why is it so long now": the count, and how to change it.
 pub fn length_why_note(lang: Lang, words: usize) -> String {
     match lang {
         Lang::Es => format!("Tiene {words} palabras. Si lo quieres más corto o más largo, dime cuántas palabras y lo cambio."),
@@ -960,7 +955,7 @@ mod tests {
 
     #[test]
     fn short_french_and_italian_deck_asks_are_not_spanish() {
-        // Made-up asks of the same shape as the online deck misses (14 Nov).
+        // Made-up asks of the same shape as the online deck misses.
         assert_eq!(of("j'ai un oral sur les abeilles lundi, tu peux me faire un truc à montrer ?"), Lang::Fr);
         assert_eq!(of("mi fai una presentazione su Matera per la classe?"), Lang::It);
         assert_eq!(of("hazme una presentacion sobre las abejas para el lunes"), Lang::Es, "Spanish stays Spanish");
@@ -1045,13 +1040,13 @@ pub fn es_or_ca_by_words(message: &str) -> Option<Lang> {
         "amb", "sense", "tinc", "quant", "quants", "quanta", "quantes", "aquesta", "aquest", "aquests", "què", "perquè", "també", "vull", "puc", "fer", "meu", "meva", "meus",
         "dels", "als", "pel", "pels", "doncs", "gaire", "avui", "demà", "dimecres", "dijous", "divendres", "dissabte", "diumenge", "dilluns", "dimarts", "sóc", "estic", "ets",
         "teu", "teva", "nosaltres", "vosaltres", "seva", "quin", "quina", "quines", "quins", "res", "algú", "mai", "encara", "ja", "són", "l'", "d'", "m'", "t'", "s'",
-        // "envia un whats al 624664115: arribo a les 8" got English (fresh set c, m35).
+        // "envia un whats al 624664115: arribo a les 8" got English.
         "arribo", "arribaré", "dient", "digues", "envia'm", "escriu", "vinc", "vaig",
-        // "q havia de comprar?" was answered in Portuguese (fresh set f, m38, 24 Nov).
+        // "q havia de comprar?" was answered in Portuguese.
         "havia", "havies", "havíem", "hauria", "hauries", "haig", "puguis", "vulguis", "llista", "comprar-ho",
-        // "Ajuda'm a contestar a la mare" was answered in Portuguese about tides (set g, m40c, 25 Nov).
+        // "Ajuda'm a contestar a la mare" was answered in Portuguese about tides.
         "ajuda'm", "ajudam", "digues-li", "meua", "meues", "comence", "quan", "endreça'm", "fes-me", "posa'm",
-        // "fes un mapa conceptual de les capes de la terra" (n-m96-Qwen N16, 10 Dec): Spanish never writes "fes".
+        // "fes un mapa conceptual de les capes de la terra": Spanish never writes "fes".
         "fes",
     ];
     const ES: &[&str] = &[

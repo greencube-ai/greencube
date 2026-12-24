@@ -91,9 +91,8 @@ fn load(path: &std::path::Path) -> anyhow::Result<(LlamaContext<'static>, &'stat
         path,
         &LlamaModelParams::default().with_n_gpu_layers(0),
     )?));
-    // Small on purpose: routing runs before every message, and the app froze twice
-    // with a 2,048-token context here (robot, 14 Nov). Passages get their own context
-    // for as long as they are read (see `passages_within`).
+    // Small on purpose: routing runs before every message, and the app froze twice with a 2,048-token context here.
+    // Passages get their own context for as long as they are read (see `passages_within`).
     let params = LlamaContextParams::default()
         .with_n_ctx(std::num::NonZeroU32::new(512))
         .with_n_batch(512)
@@ -321,10 +320,9 @@ fn asks_for_deck_from(vector: &[f32], weights: &[f32], bias: f32, dim: usize) ->
 /// background after the router loads, so no message waits for them.
 static SUBJECTS: OnceLock<Vec<(&'static str, Vec<f32>)>> = OnceLock::new();
 
-/// The subjects' vectors, made once offline (examples/drawing_intent_eval.rs,
-/// WRITE_SUBJECTS) with the same model the app ships: computing them on the
-/// user's machine took 16 s of processor (2026-11-07). Count and dimension,
-/// then per vector a scale and its values as bytes.
+/// The subjects' vectors, made once offline (examples/drawing_intent_eval.rs, WRITE_SUBJECTS) with the same model the
+/// app ships: computing them on the user's machine took 16 s of processor. Count and dimension, then per vector a scale
+/// and its values as bytes.
 static SHIPPED_SUBJECTS: &[u8] = include_bytes!("subject_vectors.bin");
 
 /// The shipped vectors, when they match today's list of drawable subjects.
@@ -437,11 +435,9 @@ pub fn search_query(text: &str) -> Option<Vec<f32>> {
     embed_with(&mut guard, "task: search result | query: ", text)
 }
 
-/// Passages of a file, as retrieval compares them with `search_query`, in order (None
-/// for one that could not be read). Kept for the session by their text, so a file asked
-/// about again is not read again. Read with every core, then back to two: picking
-/// passages happens before the engine writes, and two threads took 18 s for a 74k-character
-/// handbook (14 Nov).
+/// Passages of a file, as retrieval compares them with `search_query`, in order (None for one that could not be read).
+/// Kept for the session by their text, so a file asked about again is not read again. Read with every core, then back
+/// to two: picking passages happens before the engine writes, and two threads took 18 s for a 74k-character handbook.
 const PACK_TOKENS: u32 = 2048;
 const PACK_SEQS: usize = 8;
 

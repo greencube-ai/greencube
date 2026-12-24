@@ -100,8 +100,8 @@ fn tables_in(text: &str) -> Vec<Table> {
     };
     for line in text.lines() {
         let row = cells(line);
-        // A section name on its own line ("INCOME", "EXPENSES") is part of the table: it
-        // split a budget so its Mortgage row was taken for the header (14 Nov).
+        // A section name on its own line ("INCOME", "EXPENSES") is part of the table: it split a budget so its Mortgage
+        // row was taken for the header.
         if row.len() == 1 && !row[0].is_empty() && !run.is_empty() && row[0].chars().count() <= 40 {
             continue;
         }
@@ -152,11 +152,10 @@ fn shown(v: f64) -> String {
     if r == r.trunc() { format!("{}", r as i64) } else { format!("{r}") }
 }
 
-/// The facts for the prompt, or None when the question names nothing in a table.
-/// Money in and out of a budget table (a column of kinds, "gasto"/"ingreso" or "expense"/"income", and an
-/// amount): totals, the balance and where most goes, worked out by the app, and the total without what
-/// they leave out ("sin contar lo de la hucha"). "¿cuánto me he gastado este mes y en qué se me va más el
-/// dinero?" summed the right 21 amounts to 974,83 for 1.123,37 (hater set X042, m55, 30 Nov).
+/// The facts for the prompt, or None when the question names nothing in a table. Money in and out of a budget table (a
+/// column of kinds, "gasto"/"ingreso" or "expense"/"income", and an amount): totals, the balance and where most goes,
+/// worked out by the app, and the total without what they leave out ("sin contar lo de la hucha"). "¿cuánto me he
+/// gastado este mes y en qué se me va más el dinero?" summed the right 21 amounts to 974,83 for 1.123,37.
 pub fn money_summary(question: &str, documents: &[(String, String)]) -> Option<String> {
     let plain = format!(" {} ", normalize(question));
     const ASK: &[&str] = &[
@@ -224,11 +223,11 @@ pub fn money_summary(question: &str, documents: &[(String, String)]) -> Option<S
                 }
                 by.sort_by(|a, b| b.1.total_cmp(&a.1));
                 // Every category, biggest first: with only the top 3, "how much did I spend on going out" (Ocio, 4th)
-                // was summed by the engine to 73,24 for 52,79 (angles set A13, m59, 1 Dec).
+                // was summed by the engine to 73,24 for 52,79.
                 let top: Vec<String> = by.iter().take(14).map(|(n, v)| format!("{n} {}", money(*v))).collect();
                 line.push_str(&format!("; most {out_word} by {}: {}", table.header[c], top.join(", ")));
                 // A category named ("cuánto me gasté en comida"): its own total and rows. The engine added a USB cable
-                // to the food (set j, Qwen, m55, 30 Nov).
+                // to the food.
                 for (n, v) in &by {
                     let nn = normalize(n);
                     let said = nn.chars().count() >= 3 && (plain.contains(&format!(" {nn}")) || crate::files_agent::same_in_other_languages(&nn).iter().any(|o| plain.contains(&format!(" {o}"))));
@@ -273,8 +272,8 @@ pub fn summary(question: &str, documents: &[(String, String)]) -> Option<String>
             words.push(w.to_string());
         }
     }
-    // What is left out is not what is asked about: "the most money, not counting savings"
-    // matched the savings row and gave its numbers (14 Nov). The words after go unread.
+    // What is left out is not what is asked about: "the most money, not counting savings" matched the savings row and
+    // gave its numbers. The words after go unread.
     let mut left_out: Vec<String> = Vec::new();
     for marker in [["not", "counting"], ["excluding", ""], ["except", ""], ["apart", "from"], ["sin", "contar"], ["excepto", ""], ["without", ""], ["salvo", ""]] {
         if let Some(at) = words.windows(2).position(|w| w[0] == marker[0] && (marker[1].is_empty() || w[1] == marker[1])).or_else(|| (marker[1].is_empty() && words.last().is_some_and(|w| w == marker[0])).then(|| words.len() - 1)) {
@@ -283,8 +282,7 @@ pub fn summary(question: &str, documents: &[(String, String)]) -> Option<String>
             words.truncate(at);
         }
     }
-    // A table's own total row is not one of its lines: "TOTAL 220,495" was the biggest
-    // "cost" in a project budget (14 Nov).
+    // A table's own total row is not one of its lines: "TOTAL 220,495" was the biggest "cost" in a project budget.
     let is_total = |label: &str| {
         let l = normalize(label);
         l == "total" || l == "totals" || l == "sum" || l == "suma" || l.starts_with("total ") || l.starts_with("grand total") || l.starts_with("subtotal")

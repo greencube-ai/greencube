@@ -1,9 +1,7 @@
-//! Free-body diagrams drawn by code: the object, the surface it is on, and an
-//! arrow for each force with its name. The engine fills a short form after its
-//! answer (each force's name and its direction from a fixed list); code draws
-//! the arrows where they point. "can u draw the forces" after a question about
-//! a box pushed across a floor got a concept map (robot, 2026-11-06): forces
-//! are arrows, and a physics teacher draws them as arrows.
+//! Free-body diagrams drawn by code: the object, the surface it is on, and an arrow for each force with its name. The
+//! engine fills a short form after its answer (each force's name and its direction from a fixed list); code draws the
+//! arrows where they point. "can u draw the forces" after a question about a box pushed across a floor got a concept
+//! map: forces are arrows, and a physics teacher draws them as arrows.
 
 use serde_json::{json, Value};
 
@@ -38,7 +36,7 @@ pub const FORM_ROOM: u32 = 260;
 /// make no sense and the force is left out rather than drawn wrong.
 pub fn card_from_form(form: &Value) -> Option<Value> {
     let title = form.get("title").and_then(Value::as_str).map(str::trim).filter(|t| t.chars().count() >= 2)?.to_string();
-    // The object's name, when it is one: E2B wrote "description" in it (robot, 2026-11-06).
+    // The object's name, when it is one: E2B wrote "description" in it.
     const NOT_A_NAME: &[&str] = &["description", "descripcion", "object", "objeto", "diagram", "diagrama", "item", "thing", "body", "cuerpo", "name", "nombre", "title", "titulo"];
     let object = form
         .get("object")

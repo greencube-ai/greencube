@@ -1,11 +1,9 @@
-//! Which agent a message asks for, when the word rules cannot tell: a small classifier on
-//! the embedding model's vector (weights in agent_intent_weights.rs, written by
-//! examples/agent_intent_eval). Word lists never keep up with how people ask ("my desktop is
-//! full of crap again, fix it", "did Laura from HR ever send me that contract?"); trained on
-//! 170 helper-written messages and tested on 100 it never saw, rules alone got 76/100 and
-//! rules then this classifier 92/100 at 0.7, with one start that should not have happened
-//! ("can you read emails?") (15 Nov). The rules always decide first; this only speaks when
-//! they say nothing, when it is sure, and never for a long brief or pasted text.
+//! Which agent a message asks for, when the word rules cannot tell: a small classifier on the embedding model's vector
+//! (weights in agent_intent_weights.rs, written by examples/agent_intent_eval). Word lists never keep up with how
+//! people ask ("my desktop is full of crap again, fix it", "did Laura from HR ever send me that contract?"); trained on
+//! 170 helper-written messages and tested on 100 it never saw, rules alone got 76/100 and rules then this classifier
+//! 92/100 at 0.7, with one start that should not have happened ("can you read emails?"). The rules always decide first;
+//! this only speaks when they say nothing, when it is sure, and never for a long brief or pasted text.
 
 use crate::agent_intent_weights::{BIAS, DIM, WEIGHTS};
 

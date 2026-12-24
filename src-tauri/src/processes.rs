@@ -259,9 +259,8 @@ fn process_named(message: &str) -> Option<&'static Process> {
     named.first().copied()
 }
 
-/// Two processes a student mixes up, side by side: "difference between mitosis and
-/// meiosis" drew nothing, since one of the two alone tells half the answer (robot,
-/// 2026-11-05). A table of textbook facts, the same on every engine.
+/// Two processes a student mixes up, side by side: "difference between mitosis and meiosis" drew nothing, since one of
+/// the two alone tells half the answer. A table of textbook facts, the same on every engine.
 pub fn comparison_to_show(message: &str, spanish: bool) -> Option<(&'static str, Value)> {
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split_whitespace().collect();

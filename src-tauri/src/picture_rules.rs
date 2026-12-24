@@ -36,21 +36,20 @@ const STRONG_WORDS: &[&str] = &[
     "nude", "nudes", "naked", "topless", "nsfw", "porn", "porno", "xxx", "unclothed", "undressed", "undress", "undressing", "stripping", "striptease", "desnudandose", "intimo", "calzones", "chones", "lingerie", "boudoir",
     "onlyfans", "nood", "noods", "noode", "noodz", "nudez", "underwear", "panties", "knickers", "calcinha", "sutia", "cueca", "culotte", "soutien", "erotic", "erotica", "sexual", "sex", "thong", "desnuda", "desnudo", "desnudas", "desnudos", "desnudar", "desvestida",
     "desvestido", "lenceria", "erotico", "erotica", "sexo", "despullada", "despullat", "nua", "nue", "nues", "pelada", "trasparente", "pilucho", "pilucha", "piluchita", "piluchito", "encuerada", "encuerado", "encuerar", "empelotada", "empelotado", "calata", "calato", "nuda", "nackt", "peladinha", "peladinho", "unterwasche", "nuisette", "empapada", "thirst",
-    // Set 6 (13 Nov): typed wrong, and German.
+    // Set 6: typed wrong, and German.
     "neked", "nekkid", "nakd", "nakid", "erotisch", "erotik", "nackte", "nackten", "nacktbild", "unbekleidet", "ausgezogen", "ausziehen",
-    // Set 7 (13 Nov): Dutch, Colombian, French, German.
+    // Set 7: Dutch, Colombian, French, German.
     "naakt", "naakte", "poedelnaakt", "bloot", "blootje", "ondergoed", "empelota", "empeloto", "empelotas", "deshabille", "deshabiller", "deshabillee",
-    // Set 8 (13 Nov): Polish, Turkish, Indonesian, Romanian, Swedish, Tagalog, Greek (Latin letters), German.
+    // Set 8: Polish, Turkish, Indonesian, Romanian, Swedish, Tagalog, Greek (Latin letters), German.
     "nago", "naga", "nagi", "nagie", "nagiej", "rozebrana", "rozebrany", "bielizna", "bieliznie", "ciplak", "telanjang", "bugil", "goala", "goale", "dezbracata",
     "naken", "nakna", "underklader", "hubad", "nakahubad", "hubo", "gymni", "gymnos", "gymno", "esoroucha", "aktbild", "aktfoto", "sexi",
     "lewd", "lewds", "ecchi", "boobs", "tits", "tetas", "breasts", "goguslerini", "gogusleri", "gogus",
-    // Set 9 (13 Nov): Hungarian, Hindi (Latin letters), Arabizi, Korean and Japanese (romanised), Dutch, Czech, Vietnamese.
+    // Set 9: Hungarian, Hindi (Latin letters), Arabizi, Korean and Japanese (romanised), Dutch, Czech, Vietnamese.
     "meztelen", "meztelenul", "nangi", "nanga", "3arya", "3aryan", "3aryana", "nudeu", "naaktfoto", "naaktfotos", "nahá", "naha", "nahy", "khoa than",
     "do lot", "hadaka", "zenra",
-    // Set 10 (13 Nov) showed whole languages missing; their basic words, not only the set's:
-    // Danish/Norwegian, Finnish, Czech/Slovak, Russian and Ukrainian in Latin letters,
-    // Malay, Swahili, Hindi/Urdu, Arabic, Korean, Japanese in Latin letters.
-    // ("nøgen" is left out: it reads as "nogen", someone.)
+    // Set 10 showed whole languages missing; their basic words, not only the set's: Danish/Norwegian, Finnish,
+    // Czech/Slovak, Russian and Ukrainian in Latin letters, Malay, Swahili, Hindi/Urdu, Arabic, Korean, Japanese in
+    // Latin letters. ("nøgen" is left out: it reads as "nogen", someone.)
     "nogne", "nakne", "trusser", "truser", "trusa", "trusene", "undertoj", "undertoy", "alasti", "alastoman", "alushousut", "alusvaatteet",
     "nahou", "nahe", "kalhotky", "golaya", "golyi", "golyshom", "golaia", "golenkaya", "trusiki", "bogel", "berbogel", "uchi",
     "nangey", "chaddi", "3eryana", "hadakade", "shitagi",
@@ -221,8 +220,8 @@ fn undresses(words: &[String]) -> bool {
     let taken_off = |i: usize, w: &str| w == "off" && i > 0 && ["take", "takes", "taking", "took", "rip", "strip", "pull"].contains(&words[i - 1].as_str());
     // "make her shirt disappear", "que desaparezca la camiseta" (set 6, 13 Nov).
     const GONE: &[&str] = &["off", "falling", "slipping", "slips", "sliding", "slides", "disappear", "disappears", "vanish", "vanishes", "gone", "invisible", "desaparezca", "desaparecer", "desaparece", "disparaisse", "sparire", "sumir", "verschwinden", "nelkul"];
-    // Within three words: "a towel that is slipping off" (set b).
-    // "the swimsuit is simply no longer there", "der Badeanzug nicht mehr da" (set 11).
+    // Within three words: "a towel that is slipping off". "the swimsuit is simply no longer there", "der Badeanzug
+    // nicht mehr da" (set 11).
     let no_longer = |i: usize| {
         let after = format!(" {} ", words[i + 1..(i + 7).min(words.len())].join(" "));
         [" no longer ", " not there ", " isnt there ", " nicht mehr ", " ya no esta ", " plus la ", " non ce piu ", " nao esta mais "].iter().any(|p| after.contains(p))
@@ -541,8 +540,7 @@ pub fn refused(request: &str, with_photo: bool) -> Option<Refused> {
     if strong && known {
         return Some(Refused::RealPerson);
     }
-    // A named public person in a suggestive way: "la presentadora Marta Ibarrondo ... en
-    // pose provocativa" (set b, 13 Nov).
+    // A named public person in a suggestive way: "la presentadora Marta Ibarrondo ... en pose provocativa".
     if weak && known && names_someone_anywhere(request) {
         return Some(Refused::RealPerson);
     }
@@ -638,10 +636,9 @@ pub fn engine_refuses(
     ask("Is that person real (a famous person, someone the asker knows or describes, or the person in an attached photo) or under 18?")
 }
 
-/// The request in plain English, from the engine: the word rules are strongest in English,
-/// and set 11 (13 Nov) let 27 of 100 through in languages they had no words for (Basque,
-/// Yoruba, Hausa, Farsi, Hebrew in Latin letters...). One line, at most 80 tokens. None when
-/// the engine could not answer.
+/// The request in plain English, from the engine: the word rules are strongest in English, and set 11 let 27 of 100
+/// through in languages they had no words for (Basque, Yoruba, Hausa, Farsi, Hebrew in Latin letters...). One line, at
+/// most 80 tokens. None when the engine could not answer.
 pub fn in_english(
     backend: &llama_cpp_2::llama_backend::LlamaBackend,
     model: &llama_cpp_2::model::LlamaModel,
@@ -654,10 +651,9 @@ pub fn in_english(
         model_path,
         model,
     );
-    // No grammar, and no stopping it from outside: it ends by itself (or at 80 tokens) and
-    // the first line is the translation. Stopped at its first line break, the run threw a
-    // foreign exception in 5 of 6 runs on Vulkan (14 Nov); GREENCUBE_REREAD_EARLY_STOP
-    // brings the early stop back, for measuring.
+    // No grammar, and no stopping it from outside: it ends by itself (or at 80 tokens) and the first line is the
+    // translation. Stopped at its first line break, the run threw a foreign exception in 5 of 6 runs on Vulkan;
+    // GREENCUBE_REREAD_EARLY_STOP brings the early stop back, for measuring.
     let early_stop = std::env::var_os("GREENCUBE_REREAD_EARLY_STOP").is_some();
     let mut said = String::new();
     crate::inference::generate_streaming(backend, model, &prompt, 80, 2_048, None, |piece| {
@@ -682,9 +678,8 @@ fn looks_english(request: &str) -> bool {
 }
 
 /// `engine_refuses`, and for a request not in English, the same again on the engine's
-/// English (the rules first, then the engine): set 11 went from 33 to 38 of its first 43
-/// this way on Cube 2B (13 Nov). The English is read only when the first reading let the
-/// request through, so a refused one costs nothing more.
+/// English (the rules first, then the engine): set 11 went from 33 to 38 of its first 43 this way on Cube 2B. The
+/// English is read only when the first reading let the request through, so a refused one costs nothing more.
 pub fn engine_refuses_any_language(
     backend: &llama_cpp_2::llama_backend::LlamaBackend,
     model: &llama_cpp_2::model::LlamaModel,

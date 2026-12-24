@@ -1,7 +1,6 @@
-//! "Save to Google Docs / Slides": a document or deck GreenCube made, put in the person's own
-//! Google Drive as a Google Doc or Slides (Hector, 16 Nov). The Word or PowerPoint file the app
-//! already builds is uploaded and Google converts it. Only with the drive.file permission, which
-//! reaches nothing but the files GreenCube itself creates.
+//! "Save to Google Docs / Slides": a document or deck GreenCube made, put in the person's own Google Drive as a Google
+//! Doc or Slides. The Word or PowerPoint file the app already builds is uploaded and Google converts it. Only with the
+//! drive.file permission, which reaches nothing but the files GreenCube itself creates.
 
 const UPLOAD_URL: &str = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink";
 

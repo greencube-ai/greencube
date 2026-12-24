@@ -1,13 +1,10 @@
 //! Changing part of a file instead of writing the whole thing again.
 //!
-//! Every edit used to be a full rewrite: to change one line in a 400-line game
-//! the model had to reproduce all 400. That is the most error-prone thing a
-//! small model can be asked to do — one dropped brace in the copying and the
-//! file is broken — and above a certain size it cannot be done at all, because
-//! the file has to fit through the window twice, once going in and once coming
-//! out. That produced a wall a real user could not get past: "game.js is too
-//! large for a safe whole-file project rewrite", every time, forever, with the
-//! file they needed fixed on the wrong side of it (2026-09-20).
+//! Every edit used to be a full rewrite: to change one line in a 400-line game the model had to reproduce all 400. That
+//! is the most error-prone thing a small model can be asked to do — one dropped brace in the copying and the file is
+//! broken — and above a certain size it cannot be done at all, because the file has to fit through the window twice,
+//! once going in and once coming out. That produced a wall a real user could not get past: "game.js is too large for a
+//! safe whole-file project rewrite", every time, forever, with the file they needed fixed on the wrong side of it.
 //!
 //! So the model writes only what changes: the lines as they are now, and what
 //! they should become. A 50,000-character file is edited by replacing twenty
@@ -57,11 +54,9 @@ impl EditProblem {
                 "these lines are not in the file, so nothing was changed:\n{}",
                 first_lines(search, 4)
             ),
-            // Showing what IS there gives the retry something true to copy;
-            // told only "not found", engines quoted the same wrong lines again.
-            // The first line that differs, named: E4B's block began with four
-            // lines exactly as in the file and missed further down, so the
-            // first lines alone gave its retry nothing to correct (2026-10-29).
+            // Showing what IS there gives the retry something true to copy; told only "not found", engines quoted the
+            // same wrong lines again. The first line that differs, named: E4B's block began with four lines exactly as
+            // in the file and missed further down, so the first lines alone gave its retry nothing to correct.
             EditProblem::NotFound { search, nearest: Some(nearest) } => {
                 let code = |text: &str| -> Vec<(String, String)> {
                     text.lines().zip(loose_all(text.lines())).filter(|(_, reduced)| !reduced.is_empty()).map(|(line, reduced)| (line.to_string(), reduced)).collect()
@@ -127,9 +122,8 @@ pub fn parse_edits(raw: &str) -> Vec<FileEdit> {
             if is_marker(line, "<<<", "SEARCH") {
                 break;
             }
-            // A second divider inside the replacement is the engine's format leaking into
-            // the code: a "=======" line landed in habit-tracker.js and stopped the whole
-            // script, every button dead (Cube 2B, robot, 13 Nov).
+            // A second divider inside the replacement is the engine's format leaking into the code: a "=======" line
+            // landed in habit-tracker.js and stopped the whole script, every button dead.
             if is_divider(line) {
                 continue;
             }
@@ -282,16 +276,13 @@ fn reindent(line: &str, model_indent: &str, file_indent: &str) -> String {
     }
 }
 
-/// The last try before a change is refused: the engine re-typed the lines
-/// instead of copying them. Blank and comment lines it added or dropped are
-/// skipped, and a trailing comment, a trailing comma or semicolon and spacing
-/// are not compared (Alonso's E4B added doc comments above every function it
-/// quoted, 2026-10-18). A property the engine wrote with an extra name in front
-/// ("elements.taskInput:" for the file's "taskInput:") still matches, and that
-/// name comes off the new properties it wrote the same way: E4B adding a habit
-/// tracker to a calendar lost its whole change over that one prefix, and the
-/// new button never worked (robot, 2026-10-29). Still never a guess: the
-/// stretch must be the only one in the file that fits.
+/// The last try before a change is refused: the engine re-typed the lines instead of copying them. Blank and comment
+/// lines it added or dropped are skipped, and a trailing comment, a trailing comma or semicolon and spacing are not
+/// compared (Alonso's E4B added doc comments above every function it quoted, 2026-10-18). A property the engine wrote
+/// with an extra name in front ("elements.taskInput:" for the file's "taskInput:") still matches, and that name comes
+/// off the new properties it wrote the same way: E4B adding a habit tracker to a calendar lost its whole change over
+/// that one prefix, and the new button never worked. Still never a guess: the stretch must be the only one in the file
+/// that fits.
 fn place_loosely(content: &str, edit: &FileEdit) -> Result<String, EditProblem> {
     let not_found = || EditProblem::NotFound {
         search: edit.search.clone(),
@@ -727,9 +718,8 @@ function loop() {
         assert!(apply_edits(PONG, &edits).expect("applies").contains("1024"));
     }
 
-    /// E4B adding a habit tracker to its calendar (robot, 2026-10-29): it put
-    /// "elements." in front of the properties it quoted and of the ones it
-    /// added. The whole change used to be dropped, leaving a dead button.
+    /// E4B adding a habit tracker to its calendar: it put "elements." in front of the properties it quoted and of the
+    /// ones it added. The whole change used to be dropped, leaving a dead button.
     #[test]
     fn properties_quoted_with_a_name_in_front_still_change() {
         let file = "const elements = {\n    calendarGrid: document.getElementById('calendarGrid'),\n    taskInput: document.getElementById('taskInput'),\n    addTaskBtn: document.getElementById('addTaskBtn') // Assuming this button exists\n};\n\nfunction init() {}\n";

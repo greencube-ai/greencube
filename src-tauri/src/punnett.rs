@@ -25,9 +25,8 @@ pub fn square_to_show(message: &str, spanish: bool) -> Option<Value> {
     }
     let (mother, father) = first_cross(message)?;
     let mut card = square(&mother, &father, spanish);
-    // Asked for the F2 too ("AA con aa, qué sale en la F1 y luego en la F2"): the F1
-    // is all one genotype, so the F2 is that genotype crossed with itself. E2B gave
-    // the F2 in words and wrong, "3 heterozygous to 1 homozygous" (robot, 2026-11-05).
+    // Asked for the F2 too ("AA con aa, qué sale en la F1 y luego en la F2"): the F1 is all one genotype, so the F2 is
+    // that genotype crossed with itself. E2B gave the F2 in words and wrong, "3 heterozygous to 1 homozygous".
     let f1 = card["rows"].as_array().and_then(|rows| {
         let cells: Vec<&str> = rows.iter().filter_map(|row| row.as_array()).flat_map(|row| row.iter().skip(1).filter_map(|c| c.as_str())).collect();
         let first = *cells.first()?;

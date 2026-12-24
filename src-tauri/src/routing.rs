@@ -194,14 +194,12 @@ const PICTURE_ASKS: &[&str] = &[
     "erstelle", "erstell", "mach", "generiere", "quero", "preciso", "vull", "necessito",
 ];
 
-/// A message that asks to be shown a picture of something, in plain words:
-/// "un árbol con sus raíces, en dibujo", "pic of a castle at night". Words alone
-/// are not enough: "what conclusion can I draw", "the plot", "dibujo técnico qué
-/// es", "la imagen de marca de mi tienda". One rule for every kind of drawing, so
-/// a way of asking learned once works for all of them. Before this each kind had
-/// its own list, and 29 of 30 ways of asking got no picture (robot, 2026-11-02).
+/// A message that asks to be shown a picture of something, in plain words: "un árbol con sus raíces, en dibujo", "pic
+/// of a castle at night". Words alone are not enough: "what conclusion can I draw", "the plot", "dibujo técnico qué
+/// es", "la imagen de marca de mi tienda". One rule for every kind of drawing, so a way of asking learned once works
+/// for all of them. Before this each kind had its own list, and 29 of 30 ways of asking got no picture.
 pub fn asks_for_a_drawing(message: &str) -> bool {
-    // "pls dont draw anything, just explain" was offered Images (2026-11-06).
+    // "pls dont draw anything, just explain" was offered Images.
     !matches!(crate::visual_intent::asked(message), crate::visual_intent::Visual::Refused)
         && !crate::visual_intent::talks_about_a_visual(message)
         && asks_for_a_drawing_plainly(message)
@@ -212,7 +210,7 @@ pub fn opens_as_a_question(message: &str) -> bool {
     const QUESTION: &[&str] = &[
         "how ", "what ", "whats ", "why ", "which ", "when ", "where ", "who ", "is ", "are ", "should ", "como ", "que ", "por que ", "cual ", "cuanto ", "cuanta ", "donde ", "cuando ", "quien ",
     ];
-    // Chat shorthand for "what" before "is"/"means": "q is equilibration again", "k es la plusvalia" (enemy set E06, m81 Qwen).
+    // Chat shorthand for "what" before "is"/"means": "q is equilibration again", "k es la plusvalia".
     const SHORT: &[&str] = &["q ", "k ", "wat ", "wht ", "wut "];
     const BE: &[&str] = &["is ", "es ", "are ", "son ", "was ", "era ", "means ", "significa ", "vol dir ", "mean "];
     let plain = normalize(message);
@@ -220,9 +218,8 @@ pub fn opens_as_a_question(message: &str) -> bool {
         || SHORT.iter().any(|s| plain.strip_prefix(s).is_some_and(|rest| BE.iter().any(|b| rest.starts_with(b))))
 }
 
-/// A cartoon of something, named in a few words with no verb: "una rana de dibujos
-/// animados muy mona" got a made-up answer about Rango (Qwen, robot, 2026-11-04). Not
-/// a sentence about cartoons: "mi serie de dibujos animados favorita es Bluey".
+/// A cartoon of something, named in a few words with no verb: "una rana de dibujos animados muy mona" got a made-up
+/// answer about Rango. Not a sentence about cartoons: "mi serie de dibujos animados favorita es Bluey".
 fn cartoon_of_something(spaced: &str, words: &[&str]) -> bool {
     let named = [" de dibujos animados ", " dibujo animado ", " a cartoon ", " cute cartoon ", " kawaii ", " chibi "].iter().any(|p| spaced.contains(p));
     const SENTENCE: &[&str] = &[
@@ -251,7 +248,7 @@ fn asks_for_a_drawing_plainly(message: &str) -> bool {
         " how do i ", " how to ", " how can i ", " how should i ", " como se dice ", " como se dibuja ", " como dibujo ", " como dibujar ", " can i draw ", " i draw ", " que significa ",
         " what does ", " dibujo tecnico ", " dibujos animados ", " in a draw ", " a draw in ", " to draw ", " a dibujar ", " draw a conclusion ", " draw conclusions ", " draw attention ",
         " draw the line ", " draw from ", " draw on ", " draw a parallel ",
-        // "draw me a comparison between capitalism and communism" got the Images tab (enemy set E37, m87 Qwen).
+        // "draw me a comparison between capitalism and communism" got the Images tab.
         " draw a comparison ", " draw me a comparison ", " draw comparisons ", " draw a distinction ", " draw me a distinction ", " draw a contrast ", " draw me a conclusion ", " picture this ", " big picture ", " mala pinta ", " buena pinta ", " tiene pinta ", " pinta bien ", " pinta mal ",
         " me da pinta ", " un dibujante ", " the draw ", " a draw ", " draw a card ", " draw blood ", " draw money ", " draw up ", " que pinta ", " como pinta ",
         // "y q pinta robespierre en todo esto" (what's his role) got "images are made in Images" (rerun 20 Nov).
@@ -262,8 +259,7 @@ fn asks_for_a_drawing_plainly(message: &str) -> bool {
     if NOT_ASKING.iter().any(|p| spaced.contains(p)) && !cartoon_of_something(&spaced, &words) {
         return false;
     }
-    // Paint for a room is not a picture: "how many litres of paint do I need to
-    // paint a room" was offered Images (robot, 2026-11-03).
+    // Paint for a room is not a picture: "how many litres of paint do I need to paint a room" was offered Images.
     const SURFACES: &[&str] = &[
         "room", "rooms", "wall", "walls", "house", "ceiling", "fence", "door", "doors", "kitchen", "bedroom", "car", "nails", "furniture", "habitacion", "pared", "paredes",
         "techo", "casa", "valla", "puerta", "puertas", "cocina", "coche", "unas", "muebles", "piso",
@@ -290,7 +286,7 @@ fn asks_for_a_drawing_plainly(message: &str) -> bool {
     if crate::math_text::holds_an_equation(message) && !words.iter().any(|w| PICTURE_NOUNS.contains(w) && !of_maths(w)) {
         return false;
     }
-    // "drew me a house with a garden": the past tense typed for the verb (robot, 2026-11-04).
+    // "drew me a house with a garden": the past tense typed for the verb.
     if ["drew me ", "drew a ", "drew an "].iter().any(|typo| plain.starts_with(typo)) {
         return true;
     }
@@ -302,8 +298,7 @@ fn asks_for_a_drawing_plainly(message: &str) -> bool {
     ]
     .iter()
     .any(|o| bare.starts_with(o));
-    // A look asked for by name: "ocean wave anime style, like a wallpaper" made a web
-    // page (robot, 2026-11-03).
+    // A look asked for by name: "ocean wave anime style, like a wallpaper" made a web page.
     let a_look = [
         " anime style ", " estilo anime ", " manga style ", " estilo manga ", " cartoon style ", " estilo cartoon ", " pixel art ", " watercolor ", " watercolour ", " en acuarela ",
         " estilo acuarela ", " oil painting ", " al oleo ", " like a wallpaper ", " as a wallpaper ", " for a wallpaper ", " como fondo de pantalla ", " para fondo de pantalla ",
@@ -327,8 +322,8 @@ fn asks_for_a_drawing_plainly(message: &str) -> bool {
         && words.iter().enumerate().any(|(at, w)| {
             PICTURE_NOUNS.contains(w) && (asked_after || words[at.saturating_sub(7)..at].iter().any(|before| PICTURE_ASKS.contains(before)))
         });
-    // A picture asked for after a question, in the same message: "quién escribió el
-    // Quijote y hazme un dibujo de don Quijote con su caballo" (robot, 2026-11-04).
+    // A picture asked for after a question, in the same message: "quién escribió el Quijote y hazme un dibujo de don
+    // Quijote con su caballo".
     let asked_after_a_question = [" y ", " and ", " e "].iter().filter_map(|joint| spaced.find(joint).map(|at| &spaced[at + joint.len()..])).any(|part| {
         let tail: Vec<&str> = part.split(' ').filter(|w| !w.is_empty()).collect();
         tail.iter().enumerate().any(|(at, w)| PICTURE_NOUNS.contains(w) && tail[at.saturating_sub(5)..at].iter().any(|before| PICTURE_ASKS.contains(before)))
@@ -353,7 +348,7 @@ fn asks_for_a_drawing_plainly(message: &str) -> bool {
 pub fn asks_for_labels(message: &str) -> bool {
     const LABELS: &[&str] = &[
         "label", "labels", "labelled", "labeled", "parts", "partes", "etiqueta", "etiquetas", "etiquetado", "etiquetada", "etiquetados", "etiquetadas", "senaladas", "senalados", "nombres",
-        // Catalan: "pinta'm el cor humà amb etiquetes en español" got the Images tab (m93, both engines, 9 Dec).
+        // Catalan: "pinta'm el cor humà amb etiquetes en español" got the Images tab.
         "etiquetes", "etiquetat", "etiquetats", "etiquetada", "etiquetades", "legendas", "legendes",
     ];
     // In phrases, so "draw Mark as a superhero" asks for no labels: "marca la
@@ -370,8 +365,8 @@ pub fn asks_for_labels(message: &str) -> bool {
     plain.split(' ').any(|w| LABELS.contains(&w)) || PHRASES.iter().any(|p| spaced.contains(p))
 }
 
-/// A drawing word only Spanish uses. A short ask has few other words to tell by:
-/// "dibuja un dragón chino" came back in English (robot, 2026-11-02).
+/// A drawing word only Spanish uses. A short ask has few other words to tell by: "dibuja un dragón chino" came back in
+/// English.
 pub fn drawing_word_is_spanish(message: &str) -> bool {
     normalize(message).split(' ').any(|w| {
         w.starts_with("dibuj") || w.starts_with("ilustr") || w.starts_with("pintam") || matches!(w, "pinta" | "pintar" | "pintarme" | "imagen" | "hazme" | "logotipo")
@@ -382,7 +377,7 @@ pub fn drawing_word_is_spanish(message: &str) -> bool {
 /// app reads those in it (`understood`), not on their own.
 pub fn names_what_to_draw(message: &str) -> bool {
     // Catalan and the small words around a drawing word: "ara si, dibuixa-ho" after a chat on digestion named nothing
-    // to draw and got the Images tab (m93, both engines, 9 Dec).
+    // to draw and got the Images tab.
     const LEANS: &[&str] = &[
         "it", "that", "this", "them", "those", "one", "eso", "esto", "ese", "esa", "este", "esta", "lo", "la", "los", "las", "me", "por", "favor", "please", "pls",
         "ho", "aixo", "ara", "si", "ahora", "now", "ok", "okay", "vale", "doncs", "pues", "then", "ya", "ja", "bueno", "be", "so", "well", "can", "you", "u",

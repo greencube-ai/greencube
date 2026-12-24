@@ -1,9 +1,7 @@
-//! Simple circuits drawn by code: the engine says series or parallel and
-//! picks the parts from a closed list; the screen draws the standard symbols
-//! and wires, labelled from the app's own words in the person's language.
-//! Every engine answered "hazme un diagrama de un circuito en serie con una
-//! pila y dos bombillas" with a page with no drawing or code to run (robot,
-//! 2026-10-28).
+//! Simple circuits drawn by code: the engine says series or parallel and picks the parts from a closed list; the screen
+//! draws the standard symbols and wires, labelled from the app's own words in the person's language. Every engine
+//! answered "hazme un diagrama de un circuito en serie con una pila y dos bombillas" with a page with no drawing or
+//! code to run.
 
 use serde_json::{json, Value};
 
@@ -22,9 +20,8 @@ part ::= "\"battery\"" | "\"bulb\"" | "\"resistor\"" | "\"switch\"" | "\"motor\"
 /// power: a battery alone is no circuit.
 pub fn card_from_form(form: &Value, message: &str, spanish: bool) -> Option<Value> {
     let title = form.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    // What the person named wins over the form: "tres bombillas y un
-    // interruptor" came back from E2B as three resistors and two bulbs
-    // (2026-10-29).
+    // What the person named wins over the form: "tres bombillas y un interruptor" came back from E2B as three resistors
+    // and two bulbs.
     let plain = crate::routing::normalize(message);
     let layout = if plain.contains("paralel") || plain.contains("parallel") {
         "parallel"

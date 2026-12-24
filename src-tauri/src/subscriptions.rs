@@ -113,8 +113,7 @@ const NOT: &[&str] = &[
     " mi app ", " la meva app ", " escribe", " write ", " write me", " redacta", " draft", " directo", " stream ", " live ", " en vivo", " en directe", " excel", " formula", " spreadsheet", " hoja de calculo", " asignatura", " assignatura",
     " modelo de suscripcion", " subscription model", " trabajo de", " treball de", " economia", " subtitul", " de la tele", " de la tv", " del movil", " del portatil", " perfil", " profile",
     " anuncios", " tiene el ", " has the ", " diferencia", " difference", " vs ", " volumen", " volume", " autoplay", " brillo",
-    // A lesson, not their receipts: "explain the subscription economy for my econ homework" listed their
-    // subscriptions (fresh set d, m36, 24 Nov).
+    // A lesson, not their receipts: "explain the subscription economy for my econ homework" listed their subscriptions.
     " economy", " economic", " explain", " explica", " homework", " deberes", " deures", " tarea ", " palabras", " paraules", " 150 words", " words ", " essay", " concept",
     " concepto", " theory", " teoria", " class ", " clase ", " classe ", " econ ",
 ];
@@ -143,8 +142,8 @@ pub fn asked(message: &str) -> Option<Ask> {
         return None;
     }
     let plain = padded(message);
-    // Their own one, pointed at: "El Cursor ese, how much is it en euros?" is the plan they pay, not a
-    // shop price; it got an invented €1,099 iPad (Qwen, fresh set d, m36, 24 Nov).
+    // Their own one, pointed at: "El Cursor ese, how much is it en euros?" is the plan they pay, not a shop price; it
+    // got an invented €1,099 iPad.
     let theirs = service_in(&plain).is_some()
         && [" ese ", " esa ", " my ", " mi ", " that ", " aquest ", " aquell ", " en euros", " in euros", " el meu ", " la meva "].iter().any(|w| plain.contains(w));
     if (NOT.iter().any(|n| plain.contains(n)) || crate::app_howto::in_general(message)) && !theirs {
@@ -156,12 +155,12 @@ pub fn asked(message: &str) -> Option<Ask> {
         || [" baja ", " baixa "].iter().any(|b| plain.starts_with(b) || plain.ends_with(b));
     let implied = IMPLIED.iter().any(|c| plain.contains(c));
     if let Some(service) = service_in(&plain) {
-        // A question about it, not an order: "sigo pagando disney o ya lo cancelé?", "spotify me ha
-        // cobrado dos veces?" opened the cancel page (fresh set, m33, 23 Nov). Its receipts answer.
+        // A question about it, not an order: "sigo pagando disney o ya lo cancelé?", "spotify me ha cobrado dos veces?"
+        // opened the cancel page. Its receipts answer.
         const STATUS: &[&str] = &[
             " sigo pagando", " sigo pagandolo", " todavia pago", " aun pago", " ya lo cancele", " ya la cancele", " lo cancele", " la cancele", " lo he cancelado", " ya cancele",
             " still paying", " still pay ", " am i paying", " did i cancel", " have i cancelled", " have i canceled", " already cancel", " still subscribed", " segueixo pagant",
-            // "Encara estic pagant el Disney+?" got "a language I do not recognize" (fresh set f, m38, 24 Nov).
+            // "Encara estic pagant el Disney+?" got "a language I do not recognize".
             " estic pagant", " encara pago", " encara pagues", " encara pagam", " pago encara", " encara el pago", " encara la pago",
             " encara pago", " ja el vaig cancel", " ja la vaig cancel", " ja ho vaig cancel", " cobrado dos veces", " cobrado doble", " charged twice", " charged me twice",
             " double charge", " cobrat dues vegades", " me cobra dos", " me ha cobrado", " charged me", " cobrado de mas",
@@ -198,13 +197,11 @@ pub fn asked(message: &str) -> Option<Ask> {
     lists(&plain).then_some(Ask::List)
 }
 
-/// "cancel the second one", "la última fuera": a row of the list the app showed just before (its
-/// first column is the service). Cube said "I have opened the cancellation page for Gymbox" with
-/// nothing opened (fresh set, m33, 23 Nov). None when it is not that, or there is no such row.
-/// The rows of the list the app wrote (a markdown table, "| Netflix | €12.99/month | ... | Apple |"),
-/// each as its cells. Tab-separated lines are read too. Empty when the answer has no such list.
-/// The first parsers read tabs only, so "cancel the second one" and "which is the most expensive"
-/// never found the list on screen (fresh set c, m35, 23 Nov).
+/// "cancel the second one", "la última fuera": a row of the list the app showed just before (its first column is the
+/// service). Cube said "I have opened the cancellation page for Gymbox" with nothing opened. None when it is not that,
+/// or there is no such row. The rows of the list the app wrote (a markdown table, "| Netflix | €12.99/month | ... |
+/// Apple |"), each as its cells. Tab-separated lines are read too. Empty when the answer has no such list. The first
+/// parsers read tabs only, so "cancel the second one" and "which is the most expensive" never found the list on screen.
 pub fn table_rows(last_answer: &str) -> Vec<Vec<String>> {
     let cells = |line: &str| -> Vec<String> {
         if line.contains('|') {
@@ -242,9 +239,8 @@ fn price_of(cell: &str) -> Option<(f64, &'static str, bool)> {
     Some((amount, currency, yearly))
 }
 
-/// "how much do I spend a year on all this", "i a l'any?": the yearly total of the list on screen,
-/// per currency (a monthly price counted twelve times). Asked after the list, it got "what does 'all
-/// this' refer to?" (fresh set c, m35, 23 Nov).
+/// "how much do I spend a year on all this", "i a l'any?": the yearly total of the list on screen, per currency (a
+/// monthly price counted twelve times). Asked after the list, it got "what does 'all this' refer to?".
 pub fn yearly_total_from(message: &str, last_answer: &str, lang: &str) -> Option<String> {
     let plain = padded(message);
     let year = [" a year", " per year", " al ano", " al año", " a l any", " l any", " anual", " yearly", " in a year", " en un ano", " cada ano", " cada any"].iter().any(|w| plain.contains(w));
@@ -317,11 +313,10 @@ pub fn ordinal_cancel(message: &str, last_answer: &str) -> Option<Ask> {
     Some(Ask::Cancel { name, open: true })
 }
 
-/// "y netflix?", "and spotify?" right after an answer about receipts: that service's own line. None
-/// when the answer before was not about subscriptions or no service is named.
-/// "Then kindly open the page to cancel it" after "What is this Gymbox charge?" and its table: the
-/// service the question before named. The engine promised to open a page it does not know (fresh set
-/// e, m37, 24 Nov); the cancel path says honestly when no page is known.
+/// "y netflix?", "and spotify?" right after an answer about receipts: that service's own line. None when the answer
+/// before was not about subscriptions or no service is named. "Then kindly open the page to cancel it" after "What is
+/// this Gymbox charge?" and its table: the service the question before named. The engine promised to open a page it
+/// does not know; the cancel path says honestly when no page is known.
 pub fn pronoun_cancel(message: &str, last_question: &str, last_answer: &str) -> Option<Ask> {
     let plain = padded(message);
     if plain.split_whitespace().count() > 10 || service_in(&plain).is_some() {
@@ -359,9 +354,9 @@ pub fn one_more(message: &str, last_answer: &str) -> Option<Ask> {
     Some(Ask::One { name: service.name.to_string() })
 }
 
-/// "which of those could I ditch and save the most?" under the list: the one that costs most a
-/// month, worked out from the list itself (a yearly price counted a twelfth a month). Cube said
-/// "ditch Adobe, €143.88 a year" over Gymbox at €39.90 a month (fresh set b, m34, 23 Nov).
+/// "which of those could I ditch and save the most?" under the list: the one that costs most a month, worked out from
+/// the list itself (a yearly price counted a twelfth a month). Cube said "ditch Adobe, €143.88 a year" over Gymbox at
+/// €39.90 a month.
 pub fn costliest_from(message: &str, last_answer: &str, lang: &str) -> Option<String> {
     let plain = padded(message);
     let asks = [
@@ -394,7 +389,7 @@ pub fn costliest_from(message: &str, last_answer: &str, lang: &str) -> Option<St
 
 /// "q me cobran cada mes", "list my subs", "tengo algo de pago que no use?", "quantes subscripcions tinc".
 fn lists(plain: &str) -> bool {
-    // "did I buy anything lately that ISN'T a subscription" listed the subscriptions (fresh set c, m35).
+    // "did I buy anything lately that ISN'T a subscription" listed the subscriptions.
     if [" isn t a subscription", " isnt a subscription", " not a subscription", " not subscriptions", " no es una suscripcion", " que no sea suscripcion", " no son suscripciones", " apart from subscriptions", " aparte de las suscripciones", " que no sigui"].iter().any(|n| plain.contains(n)) {
         return false;
     }
@@ -451,8 +446,8 @@ fn name_after(plain: &str, marker: &str) -> Option<String> {
             break;
         }
     }
-    // The gym, said as what it is, wherever it is in the message: "quiero quitarme el gimnasio,
-    // ábreme donde se hace" named "Abreme donde se" (fresh set b, m34, 23 Nov).
+    // The gym, said as what it is, wherever it is in the message: "quiero quitarme el gimnasio, ábreme donde se hace"
+    // named "Abreme donde se".
     let gym = [" gym", " gimnas", " gimnasio", " fitness"].iter().any(|g| plain.contains(g));
     let name = if gym && !words.iter().any(|w| w.starts_with("gym") || w.starts_with("gimnas") || w.starts_with("fitness")) { "gym".to_string() } else { words.join(" ") };
     let mut chars = name.chars();
@@ -838,8 +833,8 @@ pub fn cancel_reply(name: &str, subscription: Option<&Subscription>, page: Optio
             format!("He abierto la web de {service}. Inicia sesión y busca en Cuenta → Suscripción o Facturación para darte de baja: GreenCube no entra en tu cuenta ni cancela por ti."),
             format!("He obert el web de {service}. Inicia sessió i busca a Compte → Subscripció o Facturació per donar-te de baixa: GreenCube no entra al teu compte ni cancel·la per tu."),
         ),
-        // Billed by a store: its page is what opened. "It's billed through Apple... I've opened
-        // Spotify's cancel page" contradicted itself (fresh set, m33, 23 Nov).
+        // Billed by a store: its page is what opened. "It's billed through Apple... I've opened Spotify's cancel page"
+        // contradicted itself.
         (Some(_), true) if store.is_some() => {
             let st = store.unwrap_or_default();
             pick(
@@ -944,7 +939,7 @@ mod tests {
         assert_eq!(asked("quiero dejar de pagar spotify"), Some(Ask::Cancel { name: "Spotify".into(), open: true }));
         assert_eq!(asked("date de baja de spotify"), Some(Ask::Cancel { name: "Spotify".into(), open: true }));
         assert_eq!(asked("how do i cancel disney plus"), Some(Ask::Cancel { name: "Disney+".into(), open: false }));
-        // Catalan, agent set m32 (22 Nov): answered in Portuguese, nothing cancelled.
+        // Catalan, agent set m32: answered in Portuguese, nothing cancelled.
         assert!(matches!(asked("deixa de cobrar-me Amazon Prime"), Some(Ask::Cancel { name, .. }) if name.contains("Amazon")));
         assert_eq!(asked("how much do i pay adobe a year and when does it renew"), Some(Ask::One { name: "Adobe".into() }));
         assert_eq!(asked("vull donar-me de baixa del gimnàs, fes-ho tu"), Some(Ask::Cancel { name: "Gimnas".into(), open: true }));

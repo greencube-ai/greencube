@@ -70,17 +70,15 @@ fn in_other_languages(word: &str) -> &'static [&'static str] {
         &["fotosintesis", "photosynthesis", "fotosintesi"],
         &["apuntes", "apunts", "notes", "notas", "notas"],
         &["ensayo", "assaig", "essay", "redaccion", "esay", "essai"],
-        // "cuánto me he gastado en comida", "con lo que gano y lo que gasto" never found the budget
-        // (set g, m40c, 25 Nov).
+        // "cuánto me he gastado en comida", "con lo que gano y lo que gasto" never found the budget.
         &["presupuesto", "pressupost", "budget", "gastos", "gasto", "gastado", "gastat", "despeses", "spent", "spending", "expenses", "gano", "ingresos", "gaste", "gastando", "gastar", "spend", "money", "dinero", "diners", "excel", "spreadsheet"],
         &["ingles", "angles", "english"],
-        // "hazme 15 tarjetas de estudio de la respiración celular" made them from memory, with
-        // "cellular respiration.md" on the PC (set g, m40c, 25 Nov).
+        // "hazme 15 tarjetas de estudio de la respiración celular" made them from memory, with "cellular
+        // respiration.md" on the PC.
         &["respiracion", "respiracio", "respiration"],
         &["mitosis", "mitosi"],
         &["meiosis", "meiosi"],
-        // "Pull out every action item from the work meeting notes" never found "Feina - acta reunio
-        // 23-11-2026.txt" (set g, m40c, 25 Nov).
+        // "Pull out every action item from the work meeting notes" never found "Feina - acta reunio 23-11-2026.txt".
         &["feina", "curro", "work", "curre", "shift", "shifts"],
         &["reunion", "reunio", "meeting", "acta", "minutes", "reuniones"],
         &["celular", "cellular", "cel lular", "cellulaire"],
@@ -90,26 +88,25 @@ fn in_other_languages(word: &str) -> &'static [&'static str] {
         &["viaje", "viatge", "trip", "travel"],
         &["cancion", "canco", "song", "musica", "music", "tema"],
         &["foto", "fotos", "photo", "photos", "imagen", "imagenes", "image", "images", "picture", "pictures"],
-        // A receipt is no bill: "find the receipt where I bought spinach" found the light bill (hater set, m53, 30 Nov).
+        // A receipt is no bill: "find the receipt where I bought spinach" found the light bill.
         &["factura", "facturas", "factures", "invoice", "invoices", "bill", "bills"],
         &["recibo", "receipt", "rebut", "ticket", "tiquet"],
-        // "summarise the light bill" never found Factura_LuzLevante_noviembre_2026.pdf (set j, m51, 30 Nov).
+        // "summarise the light bill" never found Factura_LuzLevante_noviembre_2026.pdf.
         &["luz", "llum", "light", "electricity", "electricidad", "electricitat", "electric"],
-        // Life admin asked about in other words than the file uses (set j, m51, 30 Nov).
+        // Life admin asked about in other words than the file uses.
         &["inventario", "inventari", "inventory", "stocktaking"],
         &["ocio", "oci", "leisure", "fun", "entertainment", "salir", "salidas"],
         &["hucha", "guardiola", "savings", "ahorro", "ahorros", "estalvi", "estalvis"],
         &["dinero", "diners", "money", "saldo", "balance", "ingresos", "income"],
         &["termo", "boiler", "calentador"],
         // "hazme una carta de presentación usando mi CV" never read "CV Hector Ferrer 2026.docx": a two-letter word
-        // names no file without its twins (hater set X009, Qwen, m57, 1 Dec).
+        // names no file without its twins.
         &["cv", "curriculum", "curriculo", "resume", "curricula"],
-        // "el termo pierde agua, cuánto tiene ella para arreglarlo?" missed clause 7 "Conservación y reparaciones"
-        // (hater set X051, m55, 30 Nov).
+        // "el termo pierde agua, cuánto tiene ella para arreglarlo?" missed clause 7 "Conservación y reparaciones".
         &["arreglar", "arreglarlo", "arreglo", "reparar", "repararlo", "reparacion", "reparaciones", "averia", "averias", "repair", "repairs", "fix", "fixed", "leak", "leaks", "fuga", "fugas", "arreglar-ho", "reparacio", "avaria"],
         &["dentista", "dentist"],
-        // "tengo que pagarle a la casera los 200 del gato?", "me va a descontar de la fianza la mancha"
-        // never read the lease (set g, m40c, 25 Nov).
+        // "tengo que pagarle a la casera los 200 del gato?", "me va a descontar de la fianza la mancha" never read the
+        // lease.
         &["contrato", "contracte", "contract", "lease", "alquiler", "lloguer", "casera", "casero", "landlord", "landlady", "arrendadora", "arrendador", "fianza", "fianca", "deposit", "inquilino", "tenant", "llogater", "propietaria"],
         &["ejercicio", "ejercicios", "exercise", "exercises", "exercici", "exercicis", "deberes", "homework"],
         &["trabajo", "treball", "assignment", "project", "proyecto", "projecte"],
@@ -122,15 +119,15 @@ fn in_other_languages(word: &str) -> &'static [&'static str] {
         &["presentacion", "presentacio", "presentation", "diapositivas", "diapositives", "diapos", "slides"],
         &["playa", "platja", "beach"],
         &["examen", "exam", "exams", "examenes"],
-        // "a q hora tengo clase los lunes" (E32, m87 Qwen): the hour of a class is in the timetable.
+        // "a q hora tengo clase los lunes": the hour of a class is in the timetable.
         &["horario", "horari", "timetable", "schedule", "hora", "horas", "hores"],
-        // "what was that recipe from my grandma, the rice one" = "Receptes - arros al forn de la iaia" (E34, m87 Qwen).
+        // "what was that recipe from my grandma, the rice one" = "Receptes - arros al forn de la iaia".
         &["arroz", "arros", "rice"],
         &["iaia", "abuela", "yaya", "avia", "grandma", "granny", "grandmother", "abuelita"],
         &["juego", "joc", "game", "setup", "instalador", "installer"],
         &["pelicula", "pelicules", "movie", "film", "peli"],
         &["piso", "pis", "flat", "apartment", "apartamento", "casa", "home"],
-        // Not "super": "la profe es super estricta" counted the words of the shopping list (set g, m41).
+        // Not "super": "la profe es super estricta" counted the words of the shopping list.
         &["compra", "compras", "comprar", "shopping", "groceries", "supermercado", "supermarket"],
         &["fiesta", "festa", "party"],
     ];
@@ -148,12 +145,12 @@ pub fn name_words(home: &Path) -> Vec<String> {
     const GENERIC: &[&str] = &[
         "final", "copy", "copia", "file", "files", "document", "documents", "documento", "documentos", "archivo", "archivos", "fichero", "ficheros", "arxiu", "arxius", "fitxer", "fitxers", "doc", "docs", "new", "nuevo", "nueva", "untitled", "image", "img", "photo", "foto", "setup", "old", "the", "and",
         "list", "lista", "version", "draft", "borrador", "desktop", "downloads", "crdownload", "temp", "tmp", "backup", "scan", "screenshot", "captura",
-        // "delante de toda la clase" attached "Bioquimica clase grabada 18-11.mp4.crdownload" (set g, m41).
+        // "delante de toda la clase" attached "Bioquimica clase grabada 18-11.mp4.crdownload".
         "clase", "class", "classe", "grabada", "recorded", "video", "audio", "nota", "notas",
-        // "the work meeting notes" also read "English essay - part-time work FINAL" (set g, m41, 25 Nov).
+        // "the work meeting notes" also read "English essay - part-time work FINAL".
         "work", "part", "time", "email", "emails", "mail", "mails", "correo", "correos", "correu", "correus", "inbox",
         // A kind of school task names no one file: "whats important for the exam" listed "history exam monday october
-        // 19.zip" and a chemistry exam guide in a philosophy study chat (Hector, 0.1.52, 5 Dec).
+        // 19.zip" and a chemistry exam guide in a philosophy study chat.
         "exam", "exams", "examen", "examenes", "examens", "test", "tests", "quiz", "quizzes", "homework", "deberes", "deures", "tarea", "tareas",
         "assignment", "assignments", "guide", "guia",
     ];
@@ -177,18 +174,18 @@ pub fn name_words(home: &Path) -> Vec<String> {
                 if depth < MAX_DEPTH {
                     stack.push((path.clone(), depth + 1));
                 }
-                // A folder's name is not what a file is about, and the tidy's own folders ("Older than a
-                // month") made "until the end of the month" attach an installer (fresh set c, m35, 23 Nov).
+                // A folder's name is not what a file is about, and the tidy's own folders ("Older than a month") made
+                // "until the end of the month" attach an installer.
                 continue;
             }
             let stem = path.file_stem().map(|s| s.to_string_lossy().replace(['_', '-', '.', '(', ')'], " ")).unwrap_or_default();
-            // "to do.txt": "to" and "do" are too short to name it, and "read my to do" read three files by their words
-            // (E34, m87 Qwen). The list's own name, on both sides (see `files_named`).
+            // "to do.txt": "to" and "do" are too short to name it, and "read my to do" read three files by their words.
+            // The list's own name, on both sides (see `files_named`).
             if is_a_to_do_name(&format!(" {} ", crate::routing::normalize(&stem))) && !out.iter().any(|w| w == "todolist") {
                 out.push("todolist".to_string());
             }
             // The subject folder a file sits in ("History", "Biology"): "mis apuntes de historia" read the
-            // photosynthesis notes (set g, m41, 25 Nov). Not the tidy's own folders, not the roots.
+            // photosynthesis notes. Not the tidy's own folders, not the roots.
             const NOT_SUBJECTS: &[&str] = &[
                 "documents", "documentos", "desktop", "escritorio", "downloads", "descargas", "images", "imagenes", "imatges", "music", "musica", "videos", "installers",
                 "instaladores", "older", "month", "copies", "copias", "check", "revisar", "other", "otros", "programs", "onedrive", "users",
@@ -213,7 +210,7 @@ pub fn name_words(home: &Path) -> Vec<String> {
 }
 
 /// Words every message is made of, in the languages people mix: never a file's name. "what are ur thoughts on all of
-/// this" attached "pawel-paste-this.txt" and rewrote the essay on screen with it (Hector, 0.1.52, 3 Dec).
+/// this" attached "pawel-paste-this.txt" and rewrote the essay on screen with it.
 pub fn is_common_word(w: &str) -> bool {
     const COMMON: &[&str] = &[
         "this", "that", "these", "those", "what", "whats", "with", "from", "have", "like", "just", "about", "there", "their", "then", "them", "they", "your",
@@ -233,7 +230,7 @@ pub fn is_common_word(w: &str) -> bool {
 
 /// A file of theirs asked for in so many words: "my", a file or folder word, or a verb to find or open one. In a chat
 /// already about a pasted or attached document, a word that happens to be in a file's name is not enough: "whats
-/// important for the exam" in a philosophy study chat listed the Downloads folder (Hector, 0.1.52, 5 Dec).
+/// important for the exam" in a philosophy study chat listed the Downloads folder.
 ///
 /// The app reads their disk only then (Hector, 6 Dec: "it should really only do stuff if explicitly told"): "how does
 /// photosynthesis work? explain it simply" showed his English essay and his notes under the answer, "it is on" listed
@@ -299,15 +296,15 @@ pub fn asks_for_a_file(message: &str) -> bool {
     ]);
     // A photo is a file of theirs when they look for it, not when they write about one.
     let photo = has(PHOTO_WORDS) && where_asked(message);
-    // Their mail is not a file: "explain mitosis quick and also do i have emails" read his essay (email run, m72, 6 Dec).
+    // Their mail is not a file: "explain mitosis quick and also do i have emails" read his essay.
     let about_mail = has(&[" email", " e mail", " mail ", " mails", " inbox", " correo", " correu", " gmail", " bandeja"]);
     (theirs && !about_mail) || file_words || photo || look
 }
 
-/// When they have something, what was said at a meeting, "what was that recipe": a question about their own life
-/// that names no "my" thing or file. "cuando tengo el examen de bio", "a q hora tengo clase los lunes", "y lo de la
-/// reunion de la feina q se dijo" got "No tengo información" with the exam calendar, the timetable and the meeting
-/// notes on the PC (enemy set E32, m87 Qwen). It only opens the lookup: a file is still picked by its name.
+/// When they have something, what was said at a meeting, "what was that recipe": a question about their own life that
+/// names no "my" thing or file. "cuando tengo el examen de bio", "a q hora tengo clase los lunes", "y lo de la reunion
+/// de la feina q se dijo" got "No tengo información" with the exam calendar, the timetable and the meeting notes on the
+/// PC. It only opens the lookup: a file is still picked by its name.
 pub fn asks_after_their_own(message: &str) -> bool {
     let plain = format!(" {} ", crate::routing::normalize(&outside_quotes(message)));
     if plain.split_whitespace().count() > 20 {
@@ -327,14 +324,12 @@ pub fn asks_after_their_own(message: &str) -> bool {
     [WHEN, SAID, RECALL].iter().any(|list| list.iter().any(|w| plain.contains(w)))
 }
 
-/// The words of a short message about the person's own things that name one of their files, the
-/// other languages included ("¿puedo tener perro en el piso?" is "flat lease 2026.txt", "where did my
-/// essay go" is "essay final.docx"). Empty for anything else (a question about the world, something
-/// to make, a long brief). "wheres the beach pic", "can i have a cat in my flat" got "I don't have
-/// access to your files" (fresh sets, m32 and m33, 23 Nov).
-/// The message without what it quotes: "corrígeme esto: 'I am agree that students should to work'"
-/// attached his work files, "limpia este texto: '...la playa...'" his beach photos (set j, m51, 30 Nov).
-/// Quoted words are material to work on, never what to look for.
+/// The words of a short message about the person's own things that name one of their files, the other languages
+/// included ("¿puedo tener perro en el piso?" is "flat lease 2026.txt", "where did my essay go" is "essay final.docx").
+/// Empty for anything else (a question about the world, something to make, a long brief). "wheres the beach pic", "can
+/// i have a cat in my flat" got "I don't have access to your files". The message without what it quotes: "corrígeme
+/// esto: 'I am agree that students should to work'" attached his work files, "limpia este texto: '...la playa...'" his
+/// beach photos. Quoted words are material to work on, never what to look for.
 #[cfg(test)]
 mod p_m98_tests {
     #[test]
@@ -351,7 +346,7 @@ mod p_m98_tests {
             assert!(!super::asks_for_a_file(not), "{not}");
         }
         assert!(super::asks_for_a_file("where are the photos from the wedding"));
-        // Real user bug (10 Dec): studying for physics silently raided a 2024 physics file from disk.
+        // Real user bug: studying for physics silently raided a 2024 physics file from disk.
         for study_prompt in [
             "help me study for my physics exam",
             "im studying for my physics test",
@@ -434,7 +429,7 @@ pub fn outside_quotes(message: &str) -> String {
 }
 
 pub fn files_named(message: &str, names: &[String]) -> Vec<String> {
-    // "i sense comptar el lloguer?" leaves the rent out of the answer before; it names no file to read (A14, m60).
+    // "i sense comptar el lloguer?" leaves the rent out of the answer before; it names no file to read.
     if leaves_one_out(message) {
         return Vec::new();
     }
@@ -443,11 +438,11 @@ pub fn files_named(message: &str, names: &[String]) -> Vec<String> {
     if names.is_empty() || crate::mail_agent::is_material(message) || plain.split_whitespace().count() > 45 || (crate::mail_agent::about_the_world(message) && !THEIRS.iter().any(|w| plain.contains(w))) {
         return Vec::new();
     }
-    // A WhatsApp message carries no file: "send a message to ilan using whatsaap saying its greencube just
-    // testing" listed "ilans greencube logs.zip" and six pitch decks under the answer (Hector, 0.1.52, 29 Nov).
+    // A WhatsApp message carries no file: "send a message to ilan using whatsaap saying its greencube just testing"
+    // listed "ilans greencube logs.zip" and six pitch decks under the answer.
     const WHATSAPP: &[&str] = &[" whatsapp", " wasap", " wassap", " wsp ", " guasap", " watsap", " whatsap", " watsapp", " whatapp", " whatssap", " whatsaap", " wassapp", " wpp "];
     // A conversion with its numbers and units typed: the answer is in the message. "la receta pone 350 °F y 2 cups de
-    // harina, pásamelo a lo normal" read the grandmother's rice recipe and said it has no 350 °F (hater X006, m68).
+    // harina, pásamelo a lo normal" read the grandmother's rice recipe and said it has no 350 °F.
     let words: Vec<&str> = plain.split_whitespace().collect();
     const UNITS: &[&str] = &["f", "fahrenheit", "cup", "cups", "oz", "ounce", "ounces", "lb", "lbs", "pound", "pounds", "taza", "tazas", "tasses", "inch", "inches", "feet", "foot", "miles", "mile", "mph", "gallon", "gallons", "pint", "pints", "quart", "quarts", "stick", "sticks", "tbsp", "tsp"];
     if words.windows(2).any(|p| p[0].chars().all(|c| c.is_ascii_digit()) && !p[0].is_empty() && UNITS.contains(&p[1])) {
@@ -456,16 +451,15 @@ pub fn files_named(message: &str, names: &[String]) -> Vec<String> {
     if WHATSAPP.iter().any(|w| plain.contains(w)) {
         return Vec::new();
     }
-    // The world, not their files: "busca el horario del TRAM de Alicante line 2 on Sundays" read "horario primer cuatrimestre"
-    // (hater set, m53, 30 Nov). Without "my" a public timetable or a web search is no file of theirs.
+    // The world, not their files: "busca el horario del TRAM de Alicante line 2 on Sundays" read "horario primer
+    // cuatrimestre". Without "my" a public timetable or a web search is no file of theirs.
     const WORLD: &[&str] = &[" tram", " metro", " bus de", " autobus", " renfe", " tren ", " train", " vuelo", " flight", " en internet", " on the web", " en google", " online", " cartelera", " the weather", " el tiempo"];
     if WORLD.iter().any(|w| plain.contains(w)) && ![" my ", " mi ", " mis ", " meu ", " meva "].iter().any(|w| plain.contains(w)) {
         return Vec::new();
     }
     // A song to play carries no file: "pon la canción de cumpleaños feliz para la iaia" listed the recipe and the maths
-    // exercises under Spotify (set j, m52, 30 Nov).
-    // A new picture attaches no file: "hazme una imagen de un gato... encima de libros de biología" read the Biology notes
-    // (hater set, m53, 30 Nov).
+    // exercises under Spotify. A new picture attaches no file: "hazme una imagen de un gato... encima de libros de
+    // biología" read the Biology notes.
     const PICTURE: &[&str] = &[" imagen", " image ", " picture", " pic ", " dibujo de", " drawing of", " ilustracion", " wallpaper", " fondo de pantalla", " imatge", " dibuix"];
     let make_word = plain.split_whitespace().next().is_some_and(|w| ["hazme", "haz", "make", "create", "crea", "creame", "genera", "dibuja", "dibujame", "draw", "fes", "fesme", "pinta", "paint"].contains(&w));
     if make_word && PICTURE.iter().any(|w| plain.contains(w)) && ![" my ", " mi ", " mis ", " de mis ", " from my "].iter().any(|w| plain.contains(w)) {
@@ -476,15 +470,14 @@ pub fn files_named(message: &str, names: &[String]) -> Vec<String> {
         return Vec::new();
     }
     const MAKES: &[&str] = &["make", "create", "draw", "build", "generate", "haz", "hazme", "crea", "creame", "dibuja", "genera", "fes", "fesme", "dibuixa", "prepara", "preparame", "write", "escribe", "escribeme", "escriu", "escriume", "redacta", "redactame", "give", "dame"];
-    // Made FROM their file: "hazme flashcards de mis apuntes de fotosíntesis", "Make flashcards from my
-    // essay" made generic cards and an invented one (fresh set d, m36, 24 Nov). "write my essay about
-    // X" is still something to make, not a file to read.
+    // Made FROM their file: "hazme flashcards de mis apuntes de fotosíntesis", "Make flashcards from my essay" made
+    // generic cards and an invented one. "write my essay about X" is still something to make, not a file to read.
     const FROM_MINE: &[&str] = &[
         " from my ", " de mis ", " de mi ", " con mis ", " con mi ", " with my ", " using my ", " based on my ", " amb els meus ", " amb les meves ", " dels meus ",
         " de les meves ", " amb el meu ", " amb la meva ", " a partir de mis ", " a partir de mi ", " on my ", " sobre mis ", " sobre mi ",
-        // "hazme una tabla con todas las fechas que salen en mis apuntes de historia" (set g, m40c).
+        // "hazme una tabla con todas las fechas que salen en mis apuntes de historia".
         " en mis ", " en mi ", " in my ", " als meus ", " a les meves ", " al meu ", " a la meva ", " que salen en ", " que pone en ",
-        // "usando mi CV", "the way my contract says" made nothing from the file (hater set X009, X010, Qwen, m57, 1 Dec).
+        // "usando mi CV", "the way my contract says" made nothing from the file.
         " usando mi ", " usando mis ", " the way my ", " as my ", " like my ", " segun mi ", " segun mis ", " according to my ", " como dice mi ", " como pone mi ",
         " fent servir el meu ", " fent servir la meva ", " segons el meu ", " segons la meva ",
     ];
@@ -497,26 +490,26 @@ pub fn files_named(message: &str, names: &[String]) -> Vec<String> {
         " donde ", " on ", " whats in ", " what s in ", " que hay en ", " que pone ", " que dice ", " que tenia ", " me ", " em ", " what does it say", " what do they say",
         " que deien ", " que diuen ", " que diu ", " meus ", " teus ", " els meus ", " mis apuntes ", " necesito lo de ", " q tenia ", " apunte ", " lo apunte",
         " i wrote ", " i saved ", " i was ", " guarde ", " m has ", " me has ",
-        // Asked to find or read it: "busca el lease del piso", "llegeix el contracte" (fresh set c, m35).
+        // Asked to find or read it: "busca el lease del piso", "llegeix el contracte".
         " busca ", " buscame ", " find ", " search ", " look for ", " encuentra ", " llegeix ", " lee ", " leeme ", " read ", " abre ", " open ", " obre ", " troba ", " cerca ",
-        // "abreme el ensayo final", "flashcards de las notas de bio" (fresh set e, m37, 24 Nov).
+        // "abreme el ensayo final", "flashcards de las notas de bio".
         " abreme ", " abrelo ", " abremelo ", " abrela ", " de las notas", " de los apuntes", " de les notes", " dels apunts", " from the notes", " from the lease", " llegeix me ",
-        // What they had to do or buy: "q havia de comprar?" got "no access" (fresh set f, m38-m39, 24 Nov).
+        // What they had to do or buy: "q havia de comprar?" got "no access".
         " havia de ", " habia de ", " tenia que ", " tenia de ", " had to ", " was i supposed ", " me toca ", " em toca ", " he de ", " tengo que ", " tinc que ",
-        // "comprueba si el presupuesto cuadra con los recibos" (set g, m40c, 25 Nov).
+        // "comprueba si el presupuesto cuadra con los recibos".
         " comprueba ", " revisa ", " repasa ", " compara ", " compare ", " check ", " review ", " cuadra ", " he gastado ", " gasto ", " gano ", " me llega ",
-        // Their child's files on this PC: "her notes are really short. Can you go through them" asked
-        // for the notes instead of reading them (fresh set f, m39, 24 Nov).
+        // Their child's files on this PC: "her notes are really short. Can you go through them" asked for the notes
+        // instead of reading them.
         " her notes", " his notes", " their notes", " sus apuntes", " sus notas", " els seus apunts", " les seves notes", " her essay", " his essay",
-        // A document of theirs named with "the": "tradueix la part de les accions acordades de l'acta" asked for the text
-        // (hater set, m53, 30 Nov).
+        // A document of theirs named with "the": "tradueix la part de les accions acordades de l'acta" asked for the
+        // text.
         " l acta", " el acta", " del acta", " the minutes", " el contrato", " del contrato", " the contract", " the lease", " la factura", " the bill", " la receta",
         " la recepta", " el horario", " l horari", " the timetable", " el to do", " la lista de la compra", " the shopping list", " la llista",
-        // "mejora la conclusión del essay que suena flojita" asked for the text (set i, m53, 30 Nov).
+        // "mejora la conclusión del essay que suena flojita" asked for the text.
         " del essay", " el essay", " del ensayo", " el ensayo", " the essay", " l assaig", " de l assaig", " el cv", " del cv", " my cv",
     ];
-    // Two words of a file's name are that file, with or without "my": "la receta de la iaia es para 4"
-    // never read "Receptes - arros al forn de la iaia.txt" (set g, m40c, 25 Nov). Checked below.
+    // Two words of a file's name are that file, with or without "my": "la receta de la iaia es para 4" never read
+    // "Receptes - arros al forn de la iaia.txt". Checked below.
     let mine = MINE.iter().any(|w| plain.contains(w)) || MINE.iter().any(|w| plain.starts_with(w));
     let mut hits: Vec<String> = Vec::new();
     // The hits typed as they are, not reached through another language (see the long-word rule below).
@@ -545,34 +538,32 @@ pub fn files_named(message: &str, names: &[String]) -> Vec<String> {
     const KINDS: &[&str] = &[
         "essay", "ensayo", "assaig", "notes", "notas", "apuntes", "apunts", "presentation", "slides", "diapositivas", "trabajo", "treball", "project", "document", "documento",
         "file", "archivo", "list", "lista", "llista", "final", "draft", "borrador", "full", "resumen", "summary",
-        // A language is how to write it, not which file: "clean English revision notes" also read the
-        // English essay (set g, m40c, 25 Nov).
+        // A language is how to write it, not which file: "clean English revision notes" also read the English essay.
         "english", "ingles", "angles", "spanish", "castellano", "catalan", "catala",
         // A month is when, not which file: "del 10 de enero al 15 de febrero" read the January exam calendar.
         "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre", "gener", "febrer", "novembre",
         "desembre", "january", "february", "november", "december",
     ];
-    // One long, specific topic word is enough too: "Fes-me 12 targetes de la Transició" made them from
-    // memory with the History notes on the PC (set g, m40c, 25 Nov).
+    // One long, specific topic word is enough too: "Fes-me 12 targetes de la Transició" made them from memory with the
+    // History notes on the PC.
     let topical: Vec<&String> = hits.iter().filter(|h| !KINDS.contains(&h.as_str())).collect();
     // Only a long word typed as it is: "esquema del ciclo celular" read "cellular respiration.md" through the twin
-    // "cellular", and "the one Ortuño wants in the exam" the exam calendar through "examenes" (set j, m52, 30 Nov).
+    // "cellular", and "the one Ortuño wants in the exam" the exam calendar through "examenes".
     if (makes || !mine) && topical.len() < 2 && !topical.iter().any(|h| h.chars().count() >= 8 && typed_hits.contains(h)) {
         return Vec::new();
     }
-    // "un powerpoint de la Transición con mis apuntes" also read "photosynthesis - full notes.md" through
-    // "apuntes" = "notes", and the two split the window: 8 thin slides (set g, m40c, 25 Nov). With a word
-    // for the topic, a word for a kind of document picks nothing.
+    // "un powerpoint de la Transición con mis apuntes" also read "photosynthesis - full notes.md" through "apuntes" =
+    // "notes", and the two split the window: 8 thin slides. With a word for the topic, a word for a kind of document
+    // picks nothing.
     if hits.iter().any(|h| !KINDS.contains(&h.as_str())) {
         hits.retain(|h| !KINDS.contains(&h.as_str()));
     }
     hits
 }
 
-/// Two words of one file's name, without "my": "El contrato del piso dice que los gatos no pagan nada",
-/// "¿Cuál es la dirección del piso del lease?" are about "flat lease 2026.txt". Both went to the mail
-/// or to "I have no access" (fresh set d, m36, 24 Nov). Both words must name the same file: "a shopping
-/// list for a party" names two different files and reads neither.
+/// Two words of one file's name, without "my": "El contrato del piso dice que los gatos no pagan nada", "¿Cuál es la
+/// dirección del piso del lease?" are about "flat lease 2026.txt". Both went to the mail or to "I have no access". Both
+/// words must name the same file: "a shopping list for a party" names two different files and reads neither.
 pub fn file_named_twice(message: &str, home: &Path) -> Option<String> {
     let plain = format!(" {} ", crate::routing::normalize(message));
     if crate::mail_agent::is_material(message) || plain.split_whitespace().count() > 45 || (crate::mail_agent::about_the_world(message) && !THEIRS.iter().any(|w| plain.contains(w))) {
@@ -600,19 +591,18 @@ pub fn file_named_twice(message: &str, home: &Path) -> Option<String> {
     both.then(|| hits.join(" "))
 }
 
-/// "where is my essay", "on m'has posat la foto de la festa?", "where did the beach pic go": a
-/// question about where a file of theirs is. Cube was handed party.png and said "I found nothing"
-/// (fresh set c, m35, 23 Nov); where it is, the app says itself.
+/// "where is my essay", "on m'has posat la foto de la festa?", "where did the beach pic go": a question about where a
+/// file of theirs is. Cube was handed party.png and said "I found nothing"; where it is, the app says itself.
 pub fn where_asked(message: &str) -> bool {
     let plain = format!(" {} ", crate::routing::normalize(message));
     plain.split_whitespace().count() <= 14
         && [
             " where ", " wheres ", " where s ", " donde ", " on es ", " on son ", " on m has ", " on has ", " on esta ", " on estan ", " ou est ", " onde ", " dove ",
             " where did ", " donde esta ", " donde estan ", " donde has ", " donde me has ", " a donde ", " where tf ",
-            // "on vaig guardar la recepta de l'arròs de la iaia?" went to the engine, which said "Vaig guardar la recepta
-            // dins del fitxer tus archivos" (set j, m51-m52, 30 Nov).
+            // "on vaig guardar la recepta de l'arròs de la iaia?" went to the engine, which said "Vaig guardar la
+            // recepta dins del fitxer tus archivos".
             " on vaig guardar ", " on vaig posar ", " on he guardat ", " on he posat ", " on tinc ", " on estan ", " on vaig deixar ",
-            // "tengo algun archivo q hable del dentista" said "no file" and quoted the to-do line (set j, Qwen, m55, 30 Nov).
+            // "tengo algun archivo q hable del dentista" said "no file" and quoted the to-do line.
             " archivo q hable", " archivo que hable", " archivos que hablen", " file that mentions", " file that talks about", " files that mention", " fitxer que parle",
             " fitxer que parli", " archivo donde pone", " archivo donde sale",
         ]
@@ -716,8 +706,8 @@ pub fn score(path: &Path, words: &[String]) -> usize {
 /// The person's files whose names fit the words, best first (newest among equals), at most 8.
 pub fn search(home: &Path, words: &str) -> Vec<Found> {
     let mut words: Vec<String> = crate::routing::normalize(words).split_whitespace().filter(|w| w.chars().count() >= 2).map(str::to_string).collect();
-    // "which file has the time we gotta be at the alhambra": "time" matched "part-time work FINAL.docx" and the
-    // packing list with the Alhambra slot was never read (set j, m52, 30 Nov). Filler words count only alone.
+    // "which file has the time we gotta be at the alhambra": "time" matched "part-time work FINAL.docx" and the packing
+    // list with the Alhambra slot was never read. Filler words count only alone.
     let core: Vec<String> = words.iter().filter(|w| !NOT_CONTENT.contains(&w.as_str())).cloned().collect();
     if !core.is_empty() {
         words = core;
@@ -761,9 +751,8 @@ pub fn search(home: &Path, words: &str) -> Vec<Found> {
     found.sort_by(|a, b| b.score.cmp(&a.score).then(a.age_days.cmp(&b.age_days)));
     found.truncate(8);
     if found.is_empty() {
-        // No name fits: what is INSIDE their text files. "which file has the time we gotta be at the
-        // alhambra", "el archivo donde apunté lo de la raíz de cebolla", "algún archivo que hable del
-        // dentista" found nothing by name (set j, m51, 30 Nov).
+        // No name fits: what is INSIDE their text files. "which file has the time we gotta be at the alhambra", "el
+        // archivo donde apunté lo de la raíz de cebolla", "algún archivo que hable del dentista" found nothing by name.
         return inside(home, &words);
     }
     found
@@ -774,8 +763,8 @@ const NOT_CONTENT: &[&str] = &[
     "which", "what", "that", "this", "have", "gotta", "time", "file", "files", "archivo", "archivos", "fitxer", "fichero", "hable", "habla", "hablen", "parla", "talks", "about",
     "apunte", "apunto", "apunte", "apunt", "guarde", "saved", "wrote", "escribi", "puse", "donde", "where", "tengo", "algun", "alguno", "alguna", "some", "any", "there", "tinc",
     "cosa", "cosas", "thing", "stuff", "lo", "del", "las", "los", "una", "uno", "with", "from", "para", "sobre", "dice", "pone", "says", "diu", "need", "necesito",
-    // Everyday words in every file: "when do i have to give back the library book" ranked the essay above the to-do with
-    // "biblioteca", "cuándo me cobran la luz" listed the maths exercises (set j, m55, 30 Nov).
+    // Everyday words in every file: "when do i have to give back the library book" ranked the essay above the to-do
+    // with "biblioteca", "cuándo me cobran la luz" listed the maths exercises.
     "when", "give", "back", "would", "could", "should", "their", "them", "they", "your", "will", "just", "like", "much", "many", "make", "take", "know", "want", "does",
     "cuando", "cuanto", "cuanta", "cuantos", "cuantas", "como", "porque", "quien", "tiene", "tienes", "hacer", "pero", "esta", "este", "esto", "todo", "toda", "todos",
     "mucho", "puedo", "puede", "tambien", "quant", "quan", "fins", "tots", "molt", "pots", "estic", "cobran", "cobra", "tell", "show", "dime", "digues",
@@ -865,8 +854,8 @@ mod inside_tests {
 /// the days ahead, their to-do list and timetable too. At most 4; empty when it is no such question.
 pub fn own_life(home: &Path, message: &str) -> Vec<Found> {
     let message = &outside_quotes(message);
-    // Something to write is no question about their life: "necesito un email para mi boss diciendo que mañana llego late"
-    // attached four files (hater set, m53, 30 Nov).
+    // Something to write is no question about their life: "necesito un email para mi boss diciendo que mañana llego
+    // late" attached four files.
     if crate::mail_agent::writes_one(message) {
         return Vec::new();
     }
@@ -874,10 +863,10 @@ pub fn own_life(home: &Path, message: &str) -> Vec<Found> {
         return Vec::new();
     }
     let plain = format!(" {} ", crate::routing::normalize(message));
-    // First person said by the verb too: "si voy al inventario hoy cuánto cobro" (set j, m52, 30 Nov).
+    // First person said by the verb too: "si voy al inventario hoy cuánto cobro".
     const ME: &[&str] = &[" me ", " i ", " my ", " mi ", " mis ", " em ", " tinc ", " tengo ", " do i ", " have i ", " am i ", " i m ", " meu ", " meua ", " meva ", " nos ", " we ",
         " voy ", " cobro ", " cobrare ", " puedo ", " debo ", " vaig ", " puc ", " gano ", " trabajo ", " treballe ", " treballo ", " pago ", " pague ", " he fet ", " no he ", " i haven t ",
-        // "quant he gastat aquest mes?" got "no tinc accés" (angles set A14, m59, 1 Dec).
+        // "quant he gastat aquest mes?" got "no tinc accés".
         " he gastat ", " he pagat ", " quant he ", " he cobrat ", " he gastado ", " he pagado ", " i spent ", " did i spend ", " i paid "];
     const LIFE: &[&str] = &[
         " tengo que ", " tinc que ", " have to ", " got to ", " do i have ", " me cobran ", " cobro ", " cobrare ", " get paid ", " me gaste", " he gastado", " gastado", " gaste ",
@@ -886,16 +875,16 @@ pub fn own_life(home: &Path, message: &str) -> Vec<Found> {
         " to do", " todo ", " pendiente", " pendent", " se me han pasado", " se me ha pasado", " choque", " clash", " horario", " schedule", " timetable", " contrato",
         " contract", " lease", " casera", " landlady", " landlord", " termo", " library", " biblioteca", " libro ", " llibre", " dinar ", " cumple", " birthday", " esta semana",
         " this week", " aquesta setmana", " tomorrow", " manana", " dema ", " hoy ", " today", " avui ", " ocio", " oci ", " trip ", " viaje", " viatge",
-        // "fes-me una llista de coses per a Granada que encara no he fet" got a tourist list (set j, m52, 30 Nov).
+        // "fes-me una llista de coses per a Granada que encara no he fet" got a tourist list.
         " encara no he", " que no he fet", " todavia no he", " aun no he", " still need to", " i haven t", " haven t done", " puc anar", " puedo ir", " can i go", " can i make it",
-        // "am i in the red this month?" got "no access" (set i, m53, 30 Nov).
+        // "am i in the red this month?" got "no access".
         " in the red", " numeros rojos", " en rojo", " saldo", " balance", " ahorr", " my money", " mi dinero", " where my money", " excel", " spreadsheet",
-        // "how much do I make tonight at the inventory?", "what time do I need to be at the bus station on saturday?" (set i, m53, 30 Nov).
+        // "how much do I make tonight at the inventory?", "what time do I need to be at the bus station on saturday?".
         " tonight", " esta noche", " aquesta nit", " esta nit", " inventory", " inventari", " inventario", " la botiga", " la tienda", " mi turno", " el meu torn", " my shift", " earn", " make tonight", " on saturday", " on sunday", " on monday", " on friday",
         " el sabado", " el domingo", " el lunes", " el viernes", " dissabte", " diumenge", " this weekend", " el finde", " bus station", " estacion de autobuses",
     ];
     // An event of theirs at a time, with no "my": "Sí o no: l'inventari de la botiga és esta nit?" said "No" without
-    // reading the minutes (hater set X092, m56, 1 Dec).
+    // reading the minutes.
     const WHEN: &[&str] = &[" esta nit", " aquesta nit", " esta noche", " tonight", " hoy ", " today", " avui ", " manana", " tomorrow", " dema ", " esta semana", " this week", " aquesta setmana"];
     const EVENT: &[&str] = &[" inventari", " inventario", " inventory", " turno", " torn ", " shift", " examen", " exam", " cita ", " dentista", " dentist", " reunion", " reunio ", " meeting", " clase ", " classe "];
     let theirs_by_event = WHEN.iter().any(|w| plain.contains(w)) && EVENT.iter().any(|w| plain.contains(w));
@@ -910,8 +899,8 @@ pub fn own_life(home: &Path, message: &str) -> Vec<Found> {
     let mut words: Vec<String> = plain.split_whitespace().filter(|w| w.chars().count() >= 4 || !in_other_languages(w).is_empty()).map(str::to_string).collect();
     let others: Vec<String> = words.iter().flat_map(|w| in_other_languages(w).iter().map(|o| o.to_string())).filter(|o| !words.contains(o)).collect();
     words.extend(others);
-    // A file named by the question (or its twin: "money" is the budget) comes first, then what the text says. "show me where my
-    // money went in november" read three other files and not the budget (set i, m53, 30 Nov).
+    // A file named by the question (or its twin: "money" is the budget) comes first, then what the text says. "show me
+    // where my money went in november" read three other files and not the budget.
     let core: Vec<String> = words.iter().filter(|w| !NOT_CONTENT.contains(&w.as_str())).cloned().collect();
     let mut found: Vec<Found> = Vec::new();
     for w in &core {
@@ -958,8 +947,8 @@ mod own_life_tests {
         let cut = super::cut_for(&lease, 1500, "en el contrato what does it say about guests sleeping over, invitados dormir");
         assert!(cut.contains("10 noches seguidas"), "{cut}");
         assert!(cut.starts_with("CONTRATO"));
-        // The room left goes to the other paragraphs: a timeline of notes whose topic word is only in the
-        // intro still gets the dated events between (A07, m63).
+        // The room left goes to the other paragraphs: a timeline of notes whose topic word is only in the intro still
+        // gets the dated events between.
         let mut notes = String::from("LA TRANSICION
 
 La Transicion fue el paso a la democracia.
@@ -975,11 +964,11 @@ La Transicion fue el paso a la democracia.
 ");
         let cut = super::cut_for(&notes, notes.chars().count() - 20, "linea de tiempo de la Transicion con mis apuntes");
         assert!((1976..=1981).filter(|y| cut.contains(&format!("{y}:"))).count() >= 4, "{cut}");
-        // Room shared by need: the small budget goes whole, the long lease takes what is left (A14, m66).
+        // Room shared by need: the small budget goes whole, the long lease takes what is left.
         assert_eq!(super::shared_room(3200, &[1297, 6653, 1453]), vec![1297, 952, 951]);
         assert_eq!(super::shared_room(9000, &[1297, 6653, 1453]), vec![1297, 6250, 1453]);
         assert_eq!(super::shared_room(3200, &[5000, 5000]), vec![1600, 1600]);
-        // The steps under a matched heading come along before the rest (A06, m66).
+        // The steps under a matched heading come along before the rest.
         let mut bio = String::from("TEMA 7\n");
         for n in 0..12 {
             bio.push_str(&format!("Parrafo de relleno numero {n} sobre el ciclo celular y otras cosas largas.\n"));
@@ -1017,8 +1006,8 @@ La Transicion fue el paso a la democracia.
     }
 }
 
-/// "ábrelo", "open it", "obre-ho" right after the app said where a file is: that file. The engine was asked
-/// instead and made up what the file says (set j, m52, 30 Nov). None without such a line before.
+/// "ábrelo", "open it", "obre-ho" right after the app said where a file is: that file. The engine was asked instead and
+/// made up what the file says. None without such a line before.
 pub fn open_it_asked(message: &str, last_answer: &str, home: &Path) -> Option<PathBuf> {
     let plain = format!(" {} ", crate::routing::normalize(message));
     const OPEN_IT: &[&str] = &[" abrelo ", " abrela ", " abremelo ", " abremela ", " open it ", " open that ", " open the file ", " obre ho ", " obrel ", " obre l ", " obre la ", " abre eso ", " abre ese ", " abrelo porfa ", " open it pls "];
@@ -1028,11 +1017,10 @@ pub fn open_it_asked(message: &str, last_answer: &str, home: &Path) -> Option<Pa
     last_answer.lines().filter_map(|l| l.trim().strip_prefix("- ")).map(|p| home.join(p.trim())).find(|p| p.is_file())
 }
 
-/// "open my lab report from last week", "ábreme el trabajo de química": a file of theirs asked for by name,
-/// none matching. It wrote a whole report from nothing (set g, m40c, 25 Nov). The words to look for.
-/// "abre el contrato del piso", "open my lab report", "obre l'acta": a file of theirs named after an open
-/// verb at the start, and found. Not a folder, and not an open with a question after it ("abre el
-/// contrato y dime cuánto pago" is about what it says).
+/// "open my lab report from last week", "ábreme el trabajo de química": a file of theirs asked for by name, none
+/// matching. It wrote a whole report from nothing. The words to look for. "abre el contrato del piso", "open my lab
+/// report", "obre l'acta": a file of theirs named after an open verb at the start, and found. Not a folder, and not an
+/// open with a question after it ("abre el contrato y dime cuánto pago" is about what it says).
 pub fn open_named_asked(message: &str, home: &Path) -> Option<PathBuf> {
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split_whitespace().collect();
@@ -1060,8 +1048,8 @@ pub fn open_asked(message: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-/// A lesson about THEIR things is no lesson: "Explain in detail how photosynthesis and respiration are
-/// connected, using my notes", "Explain my flat contract to me" read no file (set g, m40c, 25 Nov).
+/// A lesson about THEIR things is no lesson: "Explain in detail how photosynthesis and respiration are connected, using
+/// my notes", "Explain my flat contract to me" read no file.
 const THEIRS: &[&str] = &[
     " my ", " mi ", " mis ", " meu ", " meva ", " meus ", " meves ", " meua ", " using ", " usando ", " segun ", " segons ", " according to ", " con mis ", " amb els meus ",
     " me n ", " el meu ", " la meva ", " del meu ", " em ", " me ",
@@ -1188,17 +1176,16 @@ pub fn files_mentioning(home: &Path, message: &str) -> Vec<Found> {
     found
 }
 
-/// A found file's text, when it is one the app can read (txt, md, csv, docx, pdf), cut short.
-/// Something to make from one of their files ("make flashcards from my essay final", "resúmeme el
-/// ensayo") where every file it names is a document that cannot be read: what to say instead of a card.
-/// The card came out as "Please provide your essay final for me to create flashcards from" (fresh set e,
-/// m36, 24 Nov). None when the file reads, is not found, or nothing is to be made from it.
+/// A found file's text, when it is one the app can read (txt, md, csv, docx, pdf), cut short. Something to make from
+/// one of their files ("make flashcards from my essay final", "resúmeme el ensayo") where every file it names is a
+/// document that cannot be read: what to say instead of a card. The card came out as "Please provide your essay final
+/// for me to create flashcards from". None when the file reads, is not found, or nothing is to be made from it.
 pub fn unreadable_to_make(message: &str, home: &Path) -> Option<(String, String)> {
     let plain = format!(" {} ", crate::routing::normalize(message));
     const MAKE: &[&str] = &[
         " flashcard", " tarjetas", " targetes", " quiz", " test ", " examen", " slides", " diapositiv", " presentacion", " presentacio", " summar", " resum", " esquema",
         " outline", " word count", " palabras tiene", " paraules te", " how many words", " cuantas palabras", " quantes paraules",
-        // Reading it: "what did I write in my old essay draft?" built a document about a damaged file (hater set, m55, 30 Nov).
+        // Reading it: "what did I write in my old essay draft?" built a document about a damaged file.
         " what did i write", " what s in", " whats in", " what does it say", " que puse", " que escribi", " que pone", " que dice", " open ", " abre", " compare",
         " compara", " what i changed", " que cambie", " read ", " lee ", " llegeix",
     ];
@@ -1213,7 +1200,7 @@ pub fn unreadable_to_make(message: &str, home: &Path) -> Option<(String, String)
     let found = search(home, &format!("{} {}", named.join(" "), plain.trim()));
     let docs: Vec<&Found> = found.iter().take(3).collect();
     // The best match is the file asked about: "my old essay draft" is the damaged draft even when the readable FINAL
-    // essay also matches (hater set, m55, 30 Nov).
+    // essay also matches.
     let unreadable = !docs.is_empty()
         && docs.iter().take(1).all(|f| {
             let ext = f.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -1227,10 +1214,9 @@ pub fn unreadable_to_make(message: &str, home: &Path) -> Option<(String, String)
     Some((name, ext))
 }
 
-/// "Prepara un WhatsApp para el 624664115 con la lista de la compra": the WhatsApp ask said again with
-/// the file's own words as the message ("... saying eggs, milk"). It went to the engine, which asked for
-/// the list (fresh set e, m37, 24 Nov). None when no short readable file of theirs is named after the
-/// "with".
+/// "Prepara un WhatsApp para el 624664115 con la lista de la compra": the WhatsApp ask said again with the file's own
+/// words as the message ("... saying eggs, milk"). It went to the engine, which asked for the list. None when no short
+/// readable file of theirs is named after the "with".
 pub fn whatsapp_with_file(message: &str, home: &Path) -> Option<String> {
     let lower = message.to_lowercase();
     if !["whatsapp", "wasap", "whats"].iter().any(|w| lower.contains(w)) {
@@ -1253,8 +1239,8 @@ pub fn whatsapp_with_file(message: &str, home: &Path) -> Option<String> {
     Some(format!("{} saying {}", message[..at].trim_end(), text))
 }
 
-/// "can you check si mi essay cumple el word count?": the engine said it needed the file, which was
-/// attached and cut short (set g, m40c, 25 Nov). Counted in code, from the whole file.
+/// "can you check si mi essay cumple el word count?": the engine said it needed the file, which was attached and cut
+/// short. Counted in code, from the whole file.
 pub fn word_count_answer(message: &str, home: &Path) -> Option<String> {
     let plain = format!(" {} ", crate::routing::normalize(message));
     const ASKS: &[&str] = &[" word count", " how many words", " cuantas palabras", " quantes paraules", " numero de palabras", " palabras tiene", " limite de palabras", " words is my", " words does"];
@@ -1297,9 +1283,8 @@ pub fn read(path: &Path) -> Option<String> {
         "pdf" => crate::commands::extract_pdf_text_with_pages(&std::fs::read(path).ok()?).ok()?,
         _ => return None,
     };
-    // Spaces squeezed inside each line, the lines kept: joined into one line, a 16-clause lease
-    // reached the passage picker as 3 blocks, so a question about pets kept the wrong third and
-    // the engine said the lease had no pet rules (set g, m44, 26 Nov).
+    // Spaces squeezed inside each line, the lines kept: joined into one line, a 16-clause lease reached the passage
+    // picker as 3 blocks, so a question about pets kept the wrong third and the engine said the lease had no pet rules.
     let text = text
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -1309,10 +1294,9 @@ pub fn read(path: &Path) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(READ_CHARS).collect())
 }
 
-/// What was found, as an attached file for the engine: the list, then the text of the best
-/// three it can read.
-/// Found files, without a broken document when a readable one came too: the damaged "old essay
-/// draft.docx" took the room the essay needed, and the engine gave up (set g, m41, 25 Nov).
+/// What was found, as an attached file for the engine: the list, then the text of the best three it can read. Found
+/// files, without a broken document when a readable one came too: the damaged "old essay draft.docx" took the room the
+/// essay needed, and the engine gave up.
 fn readable_first(found: &[Found]) -> Vec<Found> {
     let doc = |f: &Found| f.path.extension().is_some_and(|e| ["docx", "pdf", "txt", "md", "csv"].contains(&e.to_string_lossy().to_lowercase().as_str()));
     let broken: Vec<bool> = found.iter().map(|f| doc(f) && read(&f.path).is_none()).collect();
@@ -1323,9 +1307,9 @@ fn readable_first(found: &[Found]) -> Vec<Found> {
     }
 }
 
-/// A file cut to `room` characters: its start and its end, the gap marked. The start alone lost the
-/// lease's Annex I (the rug stain already listed), so the engine said the landlord could charge for
-/// it (set g, m43, 26 Nov); annexes, totals and signatures sit at the end of many documents.
+/// A file cut to `room` characters: its start and its end, the gap marked. The start alone lost the lease's Annex I
+/// (the rug stain already listed), so the engine said the landlord could charge for it; annexes, totals and signatures
+/// sit at the end of many documents.
 fn start_and_end(content: &str, room: usize) -> String {
     let total = content.chars().count();
     if total <= room {
@@ -1382,11 +1366,11 @@ fn cut_for(content: &str, room: usize, question: &str) -> String {
         keep[i] = true;
         used += n + 2;
     }
-    // The room left is filled with the other paragraphs, in their order: "línea de tiempo de la Transición
-    // con mis apuntes" kept the start and the two paragraphs that say "Transición", and every dated event
-    // between them was cut with 80 % of the file's room unused (angles A07, X038, m63, both engines, 2 Dec).
-    // What follows a matched paragraph first: the steps under a matched heading ("MEIOSIS I (…)" then "- Profase I:
-    // …") have none of the question's words, and the fill in order ran out of room before them (A06, m66).
+    // The room left is filled with the other paragraphs, in their order: "línea de tiempo de la Transición con mis
+    // apuntes" kept the start and the two paragraphs that say "Transición", and every dated event between them was cut
+    // with 80 % of the file's room unused. What follows a matched paragraph first: the steps under a matched heading
+    // ("MEIOSIS I (…)" then "- Profase I: …") have none of the question's words, and the fill in order ran out of room
+    // before them.
     let matched: Vec<usize> = (0..paragraphs.len()).filter(|i| keep[*i] && scores[*i] > 0).collect();
     for i in matched {
         for j in (i + 1)..paragraphs.len().min(i + 7) {
@@ -1464,16 +1448,16 @@ fn named_alone(found: &[Found], words: &str) -> Option<usize> {
 
 pub fn as_attached_file_for(home: &Path, found: &[Found], words: &str, question: &str) -> String {
     let mut found = readable_first(found);
-    // One file named by a word the others do not share ("meiosis"), the rest found on a broad one ("biology"):
-    // only that file is read, with all the room. "draw meiosis I from my biology notes" also read the exam
-    // calendar and the respiration notes, and the meiosis notes got 1,469 of 5,552 characters (angles A06, m63).
+    // One file named by a word the others do not share ("meiosis"), the rest found on a broad one ("biology"): only
+    // that file is read, with all the room. "draw meiosis I from my biology notes" also read the exam calendar and the
+    // respiration notes, and the meiosis notes got 1,469 of 5,552 characters.
     if found.len() > 1 && !asks_whats_left(question) {
         if let Some(only) = named_alone(&found, words) {
             found = vec![found.remove(only)];
         }
     }
-    // "¿qué tengo que hacer esta semana?": the to-do list is read first. It came fourth, past the three
-    // read, and the answer was the lease's clauses (hater set X084, m55, 30 Nov).
+    // "¿qué tengo que hacer esta semana?": the to-do list is read first. It came fourth, past the three read, and the
+    // answer was the lease's clauses.
     if asks_whats_left(question) {
         // The to-do list itself, even when the search found only the shopping and packing lists ("what's still left on
         // my to do list?", angles set A15, m60, 1 Dec).
@@ -1491,9 +1475,9 @@ pub fn as_attached_file_for(home: &Path, found: &[Found], words: &str, question:
             ![" to do", " todo", " tareas", " pendientes", " tasques", " agenda", " horario", " checklist"].iter().any(|w| format!(" {name}").contains(w))
         });
     }
-    // Two words of the question side by side ("ciclo celular") that none of the files found has, but another of
-    // their files does: that file reads first. "las fases del ciclo celular como vienen en mis apuntes" read
-    // "cellular respiration.md" on its name and said the notes were about respiration (angles set A05, m59, 1 Dec).
+    // Two words of the question side by side ("ciclo celular") that none of the files found has, but another of their
+    // files does: that file reads first. "las fases del ciclo celular como vienen en mis apuntes" read "cellular
+    // respiration.md" on its name and said the notes were about respiration.
     {
         let qwords: Vec<String> = crate::routing::normalize(question)
             .split_whitespace()
@@ -1509,9 +1493,8 @@ pub fn as_attached_file_for(home: &Path, found: &[Found], words: &str, question:
             }
         }
     }
-    // A name they typed with a capital ("la Alhambra el domingo") that one of the files has reads first: the
-    // packing list with the ticket time came fourth, after the timetable, and was not read (hater set X102,
-    // m55, 30 Nov).
+    // A name they typed with a capital ("la Alhambra el domingo") that one of the files has reads first: the packing
+    // list with the ticket time came fourth, after the timetable, and was not read.
     let proper: Vec<String> = question
         .split_whitespace()
         .skip(1)
@@ -1528,8 +1511,8 @@ pub fn as_attached_file_for(home: &Path, found: &[Found], words: &str, question:
     let found = found.as_slice();
     let mut text = String::new();
     if found.is_empty() {
-        // "Please drop the file into the chat" told a first-time user to upload what is on their own PC
-        // (set j, m51, 30 Nov): say where it looked and ask for a word from the file instead.
+        // "Please drop the file into the chat" told a first-time user to upload what is on their own PC: say where it
+        // looked and ask for a word from the file instead.
         text.push_str(&format!("The app looked by name and inside the text of their files in Documents, Desktop and Downloads for \"{words}\" and found none. Say so in one line and ask for another word that is in the file or its name; never ask them to upload it; make nothing from it.\n"));
     }
     for f in found {
@@ -1540,14 +1523,12 @@ pub fn as_attached_file_for(home: &Path, found: &[Found], words: &str, question:
             text.push_str(&format!("- {shown} (changed {} days ago)\n", f.age_days));
         }
     }
-    // What each of the first few says, or why it says nothing here. "open my essay and summarise it"
-    // on a broken .docx got "I can't read local files", then an invented 2,351-character summary
-    // (fresh set c, m35, 23 Nov): the file's own state is now said.
-    // The files share the room the engine's window has: one file gets all of it, several split it.
-    // At 4,000 characters each, the lease lost its later clauses ("there is no penalty clause"), and
-    // three files overflowed a 4,096 window on Qwen (set g, m41-m42, 25 Nov).
-    // Shared by need: a small file goes whole and the big ones split what is left. Split evenly, the 1,297-character
-    // budget beside two other files got 1,200 and the app's own sums over it stopped (angles A14, m66, 2 Dec).
+    // What each of the first few says, or why it says nothing here. "open my essay and summarise it" on a broken .docx
+    // got "I can't read local files", then an invented 2,351-character summary: the file's own state is now said. The
+    // files share the room the engine's window has: one file gets all of it, several split it. At 4,000 characters
+    // each, the lease lost its later clauses ("there is no penalty clause"), and three files overflowed a 4,096 window
+    // on Qwen. Shared by need: a small file goes whole and the big ones split what is left. Split evenly, the
+    // 1,297-character budget beside two other files got 1,200 and the app's own sums over it stopped.
     let sizes: Vec<usize> = found.iter().take(3).map(|f| read(&f.path).map_or(0, |c| c.chars().count())).collect();
     let rooms = shared_room(crate::inference::attach_room(12_000), &sizes);
     for (k, f) in found.iter().take(3).enumerate() {
@@ -1593,15 +1574,14 @@ fn asks_whats_left(question: &str) -> bool {
         " pendiente", " pendientes", " pending", " se me han pasado", " se me ha pasado", " overdue", " still need", " still have to", " left to do", " me falta", " me faltan",
         " me quedan", " me queda", " sin hacer", " not done", " haven t done", " no he hecho", " ja ha passat", " m han passat", " se m ha passat", " em falta", " em queden",
         " missed", " behind on", " todavia tengo", " encara he de", " que tengo que hacer", " what do i have to do", " que he de fer",
-        // "what's still left on my to do list?" read the shopping and packing lists (angles set A15, m59, 1 Dec).
+        // "what's still left on my to do list?" read the shopping and packing lists.
         " still left", " whats left", " what s left", " left on my", " me queda por hacer", " que me queda", " que em queda",
     ]
     .iter()
     .any(|w| p.contains(w))
 }
 
-/// The lines of a to-do list not ticked as done ("[x] Pagar alquiler"): the ticked ones were listed as
-/// overdue (hater set X049, m55, 30 Nov).
+/// The lines of a to-do list not ticked as done ("[x] Pagar alquiler"): the ticked ones were listed as overdue.
 fn without_done_items(text: &str) -> String {
     text.lines()
         .filter(|l| {
@@ -1612,9 +1592,9 @@ fn without_done_items(text: &str) -> String {
         .join("\n")
 }
 
-/// A word that names what is looked for and is in none of the files found, by name or text: they match
-/// the other words only. "find the receipt where I bought spinach" listed the packing list and the rent
-/// contract (hater set X050, m55, 30 Nov). A word that looks like a typo of a file's name is left alone.
+/// A word that names what is looked for and is in none of the files found, by name or text: they match the other words
+/// only. "find the receipt where I bought spinach" listed the packing list and the rent contract. A word that looks
+/// like a typo of a file's name is left alone.
 pub fn word_in_none(found: &[Found], words: &str) -> Option<String> {
     const KIND: &[&str] = &[
         "receipt", "receipts", "recibo", "recibos", "ticket", "tickets", "tiquet", "factura", "facturas", "bill", "bills", "file", "files", "archivo", "archivos", "fitxer",
@@ -1632,9 +1612,8 @@ pub fn word_in_none(found: &[Found], words: &str) -> Option<String> {
     })
 }
 
-/// A file named in quotes with its extension ("resúmeme mi archivo 'Informe laboratorio química 2.docx'") that
-/// is not among their files: it got "I can search your files, tell me what it is about" and a list of others
-/// (hater set X025, Qwen, m57, 1 Dec).
+/// A file named in quotes with its extension ("resúmeme mi archivo 'Informe laboratorio química 2.docx'") that is not
+/// among their files: it got "I can search your files, tell me what it is about" and a list of others.
 pub fn missing_quoted_file(message: &str, home: &Path) -> Option<String> {
     const EXT: &[&str] = &[".docx", ".doc", ".pdf", ".txt", ".md", ".xlsx", ".xls", ".csv", ".pptx", ".odt", ".jpg", ".png"];
     let name = message
@@ -1689,7 +1668,7 @@ pub fn not_in_files_reply(word: &str, lang: crate::app_lang::Lang) -> String {
 #[cfg(test)]
 mod tests {
 
-    /// "draw meiosis I from my biology notes": the meiosis notes alone, not the calendar and the respiration notes too (A06, m63).
+    /// "draw meiosis I from my biology notes": the meiosis notes alone, not the calendar and the respiration notes too.
     #[test]
     fn a_file_named_alone_is_read_alone() {
         let home = std::env::temp_dir().join(format!("gc-named-alone-{}", std::process::id()));
@@ -1724,14 +1703,14 @@ mod tests {
     fn a_whatsapp_message_never_picks_files() {
         let names = vec!["ilans".to_string(), "ilan".to_string(), "greencube".to_string(), "pitch".to_string()];
         assert!(super::files_named("can u send a message to ilan using whatsaap sayig that its u greencueb just testing", &names).is_empty());
-        // A conversion with its own numbers reads no file (hater X006, m68).
+        // A conversion with its own numbers reads no file.
         let recipe_names = vec!["receptes".to_string(), "arros".to_string(), "iaia".to_string()];
         assert!(super::files_named("la receta pone 350 °F y 2 cups de harina, pásamelo a lo normal", &recipe_names).is_empty());
     }
 
     #[test]
     fn a_word_for_a_document_never_picks_a_file() {
-        // "Documento 7.pdf" on a real PC was attached to "Escríbeme una carta... como documento" (core check, m48, 29 Nov).
+        // "Documento 7.pdf" on a real PC was attached to "Escríbeme una carta... como documento".
         let names = vec!["documento".to_string(), "carta".to_string()];
         assert!(super::files_named("Escríbeme una carta de motivación corta para la universidad, como documento, con huecos para mi nombre", &names).is_empty());
     }

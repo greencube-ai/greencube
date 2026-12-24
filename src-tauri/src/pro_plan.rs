@@ -173,13 +173,11 @@ fn normalize_planned_path(raw: &str) -> Option<String> {
     allowed.then_some(normalized)
 }
 
-/// Lenient parser: malformed commentary is ignored while valid plan lines are
-/// retained. Duplicate paths are dropped case-insensitively.
-/// A small plain web app planned as several scripts (or style sheets) becomes one of each,
-/// as the planning prompt already asks: Cube 2B planned calendar.js, taskManager.js and
-/// app.js, wrote taskManager.js as the calendar again twice, and nothing exported
-/// TaskManager (robot, 13-14 Nov). Not for a framework or Node project, nor when the
-/// person asked for modules or separate files. Returns the files merged away.
+/// Lenient parser: malformed commentary is ignored while valid plan lines are retained. Duplicate paths are dropped
+/// case-insensitively. A small plain web app planned as several scripts (or style sheets) becomes one of each, as the
+/// planning prompt already asks: Cube 2B planned calendar.js, taskManager.js and app.js, wrote taskManager.js as the
+/// calendar again twice, and nothing exported TaskManager. Not for a framework or Node project, nor when the person
+/// asked for modules or separate files. Returns the files merged away.
 pub fn small_app_files_merged(plan: &mut Vec<PlannedFile>, request: &str) -> Vec<String> {
     let plain = crate::routing::normalize(request);
     let asked_to_split = ["module", "modules", "modular", "separate file", "separate files", "multiple files", "several files", "split", "componentes", "components", "modulos", "archivos separados"]

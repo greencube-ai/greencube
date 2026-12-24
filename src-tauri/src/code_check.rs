@@ -258,10 +258,9 @@ pub fn check_web_project(files: &[(String, String)]) -> Vec<ProjectProblem> {
         .flat_map(|(script, _)| read_javascript(&script, false).globals)
         .collect();
     for (html_name, source) in &html {
-        // A page that loads nothing from the web can only use what the
-        // project defines: then a name nothing defines is a real crash. The
-        // billiards page ran `new BilliardGame()` where game.js defined no
-        // such thing, and Shoot, Reset and Start never worked (2026-10-02).
+        // A page that loads nothing from the web can only use what the project defines: then a name nothing defines is
+        // a real crash. The billiards page ran `new BilliardGame()` where game.js defined no such thing, and Shoot,
+        // Reset and Start never worked.
         let lower = source.to_ascii_lowercase();
         let loads_from_the_web = ["src=\"http", "src='http", "src=\"//", "src='//"]
             .iter()
@@ -588,11 +587,9 @@ pub fn check_web_project(files: &[(String, String)]) -> Vec<ProjectProblem> {
 }
 
 /// `spec` from a script in `folder`, as a project path: "../x" goes up.
-/// A file a script imports that the project does not have, with what it must
-/// export and how it is used: enough to write it. E2B's calendar imported
-/// getDaysInMonth and getFirstDayOfMonth from './dateUtils.js' and never wrote
-/// it; asked to fix calendar.js instead, it kept the import, and all three
-/// buttons stayed dead (robot, 2026-10-29). A small file with two named
+/// A file a script imports that the project does not have, with what it must export and how it is used: enough to write
+/// it. E2B's calendar imported getDaysInMonth and getFirstDayOfMonth from './dateUtils.js' and never wrote it; asked to
+/// fix calendar.js instead, it kept the import, and all three buttons stayed dead. A small file with two named
 /// functions is the easier thing to ask for.
 pub struct MissingModule {
     /// The path to write, as the project names its files.
@@ -732,17 +729,13 @@ fn package_imports(source: &str) -> Vec<String> {
     out
 }
 
-/// Packages that only make ids, written as the browser's own
-/// crypto.randomUUID(), so the page loads with nothing to install: E2B's
-/// calendar imported { v4 as uuidv4 } from 'uuid' and every button was dead
-/// (robot, 2026-10-28). Only these exact import shapes; anything else is left
-/// for the project check (see 9 in `check_web_project`). Returns what changed.
-/// Two classes that each keep a list of the same name, one adding to it and the
-/// other drawing it: what is added never shows. E2B's calendar kept tasks in
-/// TaskManager (where "Add Task" put them) and again in Calendar (which drew its
-/// own, always empty), and repairs told so rewrote the button and changed nothing
-/// (robot, 2026-11-05). Where both are made side by side, the drawer's list is
-/// made the adder's own list, so one list is filled and drawn.
+/// Packages that only make ids, written as the browser's own crypto.randomUUID(), so the page loads with nothing to
+/// install: E2B's calendar imported { v4 as uuidv4 } from 'uuid' and every button was dead. Only these exact import
+/// shapes; anything else is left for the project check (see 9 in `check_web_project`). Returns what changed. Two
+/// classes that each keep a list of the same name, one adding to it and the other drawing it: what is added never
+/// shows. E2B's calendar kept tasks in TaskManager (where "Add Task" put them) and again in Calendar (which drew its
+/// own, always empty), and repairs told so rewrote the button and changed nothing. Where both are made side by side,
+/// the drawer's list is made the adder's own list, so one list is filled and drawn.
 pub fn shared_lists_linked(files: &mut [(String, String)]) -> Vec<String> {
     struct Class {
         name: String,
@@ -822,8 +815,8 @@ pub fn shared_lists_linked(files: &mut [(String, String)]) -> Vec<String> {
 
 /// A browser name written one letter wrong is put right: the budget tracker called
 /// `parseInte(...)` where it meant `parseInt`, the button stopped at it, and the repair
-/// rounds never found the typo (robot, Cube 4B, 15 Nov). Only a name nothing defines,
-/// at least five letters long, one edit from exactly one name the browser provides.
+/// rounds never found the typo. Only a name nothing defines, at least five letters long, one edit from exactly one name
+/// the browser provides.
 pub fn misspelt_browser_names_fixed(files: &mut [(String, String)]) -> Vec<String> {
     fn one_edit(a: &str, b: &str) -> bool {
         let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
@@ -888,12 +881,10 @@ pub fn misspelt_browser_names_fixed(files: &mut [(String, String)]) -> Vec<Strin
     notes
 }
 
-/// An import of names the same script defines itself: the browser stops at it
-/// ("Identifier 'TaskManager' has already been declared") and nothing on the page
-/// runs. E2B wrote a calendar's classes into one main.js and still imported them
-/// from the files they would have been in (robot, 2026-11-05). The import line
-/// goes; the script already holds what it named. Browser names written one letter
-/// wrong are put right first (`misspelt_browser_names_fixed`).
+/// An import of names the same script defines itself: the browser stops at it ("Identifier 'TaskManager' has already
+/// been declared") and nothing on the page runs. E2B wrote a calendar's classes into one main.js and still imported
+/// them from the files they would have been in. The import line goes; the script already holds what it named. Browser
+/// names written one letter wrong are put right first (`misspelt_browser_names_fixed`).
 pub fn imports_of_names_defined_here_removed(files: &mut [(String, String)]) -> Vec<String> {
     let mut changed = Vec::new();
     changed.extend(misspelt_browser_names_fixed(files));
@@ -1198,11 +1189,9 @@ pub fn scripts_the_pages_run(files: &[(String, String)]) -> Option<(Vec<String>,
     Some((loaded, reached))
 }
 
-/// Module scripts written as a second way in: the page never loads them,
-/// nothing imports them, and all they import already runs. E2B's calendar
-/// came as app.js, which the page loads, and main.js, which built the same app
-/// from the same modules; told main.js never ran, the repair loaded it too,
-/// and two apps answered every button (robot, 2026-10-27). A plain script
+/// Module scripts written as a second way in: the page never loads them, nothing imports them, and all they import
+/// already runs. E2B's calendar came as app.js, which the page loads, and main.js, which built the same app from the
+/// same modules; told main.js never ran, the repair loaded it too, and two apps answered every button. A plain script
 /// missing its tag is left alone: that one usually is a real part.
 pub fn second_entry_points(files: &[(String, String)]) -> Vec<String> {
     let Some((_, reached)) = scripts_the_pages_run(files) else { return Vec::new() };
@@ -1237,10 +1226,8 @@ pub fn second_entry_points(files: &[(String, String)]) -> Vec<String> {
 /// A box a script looks up by an id the page never gave it, when the page has
 /// exactly one box named that way: `getElementById('calendarGrid')` and
 /// `<div class="calendar-grid">`. E2B's calendar died on it before one button
-/// was wired (2026-10-27); a bakery site's buttons did nothing the same way
-/// (2026-10-21). The box gets the id, nothing else changes. Only scripts that
-/// run count, only boxes with no id yet, and only one box for one id.
-/// Returns what changed.
+/// was wired; a bakery site's buttons did nothing the same way. The box gets the id, nothing else changes. Only scripts
+/// that run count, only boxes with no id yet, and only one box for one id. Returns what changed.
 pub fn ids_given_to_their_boxes(files: &mut [(String, String)]) -> Vec<String> {
     let key = |name: &str| name.chars().filter(|c| *c != '-' && *c != '_').collect::<String>().to_lowercase();
     let missing = ids_looked_up_and_missing(files);
@@ -1300,10 +1287,8 @@ pub fn ids_given_to_their_boxes(files: &mut [(String, String)]) -> Vec<String> {
             given.push((found[0], id.clone()));
         }
     }
-    // An id named after a page landmark, "mainContent" for the page's one
-    // <main>: E2B's calendar looked up #mainContent beside a <main> with no id
-    // (robot, 2026-10-29). Only when the page has one such landmark with no id
-    // and only one missing id names it.
+    // An id named after a page landmark, "mainContent" for the page's one <main>: E2B's calendar looked up #mainContent
+    // beside a <main> with no id. Only when the page has one such landmark with no id and only one missing id names it.
     let landmark_for = |id: &str| -> Option<usize> {
         let words = id_words(id);
         // "mainContent", "siteHeader"; never "calendarHeader", which is some
@@ -1350,15 +1335,12 @@ pub fn ids_given_to_their_boxes(files: &mut [(String, String)]) -> Vec<String> {
     changed
 }
 
-/// A script's table of the page's elements (`const elements = { addTaskBtn:
-/// document.getElementById('addTaskBtn'), … }`) used with a name the table
-/// never got: `elements.addHabitBtn.addEventListener` with no addHabitBtn in
-/// it stopped E4B's whole calendar at load ("Cannot read properties of
-/// undefined"), though the page had the button: one change round added the
-/// listener, the round that added the entry missed (robot, 2026-10-29). The
-/// entry is added when the page has that id, or exactly one id that clearly
-/// is it ("habitInput" for #newHabitInput). Only plain tables, every entry a
-/// lookup; a name the script sets itself is left alone. Returns what changed.
+/// A script's table of the page's elements (`const elements = { addTaskBtn: document.getElementById('addTaskBtn'), …
+/// }`) used with a name the table never got: `elements.addHabitBtn.addEventListener` with no addHabitBtn in it stopped
+/// E4B's whole calendar at load ("Cannot read properties of undefined"), though the page had the button: one change
+/// round added the listener, the round that added the entry missed. The entry is added when the page has that id, or
+/// exactly one id that clearly is it ("habitInput" for #newHabitInput). Only plain tables, every entry a lookup; a name
+/// the script sets itself is left alone. Returns what changed.
 pub fn element_tables_completed(files: &mut [(String, String)]) -> Vec<String> {
     let page_ids: Vec<String> = files
         .iter()
@@ -1575,9 +1557,8 @@ pub fn calls_to_missing_methods_made_optional(files: &mut [(String, String)]) ->
                         let path = &rest[..open];
                         let method = path.rsplit('.').next().unwrap_or(path);
                         let plain = !path.is_empty() && path.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == '$');
-                        // The browser's own methods are defined: "this.tasks.push(…)"
-                        // and "this.date.setMonth(…)" were listed as missing (robot,
-                        // 2026-10-30).
+                        // The browser's own methods are defined: "this.tasks.push(…)" and "this.date.setMonth(…)" were
+                        // listed as missing.
                         let built_in = BUILT_IN_METHODS.contains(&method);
                         if plain && path.contains('.') && !method.is_empty() && !built_in && !defined(method) {
                             let target = format!(".{method}(");
@@ -1663,13 +1644,10 @@ fn ids_looked_up_and_missing(files: &[(String, String)]) -> Vec<String> {
 
 /// A script that looks an element up by another spelling of the page's id:
 /// `getElementById('addTaskButton')` on a page with `id="addTaskBtn"`. E4B's
-/// calendar looked its three buttons up right at the top and again, spelled
-/// that way, further down; the second lookup found nothing, the script died
-/// on it, and its own repairs never applied (robot, 2026-10-28). The lookup
-/// takes the page's id, so the page and its styles stay as they are. Only when
-/// the two are the same name once case, dashes, underscores, "button"/"btn"
-/// and "previous"/"prev" are put aside, and one id fits one name.
-/// Returns what changed.
+/// calendar looked its three buttons up right at the top and again, spelled that way, further down; the second lookup
+/// found nothing, the script died on it, and its own repairs never applied. The lookup takes the page's id, so the page
+/// and its styles stay as they are. Only when the two are the same name once case, dashes, underscores, "button"/"btn"
+/// and "previous"/"prev" are put aside, and one id fits one name. Returns what changed.
 pub fn lookups_given_the_page_ids(files: &mut [(String, String)]) -> Vec<String> {
     let missing = ids_looked_up_and_missing(files);
     if missing.is_empty() {
@@ -1705,14 +1683,11 @@ pub fn lookups_given_the_page_ids(files: &mut [(String, String)]) -> Vec<String>
             }
         }
     }
-    // Another name altogether, for a box no script uses: E2B's calendar looked
-    // up #selectedDateInput and #taskDescriptionInput on a page whose inputs
-    // were #taskDateInput and #newTaskInput, nothing read them, and "Add Task"
-    // did nothing in 4 builds of 4 on E2B and E4B (robot, 2026-10-30). A lookup
-    // takes the unused id that shares the most words with it, when that one is
-    // the only best and of the same kind (an input for an input); the one
-    // settled first leaves the next fewer to choose from.
-    // Used: by a script file, a script in a page, or a link to it.
+    // Another name altogether, for a box no script uses: E2B's calendar looked up #selectedDateInput and
+    // #taskDescriptionInput on a page whose inputs were #taskDateInput and #newTaskInput, nothing read them, and "Add
+    // Task" did nothing in 4 builds of 4 on E2B and E4B. A lookup takes the unused id that shares the most words with
+    // it, when that one is the only best and of the same kind (an input for an input); the one settled first leaves the
+    // next fewer to choose from. Used: by a script file, a script in a page, or a link to it.
     let pages: Vec<&str> = files.iter().filter(|(name, _)| name.to_lowercase().ends_with(".html")).map(|(_, source)| source.as_str()).collect();
     let scripts: String = files
         .iter()
@@ -1743,19 +1718,18 @@ pub fn lookups_given_the_page_ids(files: &mut [(String, String)]) -> Vec<String>
     changed
 }
 
-/// An element variable a plain script uses and never declares: the quiz app's app.js used
-/// editorContainer, formTitle and gameContainer with no `const` for them, and the first use
-/// stopped the whole script, every button dead (robot B02, 16 Nov). Each such name, when it
-/// reads as an element (its last word a kind: container, btn, input, view, title...) and one page
-/// id fits it best among those no script uses yet, is declared at the top of the script from
-/// that id. Names of other things are left for the repair. Returns what changed.
+/// An element variable a plain script uses and never declares: the quiz app's app.js used editorContainer, formTitle
+/// and gameContainer with no `const` for them, and the first use stopped the whole script, every button dead. Each such
+/// name, when it reads as an element (its last word a kind: container, btn, input, view, title...) and one page id fits
+/// it best among those no script uses yet, is declared at the top of the script from that id. Names of other things are
+/// left for the repair. Returns what changed.
 pub fn undeclared_element_names_declared(files: &mut [(String, String)]) -> Vec<String> {
     undeclared_element_names_declared_beside(files, &[])
 }
 
-/// The same for a change that writes only some files: `rest` is the project's other files, read
-/// only. A new script got `const searchInput` that app.js, left unchanged, already declared, and
-/// "already been declared" stopped the new script and every button it made (robot B03, 17 Nov).
+/// The same for a change that writes only some files: `rest` is the project's other files, read only. A new script got
+/// `const searchInput` that app.js, left unchanged, already declared, and "already been declared" stopped the new
+/// script and every button it made.
 pub fn undeclared_element_names_declared_beside(files: &mut [(String, String)], rest: &[(String, String)]) -> Vec<String> {
     const KINDS: &[&str] = &[
         "container", "btn", "button", "input", "field", "view", "screen", "title", "display", "list", "form", "area", "panel", "box", "el", "element", "wrapper", "section",
@@ -1806,13 +1780,11 @@ pub fn undeclared_element_names_declared_beside(files: &mut [(String, String)], 
     changed
 }
 
-/// A box a script fills that the page never got: Mellum's habit tracker built
-/// its input and button inside #habit-tracker, the page had none, and asked to
-/// use one of the page's ids the repair put them in #calendar-grid, which the
-/// calendar empties every time it draws: no habit tracker (robot, 2026-10-30).
-/// The page gets the empty box, where its scripts start, for a lookup that
-/// still finds nothing after `lookups_given_the_page_ids` and that a script
-/// fills (appendChild, innerHTML...). Only with one page. Returns what changed.
+/// A box a script fills that the page never got: Mellum's habit tracker built its input and button inside
+/// #habit-tracker, the page had none, and asked to use one of the page's ids the repair put them in #calendar-grid,
+/// which the calendar empties every time it draws: no habit tracker. The page gets the empty box, where its scripts
+/// start, for a lookup that still finds nothing after `lookups_given_the_page_ids` and that a script fills
+/// (appendChild, innerHTML...). Only with one page. Returns what changed.
 pub fn boxes_a_script_fills_given_to_the_page(files: &mut [(String, String)]) -> Vec<String> {
     let missing = ids_looked_up_and_missing(files);
     let pages: Vec<usize> = files.iter().enumerate().filter(|(_, (name, _))| name.to_lowercase().ends_with(".html")).map(|(i, _)| i).collect();
@@ -1918,8 +1890,8 @@ fn class_listened_to(scripts: &str, class: &str) -> bool {
 /// What kind of element an id names by its last word: "taskDateInput" an
 /// input, "addBtn" a button. None for a name that does not say.
 fn id_kind(words: &[String]) -> Option<&'static str> {
-    // "btn-next-question", "input-email": the kind said first. The quiz app's page named its
-    // buttons that way, the script "next-btn", and no lookup was put right (robot B02, 16 Nov).
+    // "btn-next-question", "input-email": the kind said first. The quiz app's page named its buttons that way, the
+    // script "next-btn", and no lookup was put right.
     if let Some(first) = words.first().filter(|_| words.len() > 1) {
         match first.as_str() {
             "btn" | "button" => return Some("button"),
@@ -1941,10 +1913,9 @@ fn id_kind(words: &[String]) -> Option<&'static str> {
 /// The one id in `candidates` sharing the most meaning words with `id`: one
 /// is enough when both names say the same kind (two inputs), else two;
 /// #gameOverScreen must not take #gameCanvas for sharing "game" (review,
-/// 2026-10-30). None on a tie.
-/// The kind of element each id of a page is, read from its tag: <input>, <textarea> -> input,
-/// <button> -> button, <select> -> select. The page's own tag says more than its id: the quiz
-/// app's question box was <input id="question-text">, whose name said "text" (robot B02, 16 Nov).
+/// 2026-10-30). None on a tie. The kind of element each id of a page is, read from its tag: <input>, <textarea> ->
+/// input, <button> -> button, <select> -> select. The page's own tag says more than its id: the quiz app's question box
+/// was <input id="question-text">, whose name said "text".
 fn element_kinds(pages: &[&str]) -> HashMap<String, &'static str> {
     let mut kinds = HashMap::new();
     for page in pages {
@@ -2192,11 +2163,10 @@ struct Reference {
     is_module: bool,
 }
 
-/// A page that loads a script nobody wrote, beside the one script no page loads: the kanban
-/// board's page loaded "priority.js" while the file was written as "prioridad.js", the repair
-/// never matched them, and the new buttons were dead (robot B04, 17 Nov). The page is pointed at
-/// that script, only when both are the single one of their kind. `rest`: the project's other
-/// files, read only. Returns what changed.
+/// A page that loads a script nobody wrote, beside the one script no page loads: the kanban board's page loaded
+/// "priority.js" while the file was written as "prioridad.js", the repair never matched them, and the new buttons were
+/// dead. The page is pointed at that script, only when both are the single one of their kind. `rest`: the project's
+/// other files, read only. Returns what changed.
 pub fn missing_script_pointed_at_the_unloaded_one(files: &mut [(String, String)], rest: &[(String, String)]) -> Vec<String> {
     let all: Vec<(String, String)> = files.iter().chain(rest.iter()).cloned().collect();
     let names: HashSet<String> = all.iter().map(|(name, _)| normalise_path(name)).collect();
@@ -2291,14 +2261,11 @@ fn attribute_value(tag: &str, tag_lower: &str, attribute: &str) -> Option<String
     }
 }
 
-/// A page opened from disk cannot load a script of its own as a module: the
-/// browser refuses module scripts from `file://`, so nothing on the page runs.
-/// The Code tab's Open does exactly that, and Mellum wrote a calendar this way
-/// (`<script type="module" src="script.js">`, no import or export anywhere):
-/// a blank page, 0 buttons (2026-10-23). A script that imports or exports
-/// nothing does not need to be a module, so it is loaded as a plain script,
-/// deferred like a module would be so it still runs after the page is built.
-/// Returns the pages that changed.
+/// A page opened from disk cannot load a script of its own as a module: the browser refuses module scripts from
+/// `file://`, so nothing on the page runs. The Code tab's Open does exactly that, and Mellum wrote a calendar this way
+/// (`<script type="module" src="script.js">`, no import or export anywhere): a blank page, 0 buttons. A script that
+/// imports or exports nothing does not need to be a module, so it is loaded as a plain script, deferred like a module
+/// would be so it still runs after the page is built. Returns the pages that changed.
 pub fn plain_scripts_where_modules_are_not_needed(files: &mut [(String, String)]) -> Vec<String> {
     let plain_js: HashSet<String> = files
         .iter()
@@ -2319,12 +2286,10 @@ pub fn plain_scripts_where_modules_are_not_needed(files: &mut [(String, String)]
     changed
 }
 
-/// Puts right what stops a page's scripts before any of them run, which was 28 of
-/// 59 dead buttons (robot, 2026-10-31). A path written from the project's top
-/// inside a page in a folder ("src/index.html" asking for "src/app.js", or
-/// "pages/shop.html" for "style.css") points to the file from where the page is. A
-/// script with import or export under a plain tag is loaded as a module, which
-/// repair rounds failed to do three times over. Returns the pages that changed.
+/// Puts right what stops a page's scripts before any of them run, which was 28 of 59 dead buttons. A path written from
+/// the project's top inside a page in a folder ("src/index.html" asking for "src/app.js", or "pages/shop.html" for
+/// "style.css") points to the file from where the page is. A script with import or export under a plain tag is loaded
+/// as a module, which repair rounds failed to do three times over. Returns the pages that changed.
 pub fn page_loads_put_right(files: &mut [(String, String)], on_disk: impl Fn(&str) -> bool) -> Vec<String> {
     fn collapsed(path: &str) -> String {
         let mut parts: Vec<&str> = Vec::new();
@@ -2449,9 +2414,8 @@ fn first_parse_error_at(source: &str, module: bool) -> Option<usize> {
 
 /// One bracket too many in a script, taken out: Cube 2B wrote
 /// `entries.forEach((([date, text]) => {` and the browser refused the whole file, so
-/// every button was dead and two repair rounds did not find it (robot, 13 Nov). The
-/// brackets before the place the parser stops are tried one at a time, the nearest
-/// first, and the first removal that makes the whole file read is kept; when none
+/// every button was dead and two repair rounds did not find it. The brackets before the place the parser stops are
+/// tried one at a time, the nearest first, and the first removal that makes the whole file read is kept; when none
 /// does, nothing changes. Returns what was taken out, for the log.
 pub fn stray_brackets_removed(files: &mut [(String, String)]) -> Vec<String> {
     let mut removed = Vec::new();
@@ -2478,12 +2442,10 @@ pub fn stray_brackets_removed(files: &mut [(String, String)]) -> Vec<String> {
     removed
 }
 
-/// Drops a line holding only a `<script>` or `</script>` tag from a script
-/// file: E2B, adding a habit tracker, closed a method with `</script>` inside
-/// calendar.js, the browser refused the whole file, and two repairs could not
-/// place their edits (2026-10-27). Only when the parser stops on the file and
-/// reads it with fewer mistakes without those lines: a tag inside a string
-/// that builds HTML stays. Returns the files that changed.
+/// Drops a line holding only a `<script>` or `</script>` tag from a script file: E2B, adding a habit tracker, closed a
+/// method with `</script>` inside calendar.js, the browser refused the whole file, and two repairs could not place
+/// their edits. Only when the parser stops on the file and reads it with fewer mistakes without those lines: a tag
+/// inside a string that builds HTML stays. Returns the files that changed.
 pub fn without_stray_script_tags(files: &mut [(String, String)]) -> Vec<String> {
     let stray = |line: &str| {
         let t = line.trim().to_lowercase();
@@ -2512,11 +2474,9 @@ pub fn without_stray_script_tags(files: &mut [(String, String)]) -> Vec<String> 
     changed
 }
 
-/// Drops a line where a script imports from itself
-/// (`import { TaskManager } from './taskManager.js'` inside taskManager.js).
-/// The name is then declared twice and the browser stops the whole module
-/// graph: E2B did it in 3 of 3 calendar apps (2026-10-23), and the repair pass
-/// left it. Nobody means it, so it goes. Returns the files that changed.
+/// Drops a line where a script imports from itself (`import { TaskManager } from './taskManager.js'` inside
+/// taskManager.js). The name is then declared twice and the browser stops the whole module graph: E2B did it in 3 of 3
+/// calendar apps, and the repair pass left it. Nobody means it, so it goes. Returns the files that changed.
 pub fn without_self_imports(files: &mut [(String, String)]) -> Vec<String> {
     let mut changed = Vec::new();
     for (name, source) in files.iter_mut() {
@@ -2844,7 +2804,7 @@ pub fn css_holding_script(file_name: &str, text: &str) -> bool {
 mod tests {
     #[test]
     fn a_quiz_script_finds_the_page_names_for_its_lookups() {
-        // The names of the robot's quiz app (B02, 16 Nov): 4 of 5 buttons dead.
+        // The names of the robot's quiz app: 4 of 5 buttons dead.
         let page = r#"<input id="question-text"><input id="option-1"><input id="option-2"><button id="btn-add-question">Save</button>
 <button id="btn-next-question">Next</button><p id="final-score"></p><button id="btn-restart-game">Again</button><div id="question-list"></div><script src="app.js"></script>"#;
         let script = "const q = document.getElementById('question-input');\nconst o1 = document.getElementById('option-input-1');\nconst o2 = document.getElementById('option-input-2');\n\
@@ -3301,8 +3261,8 @@ class Ball {}
         )];
         assert_eq!(check_web_project(&files), Vec::new());
     }
-    /// Cube 4B's to-do board (robot, B04, 18 Nov): counts looked up by class and data-status
-    /// the page's spans never had; the script stopped on null and every button died.
+    /// Cube 4B's to-do board: counts looked up by class and data-status the page's spans never had; the script stopped
+    /// on null and every button died.
     #[test]
     fn a_class_and_attribute_the_page_does_not_have_is_named() {
         let page = r#"<h2>Por Hacer (<span class="task-count">0</span>)</h2>
@@ -3337,8 +3297,7 @@ const b = document.createElement('button'); b.className = 'btn task-count';");
         let files = vec![("index.html".to_string(), page.to_string()), ("script.js".to_string(), written.to_string())];
         assert!(!check_web_project(&files).iter().any(|p| p.message.contains("no element on the page matches")), "written by the script");
     }
-    /// The bakery site E2B built (2026-10-21): the script looked up ids the
-    /// page never had, and both buttons did nothing.
+    /// The bakery site E2B built: the script looked up ids the page never had, and both buttons did nothing.
     #[test]
     fn an_id_the_page_does_not_have_is_named_with_the_ones_it_does() {
         let page = r#"<button id="openHoursBtn">Opening Hours</button>
@@ -3375,7 +3334,7 @@ document.getElementById('openHoursBtn').onclick = () => {}; document.getElementB
 
     #[test]
     fn an_import_of_a_missing_file_or_itself_is_named() {
-        // E2B's calendar (robot, 2026-10-29).
+        // E2B's calendar.
         let page = r#"<html><body><script type="module" src="src/app.js"></script></body></html>"#;
         let files = vec![
             ("index.html".to_string(), page.to_string()),
@@ -3394,7 +3353,7 @@ document.getElementById('openHoursBtn').onclick = () => {}; document.getElementB
 
     #[test]
     fn an_id_package_is_written_as_the_browsers_own() {
-        // E2B's calendar (robot, 2026-10-28): every button dead on 'uuid'.
+        // E2B's calendar: every button dead on 'uuid'.
         let page = r#"<html><body><button id="addTaskBtn">Add</button><script type="module" src="src/app.js"></script></body></html>"#;
         let manager = "import { v4 as uuidv4 } from 'uuid';\nexport class TaskManager {\n  add(text) { return { id: uuidv4(), text }; }\n}\n";
         let app = "import { TaskManager } from './taskManager.js';\nimport { debounce } from \"lodash\";\nnew TaskManager();\n";
@@ -3422,7 +3381,7 @@ document.getElementById('openHoursBtn').onclick = () => {}; document.getElementB
 
     #[test]
     fn a_lookup_by_another_spelling_takes_the_page_id() {
-        // E4B's calendar (robot, 2026-10-28): three buttons, three spellings.
+        // E4B's calendar: three buttons, three spellings.
         let page = r#"<html><body><button id="prevMonthBtn">&lt;</button><button id="nextMonthBtn">&gt;</button>
 <button id="addTaskBtn">Add</button><div id="save-button"></div><div id="saveBtn"></div><p id="note"></p>
 <script src="app.js"></script></body></html>"#;
@@ -3449,7 +3408,7 @@ const label = 'prevMonthButton';"##;
 
     #[test]
     fn a_lookup_by_another_name_takes_the_unused_box_most_like_it() {
-        // E2B's calendar (robot, 2026-10-30).
+        // E2B's calendar.
         let page = r#"<html><body><input id="taskDateInput" type="date"><input id="newTaskInput"><button id="addTaskBtn">Add</button>
 <ul id="taskList"></ul><span id="saveLabel"></span><canvas id="gameCanvas"></canvas><script src="app.js"></script></body></html>"#;
         let app = r##"const over = document.getElementById('gameOverScreen');
@@ -3473,7 +3432,7 @@ const save = document.getElementById('saveButton');"##;
 
     #[test]
     fn buttons_a_script_builds_that_nothing_hears_are_named() {
-        // E2B's calendar (robot, 2026-10-30).
+        // E2B's calendar.
         let page = r#"<html><body><div id="grid"></div><script src="calendar.js"></script></body></html>"#;
         let calendar = r#"const grid = document.getElementById('grid');
 for (let day = 1; day < 29; day++) {
@@ -3492,7 +3451,7 @@ grid.addEventListener('click', e => { if (e.target.classList.contains('delete-bt
 
     #[test]
     fn a_box_a_script_fills_is_given_to_the_page() {
-        // Mellum's habit tracker (robot, 2026-10-30).
+        // Mellum's habit tracker.
         let page = "<html><head><title>Alışkanlık İzleyici</title></head><body>\n    <div id=\"calendar-grid\"></div>\n    <script src=\"script.js\" defer></script>\n    <script src=\"habit-tracker.js\" defer></script>\n</body></html>";
         let habits = "const habitTrackerContainer = document.getElementById('habit-tracker');\nconst input = document.createElement('input');\nhabitTrackerContainer.appendChild(input);\nconst count = document.getElementById('habitCountInput');\ncount.value = 3;";
         let script = "document.getElementById('calendar-grid').innerHTML = '';";
@@ -3533,9 +3492,8 @@ new Calendar();";
         assert!(ids_given_to_their_boxes(&mut files).is_empty());
     }
 
-    /// E4B's calendar after "add a habit tracker" (robot, 2026-10-29): the
-    /// listener came in one round, the table entry was missed in another, and
-    /// the whole page stopped at load.
+    /// E4B's calendar after "add a habit tracker": the listener came in one round, the table entry was missed in
+    /// another, and the whole page stopped at load.
     #[test]
     fn a_table_of_elements_gets_the_entries_the_script_uses() {
         let page = "<button id=\"addTaskBtn\">Add Task</button><input id=\"newHabitInput\"><button id=\"addHabitBtn\">Add Habit</button><ul id=\"taskList\"></ul><ul id=\"habitList\"></ul>";
@@ -3586,8 +3544,7 @@ new Calendar();";
         assert!(missing[0].uses[0].contains("getDaysInMonth(this.date)"));
     }
 
-    /// E2B's calendar looked up #mainContent beside a <main> with no id
-    /// (robot, 2026-10-29).
+    /// E2B's calendar looked up #mainContent beside a <main> with no id.
     #[test]
     fn an_id_named_after_the_pages_main_is_given_to_it() {
         let page = "<html><body><header><h1>Calendar</h1></header><main>\n<div class=\"grid\"></div></main>
@@ -3715,7 +3672,7 @@ mod stray_bracket_tests {
 
     #[test]
     fn one_bracket_too_many_is_taken_out_and_good_files_are_left() {
-        // Cube 2B's calendar (robot, 13 Nov): `forEach((([dateString, taskText]) => {`.
+        // Cube 2B's calendar: `forEach((([dateString, taskText]) => {`.
         let real = include_str!("../tests/fixtures/code_stray_paren_app.js").to_string();
         assert!(first_parse_error_at(&real, false).is_some(), "it does not read as written");
         let mut files = vec![("src/app.js".to_string(), real.clone()), ("src/ok.js".to_string(), "const a = (1 + 2) * 3;\nconsole.log(a);\n".to_string())];

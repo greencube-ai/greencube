@@ -2398,9 +2398,8 @@ fn coding_agent_verification_text(result: &crate::pro_code::ProjectGenerationRes
             summary.message
         ),
         crate::pro_code::ProjectVerificationState::Skipped => {
-            // Checks need Docker, which almost nobody has. Saying that in three
-            // sentences of machine talk made a successful first build read as a
-            // failure (2026-09-20).
+            // Checks need Docker, which almost nobody has. Saying that in three sentences of machine talk made a
+            // successful first build read as a failure.
             if summary.message.contains("isolated verification is disabled")
                 || summary.message.to_lowercase().contains("docker")
             {
@@ -4411,10 +4410,8 @@ pub fn open_coding_project(
         }
         None => ("folder", workspace_path.clone()),
     };
-    // A page is served from this computer rather than opened as a file: from a
-    // file, browsers refuse its module scripts and the page stays blank
-    // (2026-10-23). If the server cannot start, the file is still better than
-    // nothing.
+    // A page is served from this computer rather than opened as a file: from a file, browsers refuse its module scripts
+    // and the page stays blank. If the server cannot start, the file is still better than nothing.
     if kind == "page" {
         if let Ok(url) = crate::page_server::url_for(&workspace_path, &target) {
             if !in_app.unwrap_or(false) {

@@ -1,10 +1,8 @@
-//! What kind of visual a message asks for, read by code in any of the
-//! languages people write to GreenCube in: a drawing that teaches (a diagram,
-//! a graph, a chart, a concept map), a picture (art, made in Images), or
-//! neither. And whether the message says WHAT to show, or leans on the chat:
-//! "can u use graphs to help me learn", after a question about radical
-//! functions, drew nothing because no rule read the chat before it (Hector,
-//! 2026-11-06). The drawing itself is always made by code (see `graph`,
+//! What kind of visual a message asks for, read by code in any of the languages people write to GreenCube in: a drawing
+//! that teaches (a diagram, a graph, a chart, a concept map), a picture (art, made in Images), or neither. And whether
+//! the message says WHAT to show, or leans on the chat: "can u use graphs to help me learn", after a question about
+//! radical functions, drew nothing because no rule read the chat before it. The drawing itself is always made by code
+//! (see `graph`,
 //! `flow`, `templates`, `concept_map`): this only says that one is wanted.
 
 use crate::routing::normalize;
@@ -88,11 +86,10 @@ const ASKING: &[&str] = &[
     "representa", "representame", "fais", "dessine", "montre", "peux", "zeichne", "mach", "zeig", "kannst", "faz", "desenha", "desenhe", "mostra", "pode", "fammi", "disegna", "mostrami", "puoi",
 ];
 
-/// Talk about a visual, not a request for one: what one is, an idiom, one the
-/// person made, thanks for one already drawn. "what is a diagram", "graph
-/// theory", "chart a course", "thanks that diagram helped".
-/// A drawing complained about, not asked for: "why did u give me a diagram of a dna helix?" drew the helix a second
-/// time (Hector, 0.1.52, 5 Dec). Asking why one is there, or saying it was not wanted, is a no.
+/// Talk about a visual, not a request for one: what one is, an idiom, one the person made, thanks for one already
+/// drawn. "what is a diagram", "graph theory", "chart a course", "thanks that diagram helped". A drawing complained
+/// about, not asked for: "why did u give me a diagram of a dna helix?" drew the helix a second time. Asking why one is
+/// there, or saying it was not wanted, is a no.
 fn complains_about_a_drawing(words: &[&str], spaced: &str) -> bool {
     let names_one = words.iter().any(|w| DIAGRAM.contains(w) || drawing_word(w) || matches!(*w, "image" | "imagen" | "imatge" | "picture" | "pic" | "foto" | "photo"));
     if !names_one {
