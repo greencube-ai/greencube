@@ -5,7 +5,7 @@ use crate::browser::{SearchItem, USER_AGENT_BROWSER};
 use crate::commands::*;
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::{header, StatusCode, Url};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashSet;
 
 pub(crate) struct ProviderSearchOutcome {
@@ -158,10 +158,6 @@ pub(crate) fn wants_json(request: RequestBuilder) -> RequestBuilder {
     request.header(header::USER_AGENT, USER_AGENT_BROWSER).header(header::ACCEPT, "application/json")
 }
 
-fn with_json(request: RequestBuilder, body: Value) -> RequestBuilder {
-    request.header(header::CONTENT_TYPE, "application/json").body(body.to_string())
-}
-
 /// `refused` says why a reply with an error status is no answer; without it the reply is
 /// read whatever its status.
 fn json_reply(at: &mut At, request: RequestBuilder, refused: Option<fn(StatusCode, &str) -> String>) -> Result<Value, String> {
@@ -191,62 +187,6 @@ fn items_in(list: &Value, limit: usize, read: impl Fn(&Value) -> [Option<&str>; 
         })
         .take(limit.clamp(1, 10))
         .collect()
-}
-
-#[allow(dead_code)]
-pub(crate) fn run_firecrawl_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let address = format!("{}/search", configured_firecrawl_base_url().trim_end_matches('/'));
-    run("Firecrawl", &address, query, |at| {
-        let key = crate::connections::from_env("FIRECRAWL_API_KEY").ok_or("Firecrawl API key not configured")?;
-        let request = wants_json(client(8)?.post(&address)).bearer_auth(key);
-        let body = json!({
-            "query": query, "limit": limit.clamp(1, 10), "sources": ["web"], "ignoreInvalidURLs": true, "timeout": 30_000,
-        });
-        Ok(parse_firecrawl_results(&json_reply(at, with_json(request, body), Some(firecrawl_failure_reason))?, limit))
-    })
-}
-
-pub(crate) fn parse_firecrawl_results(value: &Value, limit: usize) -> Vec<OperatorBrowserWebSearchItem> {
-    items_in(&value["data"]["web"], limit, |item| {
-        let about = &item["metadata"];
-        [
-            item["title"].as_str().or(about["title"].as_str()),
-            item["url"].as_str().or(about["sourceURL"].as_str()).or(about["url"].as_str()),
-            item["description"].as_str().or(item["markdown"].as_str()),
-        ]
-    })
-}
-
-#[allow(dead_code)]
-pub(crate) fn run_tavily_search(query: &str, limit: usize) -> ProviderSearchRun {
-    const ADDRESS: &str = "https://api.tavily.com/search";
-    run("Tavily", ADDRESS, query, |at| {
-        let key = crate::connections::from_env("TAVILY_API_KEY").ok_or("Tavily API key not configured")?;
-        let body = json!({
-            "api_key": key, "query": query, "max_results": limit.clamp(1, 10), "search_depth": "advanced",
-            "include_answer": false, "include_raw_content": false, "topic": "general",
-        });
-        let reply = json_reply(at, with_json(wants_json(client(5)?.post(ADDRESS)), body), None)?;
-        Ok(items_in(&reply["results"], limit, |item| {
-            [item["title"].as_str(), item["url"].as_str(), item["content"].as_str().or(item["raw_content"].as_str())]
-        }))
-    })
-}
-
-#[allow(dead_code)]
-pub(crate) fn run_exa_search(query: &str, limit: usize) -> ProviderSearchRun {
-    const ADDRESS: &str = "https://api.exa.ai/search";
-    run("Exa", ADDRESS, query, |at| {
-        let key = crate::connections::from_env("EXA_API_KEY").ok_or("Exa API key not configured")?;
-        let body = json!({
-            "query": query, "numResults": limit.clamp(1, 10), "type": "auto", "contents": {"text": {"maxCharacters": 400}},
-        });
-        let request = wants_json(client(5)?.post(ADDRESS)).header("x-api-key", key);
-        let reply = json_reply(at, with_json(request, body), None)?;
-        Ok(items_in(&reply["results"], limit, |item| {
-            [item["title"].as_str(), item["url"].as_str(), item["text"].as_str().or(item["highlight"].as_str())]
-        }))
-    })
 }
 
 pub(crate) fn run_brave_api_search(query: &str, limit: usize) -> ProviderSearchRun {
@@ -338,10 +278,6 @@ fn failure_reason(provider: &str, endpoint: &str, status: StatusCode, body: &str
     };
     let hint = if body_hint.is_empty() { String::new() } else { format!("; {body_hint}") };
     format!("{provider} unavailable: {reason} (HTTP {status}{hint})")
-}
-
-pub(crate) fn firecrawl_failure_reason(status: StatusCode, body: &str) -> String {
-    failure_reason("Firecrawl", "endpoint", status, body)
 }
 
 pub(crate) fn brave_api_failure_reason(status: StatusCode, body: &str) -> String {
