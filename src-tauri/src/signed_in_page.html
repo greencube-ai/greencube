@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+  body { min-height: 100vh; margin: 0; display: flex; align-items: center; justify-content: center; background: #f1ebe0; color: #1f1b16; font: 17px/1.55 Literata, Georgia, serif; }
+  main { box-sizing: border-box; width: min(460px, calc(100vw - 32px)); padding: 36px 36px 32px; text-align: center; background: #fdfbf5; border: 1px solid #ddd8ce; border-radius: 28px; }
+  h1 { margin: 14px 0 8px; font-size: 28px; font-weight: 500; line-height: 1.25; }
+  p { margin: 0; overflow-wrap: anywhere; }
+  .next { margin-top: 18px; padding-top: 18px; border-top: 1px solid #ddd8ce; color: #555; font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <svg width="132" viewBox="-16 -30 160 144" aria-hidden="true">
+    <g stroke="#3a3936" stroke-width="2.3">
+      <ellipse cx="40" cy="91" rx="12" ry="8" fill="#afcb7c"/>
+      <ellipse cx="80" cy="92" rx="12" ry="8" fill="#afcb7c"/>
+      <g transform="rotate(15 40 64)"><ellipse cx="40" cy="64" rx="15" ry="27" fill="#6f8b52"/><ellipse cx="42" cy="64" rx="10" ry="20" fill="#8ea674" stroke-width="1.8"/></g>
+      <ellipse cx="68" cy="69" rx="24" ry="22" fill="#afcb7c"/>
+      <ellipse cx="74" cy="73" rx="13" ry="15" fill="#f4ecd6" stroke-width="1.8"/>
+      <ellipse cx="92" cy="66" rx="6.5" ry="11" fill="#afcb7c" transform="rotate(-20 86 62)"/>
+      <ellipse cx="80" cy="37" rx="25" ry="25" fill="#afcb7c"/>
+    </g>
+    <g fill="#3a3936"><circle cx="89" cy="34" r="3.4"/><circle cx="101.5" cy="33.5" r="2.5"/><circle cx="90.2" cy="32.8" r="1" fill="#fff"/></g>
+    <ellipse cx="95" cy="43" rx="4.5" ry="2.6" fill="#fa9f75" opacity=".55"/>
+    <path d="{mouth}" fill="none" stroke="#3a3936" stroke-width="2" stroke-linecap="round"/>
+  </svg>
+  <h1>{title}</h1>
+  <p>{detail}</p>
+  <p class="next">{next}</p>
+</main>
+</body>
+</html>

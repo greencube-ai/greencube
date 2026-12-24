@@ -52,6 +52,8 @@ const FIRST_BEAT_WITH_PICK = msg("The one you picked is ready. Press Enter to se
 
 const STORAGE_KEY = "gc_tour_seen";
 const MAX_MEASURE_ATTEMPTS = 30;
+/** Room kept for the words: the longest step in the longest language. */
+const BUBBLE_HEIGHT = 200;
 
 interface Rect {
   top: number;
@@ -66,6 +68,11 @@ function measure(id: string): Rect | null {
   const r = el.getBoundingClientRect();
   if (r.width === 0 && r.height === 0) return null;
   return { top: r.top, left: r.left, width: r.width, height: r.height };
+}
+
+function sameRect(a: Rect | null, b: Rect | null): boolean {
+  if (!a || !b) return a === b;
+  return a.top === b.top && a.left === b.left && a.width === b.width && a.height === b.height;
 }
 
 // Seen-state lives in the database, not localStorage. The webview keeps
@@ -164,29 +171,23 @@ export default function OnboardingTour({
     let attempts = 0;
     const find = () => beat.target!.map(measure).find((r) => r !== null) ?? null;
 
-    const tryMeasure = () => {
+    // Looked at on every frame while the tour is open: the chat box is still
+    // growing and sliding in when the first step appears, and a box measured
+    // once stayed smaller than the real one.
+    const follow = () => {
       if (cancelled) return;
       const found = find();
-      if (found) {
-        setRect(found);
-        return;
+      attempts = found ? 0 : attempts + 1;
+      if (found || attempts >= MAX_MEASURE_ATTEMPTS) {
+        setRect((now) => (sameRect(now, found) ? now : found));
       }
-      attempts += 1;
-      if (attempts < MAX_MEASURE_ATTEMPTS) {
-        raf = requestAnimationFrame(tryMeasure);
-      } else {
-        setRect(null);
-      }
+      raf = requestAnimationFrame(follow);
     };
 
-    tryMeasure();
-
-    const onResize = () => setRect(find());
-    window.addEventListener("resize", onResize);
+    follow();
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", onResize);
     };
   }, [beat.target, beatIndex]);
 
@@ -221,15 +222,17 @@ export default function OnboardingTour({
   if (spot) {
     const sidebar = document.getElementById("app-sidebar");
     const sidebarRight = sidebar?.getBoundingClientRect().right ?? 60;
-    const left = Math.min(
-      Math.max(spot.left + spot.width + 28, sidebarRight + 28),
-      window.innerWidth - bubbleWidth - margin,
-    );
-    const top = Math.min(
-      Math.max(spot.top - 20, margin),
-      window.innerHeight - 200,
-    );
-    bubbleStyle = { top, left, width: bubbleWidth };
+    const beside = Math.max(spot.left + spot.width + 28, sidebarRight + 28);
+    const furthestLeft = window.innerWidth - bubbleWidth - margin;
+    const lowest = window.innerHeight - BUBBLE_HEIGHT - margin;
+    if (beside <= furthestLeft) {
+      bubbleStyle = { top: Math.min(Math.max(spot.top - 20, margin), lowest), left: beside, width: bubbleWidth };
+    } else {
+      // No room beside it: under it, or above it, never on top of it.
+      const under = spot.top + spot.height + 16;
+      const top = under <= lowest ? under : Math.max(spot.top - BUBBLE_HEIGHT - 16, margin);
+      bubbleStyle = { top, left: Math.min(Math.max(spot.left, margin), furthestLeft), width: bubbleWidth };
+    }
   } else {
     bubbleStyle = {
       top: "50%",
@@ -248,7 +251,7 @@ export default function OnboardingTour({
       {spot ? (
         <>
           <div
-            className="absolute rounded-2xl"
+            className="absolute rounded-[36px]"
             style={{
               top: spot.top,
               left: spot.left,
@@ -259,7 +262,7 @@ export default function OnboardingTour({
             }}
           />
           <div
-            className="absolute rounded-2xl pointer-events-none animate-tour-pulse"
+            className="absolute rounded-[36px] pointer-events-none animate-tour-pulse"
             style={{
               top: spot.top,
               left: spot.left,
