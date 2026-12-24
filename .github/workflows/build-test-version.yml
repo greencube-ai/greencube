@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 90
     env:
       CMAKE_GENERATOR: Ninja
+      # Short on purpose: the shader tool's own build folder went past the 260 characters Windows allows.
+      CARGO_TARGET_DIR: C:/t
     steps:
       - uses: actions/checkout@v4
 
@@ -29,7 +31,7 @@ jobs:
       - name: Cache cargo + native build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: "src-tauri -> C:/t"
           key: test-version
 
       - name: Install Ninja
@@ -65,7 +67,7 @@ jobs:
           npx tauri build --features dynamic-backends --no-bundle --config test-version.json --config src-tauri/tauri.engine.conf.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force out/engine | Out-Null
-          Copy-Item src-tauri/target/release/app.exe "out/GreenCube test version.exe"
+          Copy-Item C:/t/release/app.exe "out/GreenCube test version.exe"
           Copy-Item src-tauri/engine/core/*.dll out/
           Copy-Item src-tauri/engine/backends/* out/engine/ -Recurse
 
