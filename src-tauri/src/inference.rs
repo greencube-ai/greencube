@@ -210,6 +210,7 @@ struct MtpDraftSlot {
     target_model_sig: (u64, i32),
     draft_model: Box<LlamaModel>,
     on_gpu: bool,
+    kind: llama_cpp_2::speculative::SpeculativeKind,
 }
 
 // SAFETY: `LlamaModel` is immutable once loaded; guarded by Mutex and always
@@ -228,50 +229,135 @@ fn mtp_enabled() -> bool {
         && !std::env::var("GREENCUBE_MTP").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
 }
 
-/// Find a companion Gemma 4 MTP drafter GGUF beside `model_path` (or inside an `MTP/` subfolder).
-pub(crate) fn mtp_companion_path(model_path: &str) -> Option<std::path::PathBuf> {
+/// Normalize a GGUF filename into lowercase alphanumeric tokens for general
+/// family + size companion matching (works for Gemma 4, Qwen 3.5/3.6/3.8/4,
+/// Llama 3.x, LFM 2.5, and any user-brought GGUF without hardcoded model lists).
+fn model_identity_tokens(filename: &str) -> (Option<&'static str>, Option<String>) {
+    let lower = filename.to_ascii_lowercase();
+    let family = if lower.contains("gemma-4") || lower.contains("gemma4") {
+        Some("gemma4")
+    } else if lower.contains("qwen4") || lower.contains("qwen-4") {
+        Some("qwen4")
+    } else if lower.contains("qwen3.8") || lower.contains("qwen-3.8") {
+        Some("qwen3.8")
+    } else if lower.contains("qwen3.6") || lower.contains("qwen-3.6") {
+        Some("qwen3.6")
+    } else if lower.contains("qwen3.5") || lower.contains("qwen-3.5") {
+        Some("qwen3.5")
+    } else if lower.contains("qwen3") || lower.contains("qwen-3") {
+        Some("qwen3")
+    } else if lower.contains("llama-3.2") || lower.contains("llama3.2") {
+        Some("llama3.2")
+    } else if lower.contains("llama-3.1") || lower.contains("llama3.1") {
+        Some("llama3.1")
+    } else if lower.contains("lfm2.5") || lower.contains("lfm-2.5") {
+        Some("lfm2.5")
+    } else if lower.contains("deepseek") {
+        Some("deepseek")
+    } else if lower.contains("glm-5") || lower.contains("glm5") {
+        Some("glm5")
+    } else {
+        None
+    };
+
+    // Extract parameter-size token such as "e2b", "e4b", "4b", "9b", "12b", "26b", "27b", "31b", "35b".
+    let size = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .find(|tok| {
+            let bytes = tok.as_bytes();
+            if bytes.len() < 2 || *bytes.last().unwrap_or(&0) != b'b' {
+                return false;
+            }
+            let body = &tok[..tok.len() - 1];
+            let digits = body.strip_prefix('e').unwrap_or(body);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        })
+        .map(str::to_string);
+
+    (family, size)
+}
+
+/// Companion drafter preference rank (lower = preferred).
+/// On discrete GPUs, block-diffusion DFlash2/DFlash and EAGLE-3 outpace sequential MTP;
+/// on CPUs, only MTP is enabled by default until CPU block-diffusion wins are measured.
+fn companion_kind_rank(lower_name: &str, prefer_gpu_drafters: bool) -> Option<u8> {
+    if lower_name.contains("dflash2") {
+        return prefer_gpu_drafters.then_some(0);
+    }
+    if lower_name.contains("dflash") || lower_name.contains("dspark") || lower_name.contains("lilicorr") {
+        return prefer_gpu_drafters.then_some(1);
+    }
+    if lower_name.contains("eagle3") || lower_name.contains("eagle-3") {
+        return prefer_gpu_drafters.then_some(2);
+    }
+    if lower_name.contains("mtp") {
+        return Some(if prefer_gpu_drafters { 3 } else { 0 });
+    }
+    None
+}
+
+/// Find a companion speculative drafter GGUF (DFlash, DFlash2, EAGLE-3, or MTP)
+/// beside `model_path` or in `MTP/`, `dflash/`, `eagle3/`, `draft/` subfolders.
+pub(crate) fn speculative_companion_path(
+    model_path: &str,
+    prefer_gpu_drafters: bool,
+) -> Option<std::path::PathBuf> {
     let path = std::path::Path::new(model_path);
     let fname = path.file_name()?.to_string_lossy().to_ascii_lowercase();
-    if !fname.contains("gemma-4") && !fname.contains("gemma4") {
-        return None;
-    }
-    let variant = if fname.contains("e2b") {
-        "e2b"
-    } else if fname.contains("e4b") {
-        "e4b"
-    } else if fname.contains("12b") {
-        "12b"
-    } else if fname.contains("26b") {
-        "26b"
-    } else {
+    let (target_family, target_size) = model_identity_tokens(&fname);
+    let (Some(target_family), Some(target_size)) = (target_family, target_size) else {
         return None;
     };
+
     let dir = path.parent()?;
-    let mut candidates: Vec<(u8, std::path::PathBuf)> = Vec::new();
-    for search_dir in [dir.to_path_buf(), dir.join("MTP"), dir.join("mtp")] {
+    let mut candidates: Vec<(u8, u8, std::path::PathBuf)> = Vec::new();
+    for search_dir in [
+        dir.to_path_buf(),
+        dir.join("dflash"),
+        dir.join("DFlash"),
+        dir.join("MTP"),
+        dir.join("mtp"),
+        dir.join("eagle3"),
+        dir.join("draft"),
+    ] {
         let Ok(entries) = std::fs::read_dir(&search_dir) else { continue };
         for entry in entries.flatten() {
             let p = entry.path();
-            if !p.is_file() {
+            if !p.is_file() || p == path {
                 continue;
             }
             let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if !lower.ends_with(".gguf") || !lower.contains("mtp") || !lower.contains("gemma") || !lower.contains(variant) {
+            if !lower.ends_with(".gguf") {
                 continue;
             }
-            // Prefer compact default / Q4_0 / Q8_0 over bulky F16/BF16 when several exist.
-            let rank = if lower.contains("q4_0") || (!lower.contains("bf16") && !lower.contains("f16") && !lower.contains("q8")) {
+            let Some(kind_rank) = companion_kind_rank(&lower, prefer_gpu_drafters) else {
+                continue;
+            };
+            let (cand_family, cand_size) = model_identity_tokens(&lower);
+            if cand_family != Some(target_family) || cand_size.as_deref() != Some(target_size.as_str()) {
+                continue;
+            }
+            // Prefer compact Q4_0 / Q4_K / Q8_0 over bulky F16/BF16 when several exist.
+            let quant_rank = if lower.contains("q4_0")
+                || lower.contains("q4_k")
+                || (!lower.contains("bf16") && !lower.contains("f16") && !lower.contains("q8"))
+            {
                 0
             } else if lower.contains("q8") {
                 1
             } else {
                 2
             };
-            candidates.push((rank, p));
+            candidates.push((kind_rank, quant_rank, p));
         }
     }
-    candidates.sort_by_key(|(rank, p)| (*rank, p.clone()));
-    candidates.into_iter().next().map(|(_, p)| p)
+    candidates.sort_by_key(|(kr, qr, p)| (*kr, *qr, p.clone()));
+    candidates.into_iter().next().map(|(_, _, p)| p)
+}
+
+/// Find a companion speculative drafter GGUF beside `model_path` (backwards-compatible entry point).
+pub(crate) fn mtp_companion_path(model_path: &str) -> Option<std::path::PathBuf> {
+    speculative_companion_path(model_path, true)
 }
 
 /// Drop any cached resident context and any loaded MTP companion draft model (safe drop order).
@@ -331,9 +417,18 @@ pub fn load_mtp_companion(
     if !mtp_enabled() {
         return;
     }
-    let Some(draft_path) = mtp_companion_path(model_path) else {
+    let Some(draft_path) = speculative_companion_path(model_path, use_gpu) else {
         return;
     };
+    let draft_kind = llama_cpp_2::speculative::SpeculativeKind::infer_from_gguf(&draft_path);
+    if !use_gpu && !draft_kind.needs_mtp_context() {
+        log::info!(
+            "Skipping GPU-oriented speculative drafter {} ({}) on processor-only run",
+            draft_path.file_name().unwrap_or_default().to_string_lossy(),
+            draft_kind.label()
+        );
+        return;
+    }
     let draft_str = draft_path.to_string_lossy();
     let placement = decide_mtp_placement(
         use_gpu,
@@ -369,10 +464,19 @@ pub fn load_mtp_companion(
         }
     };
     if let Some((draft_model, on_gpu)) = loaded {
+        if !llama_cpp_2::speculative::SpeculativeKind::is_compatible(target_model, &draft_model) {
+            log::warn!(
+                "Skipping speculative drafter {} ({}): vocabulary does not match loaded target model",
+                draft_path.file_name().unwrap_or_default().to_string_lossy(),
+                draft_kind.label()
+            );
+            return;
+        }
         let target_model_sig = (target_model.size(), target_model.n_vocab());
         log::info!(
-            "MTP speculative drafter loaded: {} (gpu={on_gpu}, sig={:?})",
+            "Speculative drafter loaded: {} (kind={}, gpu={on_gpu}, sig={:?})",
             draft_path.file_name().unwrap_or_default().to_string_lossy(),
+            draft_kind.label(),
             target_model_sig
         );
         if let Ok(mut slot) = mtp_draft_slot().lock() {
@@ -380,6 +484,7 @@ pub fn load_mtp_companion(
                 target_model_sig,
                 draft_model: Box::new(draft_model),
                 on_gpu,
+                kind: draft_kind,
             });
         }
     }
@@ -4302,19 +4407,25 @@ where
             let handle = if has_matching_mtp {
                 // SAFETY: `MTP_DRAFT_MODEL` stores a boxed LlamaModel whose heap address
                 // stays fixed until `clear_mtp_draft_model()`, which drops `RESIDENT_CONTEXT` first.
-                let draft_info: Option<(*const LlamaModel, bool)> = mtp_draft_slot()
+                let draft_info: Option<(*const LlamaModel, bool, llama_cpp_2::speculative::SpeculativeKind)> = mtp_draft_slot()
                     .lock()
                     .ok()
                     .and_then(|s| {
                         s.as_ref()
                             .filter(|d| d.target_model_sig == model_sig)
-                            .map(|d| ((&*d.draft_model) as *const LlamaModel, d.on_gpu))
+                            .map(|d| ((&*d.draft_model) as *const LlamaModel, d.on_gpu, d.kind))
                     });
-                if let Some((ptr, draft_on_gpu)) = draft_info {
+                if let Some((ptr, draft_on_gpu, draft_kind)) = draft_info {
                     let static_draft: &'static LlamaModel = unsafe { &*ptr };
                     let target_ctx_len = ctx.n_ctx();
                     let (draft_params, _) = build_ctx_params_inner(target_ctx_len, actual_qkv, false);
-                    let draft_params = helper_params(draft_params, target_ctx_len, draft_on_gpu);
+                    let draft_ctx_type = if draft_kind.needs_mtp_context() {
+                        llama_cpp_2::context::params::LlamaContextType::Mtp
+                    } else {
+                        llama_cpp_2::context::params::LlamaContextType::Default
+                    };
+                    let draft_params = helper_params(draft_params, target_ctx_len, draft_on_gpu)
+                        .with_context_type(draft_ctx_type);
                     match static_draft.new_context_with_ctx_other(backend, draft_params, &ctx) {
                         Ok(draft_ctx) => {
                             // Only the ceiling, the same for every computer: `DraftDepth`
@@ -4329,13 +4440,13 @@ where
                                 n_min: 0,
                                 p_min: 0.0,
                             };
-                            match llama_cpp_2::speculative::MtpSpeculative::new(ctx, draft_ctx, mtp_params) {
+                            match llama_cpp_2::speculative::MtpSpeculative::new_with_kind(ctx, draft_ctx, draft_kind, mtp_params) {
                                 Ok(mtp) => {
-                                    log::info!("MTP speculative context initialized (n_max={n_max}, window={w})");
+                                    log::info!("Speculative context initialized (kind={}, n_max={n_max}, window={w})", draft_kind.label());
                                     ResidentHandle::Mtp(mtp)
                                 }
                                 Err(e) => {
-                                    log::warn!("MTP speculative init failed ({e}); using plain decode");
+                                    log::warn!("Speculative init failed (kind={}, err={e}); using plain decode", draft_kind.label());
                                     let (fallback_ctx, fb_w, fb_qkv) =
                                         new_context_with_fallback_ex(backend, static_model, w)?;
                                     w = fb_w;
@@ -5776,5 +5887,50 @@ mod forced_artifact_grammar_tests {
         // Explicit opt-in via GREENCUBE_MOE_CACHE_MIB still works cleanly.
         assert_eq!(moe_cache_bytes_for(Some("512"), true, false, false, 1_536), 512 * MIB);
         assert_eq!(moe_cache_bytes_for(Some("1024"), false, false, false, 0), 1024 * MIB);
+    }
+
+    #[test]
+    fn universal_companion_discovery_matches_family_size_and_prefers_dflash_on_gpu() {
+        use super::speculative_companion_path;
+        let root = std::env::temp_dir().join(format!("gc_spec_disc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("MTP")).unwrap();
+        std::fs::create_dir_all(root.join("dflash")).unwrap();
+
+        let qwen_target = root.join("Qwen3.5-4B-Q4_K_M.gguf");
+        let qwen_mtp = root.join("MTP").join("Qwen3.5-4B-MTP-Q4_K.gguf");
+        let qwen_dflash = root.join("dflash").join("Qwen3.5-4B-DFlash-Q8_0.gguf");
+        let wrong_size = root.join("MTP").join("mtp-Qwen4-35B-A3B-Q4_K.gguf");
+        let gemma_target = root.join("gemma-4-31B-it-Q4_K_M.gguf");
+        let gemma_dflash = root.join("gemma-4-31B-it-DFlash-Q8_0.gguf");
+
+        for f in [&qwen_target, &qwen_mtp, &qwen_dflash, &wrong_size, &gemma_target, &gemma_dflash] {
+            std::fs::write(f, b"stub").unwrap();
+        }
+
+        // GPU prefers DFlash over MTP for Qwen3.5 4B; CPU picks MTP only.
+        assert_eq!(
+            speculative_companion_path(&qwen_target.to_string_lossy(), true),
+            Some(qwen_dflash.clone())
+        );
+        assert_eq!(
+            speculative_companion_path(&qwen_target.to_string_lossy(), false),
+            Some(qwen_mtp.clone())
+        );
+        // Gemma 4 31B discovers its DFlash companion on GPU, skips on CPU.
+        assert_eq!(
+            speculative_companion_path(&gemma_target.to_string_lossy(), true),
+            Some(gemma_dflash.clone())
+        );
+        assert_eq!(
+            speculative_companion_path(&gemma_target.to_string_lossy(), false),
+            None
+        );
+        // Unmatched size never steals a different model's drafter.
+        let orphan = root.join("Qwen3.5-9B-Q4_K_M.gguf");
+        std::fs::write(&orphan, b"stub").unwrap();
+        assert_eq!(speculative_companion_path(&orphan.to_string_lossy(), true), None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -2,9 +2,86 @@
 
 use crate::context::LlamaContext;
 use crate::llama_batch::LlamaBatch;
+use crate::model::LlamaModel;
 use crate::ptr::Ptr;
 use crate::status_is_ok;
 use crate::token::LlamaToken;
+use std::ffi::CString;
+use std::path::Path;
+
+/// Speculative decoding method supported by llama.cpp's common speculative layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SpeculativeKind {
+    /// Standalone small draft model with matching vocabulary.
+    Simple = 0,
+    /// Multi-Token Prediction (MTP) shared-KV companion head (Gemma 4, Qwen 3.5/4).
+    Mtp = 1,
+    /// DFlash block-diffusion parallel drafter.
+    DFlash = 2,
+    /// DFlash2 block-diffusion drafter with selector.
+    DFlash2 = 3,
+    /// DSpark (DFlash + Markov head).
+    DSpark = 4,
+    /// LiliCorr (DFlash + scorer).
+    LiliCorr = 5,
+    /// EAGLE-3 hidden-state draft head.
+    Eagle3 = 6,
+}
+
+impl SpeculativeKind {
+    /// Read the draft GGUF header metadata to determine the matching speculative method.
+    #[must_use]
+    pub fn infer_from_gguf(draft_path: &Path) -> Self {
+        let Some(raw) = draft_path.to_str() else {
+            return Self::Simple;
+        };
+        let Ok(c_path) = CString::new(raw) else {
+            return Self::Simple;
+        };
+        let code = unsafe { llama_cpp_sys_2::llama_rs_speculative_kind_from_gguf(c_path.as_ptr()) };
+        match code {
+            1 => Self::Mtp,
+            2 => Self::DFlash,
+            3 => Self::DFlash2,
+            4 => Self::DSpark,
+            5 => Self::LiliCorr,
+            6 => Self::Eagle3,
+            _ => Self::Simple,
+        }
+    }
+
+    /// True when target and draft models share a compatible vocabulary.
+    #[must_use]
+    pub fn is_compatible(target: &LlamaModel, draft: &LlamaModel) -> bool {
+        unsafe {
+            llama_cpp_sys_2::llama_rs_speculative_are_compatible(
+                target.model.as_ptr(),
+                draft.model.as_ptr(),
+            )
+        }
+    }
+
+    /// True when the draft context must be created with `LlamaContextType::Mtp` and `ctx_other`.
+    #[must_use]
+    pub const fn needs_mtp_context(self) -> bool {
+        matches!(self, Self::Mtp)
+    }
+
+    /// Short human-readable label for logs.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Simple => "draft-simple",
+            Self::Mtp => "draft-mtp",
+            Self::DFlash => "draft-dflash",
+            Self::DFlash2 => "draft-dflash2",
+            Self::DSpark => "draft-dspark",
+            Self::LiliCorr => "draft-lilicorr",
+            Self::Eagle3 => "draft-eagle3",
+        }
+    }
+}
 
 /// Parameters for same-model MTP speculative decoding.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,8 +148,24 @@ impl<'model> MtpSpeculative<'model> {
     /// Returns an error if parameters are invalid or llama.cpp cannot
     /// initialize the speculative implementation for the loaded model.
     pub fn new(
+        target_context: LlamaContext<'model>,
+        draft_context: LlamaContext<'model>,
+        params: MtpSpeculativeParams,
+    ) -> Result<Self, MtpSpeculativeError> {
+        Self::new_with_kind(target_context, draft_context, SpeculativeKind::Mtp, params)
+    }
+
+    /// Create a universal speculative helper (`Mtp`, `DFlash`, `DFlash2`, `Eagle3`, `Simple`, etc.)
+    /// from a target context and a draft context.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if parameters are invalid, vocabularies are incompatible, or llama.cpp
+    /// cannot initialize the requested speculative implementation.
+    pub fn new_with_kind(
         mut target_context: LlamaContext<'model>,
         mut draft_context: LlamaContext<'model>,
+        kind: SpeculativeKind,
         params: MtpSpeculativeParams,
     ) -> Result<Self, MtpSpeculativeError> {
         if params.n_max <= 0 || params.n_min < 0 || params.n_min > params.n_max {
@@ -82,9 +175,10 @@ impl<'model> MtpSpeculative<'model> {
             usize::try_from(params.n_max).map_err(|_| MtpSpeculativeError::InvalidParams)?;
 
         let raw = unsafe {
-            llama_cpp_sys_2::llama_rs_mtp_speculative_init(
+            llama_cpp_sys_2::llama_rs_speculative_init_ex(
                 target_context.context.as_mut_ptr(),
                 draft_context.context.as_mut_ptr(),
+                kind as i32,
                 params.n_max,
                 params.n_min,
                 params.p_min,

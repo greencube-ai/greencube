@@ -79,6 +79,26 @@ struct llama_rs_mtp_speculative * llama_rs_mtp_speculative_init(
     int32_t n_min,
     float p_min);
 
+/* Universal speculative decoding init supporting all llama.cpp draft types:
+ * spec_kind: 0 = draft-simple, 1 = draft-mtp, 2 = draft-dflash, 3 = draft-dflash2,
+ *            4 = draft-dspark, 5 = draft-lilicorr, 6 = draft-eagle3.
+ * Verifies vocab compatibility between target and draft models before init. */
+struct llama_rs_mtp_speculative * llama_rs_speculative_init_ex(
+    struct llama_context * ctx_tgt,
+    struct llama_context * ctx_dft,
+    int32_t spec_kind,
+    int32_t n_max,
+    int32_t n_min,
+    float p_min);
+
+/* Infer spec_kind (0..6 above) from a draft GGUF's metadata; returns 0 (draft-simple) if unknown. */
+int32_t llama_rs_speculative_kind_from_gguf(const char * draft_path);
+
+/* True when target and draft models have compatible vocabularies for speculative decoding. */
+bool llama_rs_speculative_are_compatible(
+    const struct llama_model * model_tgt,
+    const struct llama_model * model_dft);
+
 void llama_rs_mtp_speculative_free(struct llama_rs_mtp_speculative * spec);
 
 llama_rs_status llama_rs_mtp_speculative_begin(
