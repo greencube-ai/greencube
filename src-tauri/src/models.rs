@@ -736,6 +736,19 @@ pub fn after_replacing(picked: Option<&str>, old: Option<&str>, new: &str) -> (b
     }
 }
 
+/// The picture file that goes away when `removed` is deleted: none if another
+/// installed model reads pictures with the same file.
+pub fn mmproj_unused_without(
+    removed: &ModelEntry,
+    is_installed: impl Fn(&ModelEntry) -> bool,
+) -> Option<&'static str> {
+    let file = removed.mmproj_filename?;
+    let still_needed = MODELS
+        .iter()
+        .any(|m| m.id != removed.id && m.mmproj_filename == Some(file) && is_installed(m));
+    (!still_needed).then_some(file)
+}
+
 /// The picture file that goes away with `old` when `new` replaces it: none if `new` or
 /// another installed model reads pictures with the same file.
 pub fn mmproj_only_for(
@@ -744,11 +757,10 @@ pub fn mmproj_only_for(
     is_installed: impl Fn(&ModelEntry) -> bool,
 ) -> Option<&'static str> {
     let file = old.mmproj_filename?;
-    let still_needed = new.mmproj_filename == Some(file)
-        || MODELS
-            .iter()
-            .any(|m| m.id != old.id && m.mmproj_filename == Some(file) && is_installed(m));
-    (!still_needed).then_some(file)
+    if new.mmproj_filename == Some(file) {
+        return None;
+    }
+    mmproj_unused_without(old, is_installed)
 }
 
 /// Companion MTP speculative decoding helper (local filename, public ungated HF URL, exact bytes).
@@ -2398,6 +2410,10 @@ mod tests {
         // The one being replaced is still installed at that moment and does not count.
         assert_eq!(mmproj_only_for(both[0], without, |m| m.id == both[0].id), Some(shared));
         assert_eq!(mmproj_only_for(without, both[0], |_| false), None);
+        // Deleting a model keeps the projector while another installed model still needs it.
+        assert_eq!(mmproj_unused_without(both[0], |m| m.id == both[1].id), None);
+        assert_eq!(mmproj_unused_without(both[0], |m| m.id == both[0].id), Some(shared));
+        assert_eq!(mmproj_unused_without(without, |_| false), None);
     }
 
     #[test]
