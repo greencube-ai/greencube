@@ -164,64 +164,26 @@ pub fn run_vision_worker(model_path: &str, mmproj_path: &str) -> i32 {
         return 2;
     }
 
-    // --- Mixed-media batch mode (GCV2: images + audio) -----------------------
-    if input.len() > 8 && &input[0..4] == MEDIA_BATCH_MAGIC {
-        let items = match parse_media_frames(&input[4..]) {
+    // --- Batch mode: images + audio (GCV2), or images alone (GCV1) --------
+    let framed = |magic: &[u8; 4]| input.len() > 8 && &input[0..4] == magic;
+    let batch = if framed(MEDIA_BATCH_MAGIC) {
+        Some(("media", parse_media_frames(&input[4..])))
+    } else if framed(VISION_BATCH_MAGIC) {
+        let images = parse_batch_frames(&input[4..]);
+        Some(("batch", images.map(|all| all.into_iter().map(|bytes| (MediaKind::Image, bytes)).collect())))
+    } else {
+        None
+    };
+    if let Some((framing, items)) = batch {
+        let items: Vec<(MediaKind, Vec<u8>)> = match items {
             Ok(items) => items,
             Err(e) => {
-                eprintln!("vision-worker: bad media framing: {e}");
+                eprintln!("vision-worker: bad {framing} framing: {e}");
                 return 2;
             }
         };
-        let stdout = std::io::stdout();
         let write_line = |line: serde_json::Value| {
-            let mut lock = stdout.lock();
-            let _ = writeln!(lock, "{line}");
-            let _ = lock.flush();
-        };
-        std::thread::spawn(|| loop {
-            std::thread::sleep(std::time::Duration::from_secs(10));
-            let stdout = std::io::stdout();
-            let mut lock = stdout.lock();
-            let _ = writeln!(lock, "{}", serde_json::json!({ "hb": "alive" }));
-            let _ = lock.flush();
-        });
-        let result = describe_media(&items, model_path, mmproj_path, |event| {
-            let line = match event {
-                VisionEvent::Stage(stage) => serde_json::json!({ "hb": stage }),
-                VisionEvent::ImageStart(index) => {
-                    serde_json::json!({ "hb": "image-start", "i": index })
-                }
-                VisionEvent::ImageDone(index, Ok(text)) => {
-                    serde_json::json!({ "i": index, "ok": true, "text": text })
-                }
-                VisionEvent::ImageDone(index, Err(e)) => {
-                    serde_json::json!({ "i": index, "ok": false, "error": e })
-                }
-            };
-            write_line(line);
-        });
-        return match result {
-            Ok(()) => 0,
-            Err(e) => {
-                eprintln!("vision-worker: {e:#}");
-                1
-            }
-        };
-    }
-
-    // --- Batch mode ---------------------------------------------------------
-    if input.len() > 8 && &input[0..4] == VISION_BATCH_MAGIC {
-        let images = match parse_batch_frames(&input[4..]) {
-            Ok(images) => images,
-            Err(e) => {
-                eprintln!("vision-worker: bad batch framing: {e}");
-                return 2;
-            }
-        };
-        let stdout = std::io::stdout();
-        let write_line = |line: serde_json::Value| {
-            let mut lock = stdout.lock();
+            let mut lock = std::io::stdout().lock();
             let _ = writeln!(lock, "{line}");
             let _ = lock.flush();
         };
@@ -229,16 +191,13 @@ pub fn run_vision_worker(model_path: &str, mmproj_path: &str) -> i32 {
         // Time-based heartbeat: the parent kills us after ~30s of SILENCE, so
         // pulse "alive" every 10s for as long as this process breathes. A slow
         // image is fine; a silent one is dead. (Thread dies with the process.)
-        std::thread::spawn(|| loop {
+        std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(10));
-            let stdout = std::io::stdout();
-            let mut lock = stdout.lock();
-            let _ = writeln!(lock, "{}", serde_json::json!({ "hb": "alive" }));
-            let _ = lock.flush();
+            write_line(serde_json::json!({ "hb": "alive" }));
         });
 
-        let result = describe_images(&images, model_path, mmproj_path, |event| {
-            let line = match event {
+        let result = describe_media(&items, model_path, mmproj_path, |event| {
+            write_line(match event {
                 VisionEvent::Stage(stage) => serde_json::json!({ "hb": stage }),
                 VisionEvent::ImageStart(index) => {
                     serde_json::json!({ "hb": "image-start", "i": index })
@@ -249,8 +208,7 @@ pub fn run_vision_worker(model_path: &str, mmproj_path: &str) -> i32 {
                 VisionEvent::ImageDone(index, Err(e)) => {
                     serde_json::json!({ "i": index, "ok": false, "error": e })
                 }
-            };
-            write_line(line);
+            });
         });
         return match result {
             Ok(()) => 0,

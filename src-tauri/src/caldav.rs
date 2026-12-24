@@ -21,7 +21,7 @@
 
 use reqwest::Method;
 
-use crate::dav::{self, DiscoveredCollection};
+use crate::dav;
 
 const ICLOUD_CALDAV_ROOT: &str = "https://caldav.icloud.com/";
 
@@ -43,40 +43,6 @@ pub struct ReminderItem {
 // iCalendar (RFC 5545) — just enough VEVENT/VTODO field extraction for a
 // summary view. No RRULE/EXDATE handling, no VALARM, no attendee parsing.
 // ---------------------------------------------------------------------------
-
-/// Un-fold RFC 5545 line continuations: a line beginning with a space or tab
-/// is a continuation of the previous line, with that one leading whitespace
-/// character removed. Long SUMMARY/description lines are routinely wrapped
-/// this way — without unfolding, a summary can be truncated mid-word at 75
-/// octets.
-fn unfold_ics_lines(ics: &str) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for raw_line in ics.split(['\r', '\n']) {
-        if raw_line.is_empty() {
-            continue;
-        }
-        if (raw_line.starts_with(' ') || raw_line.starts_with('\t')) && !lines.is_empty() {
-            if let Some(last) = lines.last_mut() {
-                last.push_str(&raw_line[1..]);
-            }
-        } else {
-            lines.push(raw_line.to_string());
-        }
-    }
-    lines
-}
-
-fn unescape_ics_text(value: &str) -> String {
-    value
-        .replace("\\N", "\n")
-        .replace("\\n", "\n")
-        .replace("\\,", ",")
-        .replace("\\;", ";")
-        .replace("\\\\", "\\")
-        .replace('\n', " ")
-        .trim()
-        .to_string()
-}
 
 /// iCloud's own compact form (`20260721T090000Z`) is what CalDAV's
 /// time-range filter expects; this app's calendar UI elsewhere works with
@@ -118,7 +84,7 @@ struct ParsedVevent {
 }
 
 fn parse_vevents(ics: &str) -> Vec<ParsedVevent> {
-    let lines = unfold_ics_lines(ics);
+    let lines = dav::unfold_lines(ics);
     let mut events = Vec::new();
     let mut in_event = false;
     let mut summary = String::new();
@@ -169,7 +135,7 @@ fn parse_vevents(ics: &str) -> Vec<ParsedVevent> {
         let date_only = key_upper.contains("VALUE=DATE") && !key_upper.contains("VALUE=DATE-TIME");
 
         match key {
-            "SUMMARY" => summary = unescape_ics_text(value),
+            "SUMMARY" => summary = dav::unescape_text(value),
             "DTSTART" => {
                 dtstart = format_ics_datetime(value, date_only);
                 if date_only {
@@ -190,7 +156,7 @@ struct ParsedVtodo {
 }
 
 fn parse_vtodos(ics: &str) -> Vec<ParsedVtodo> {
-    let lines = unfold_ics_lines(ics);
+    let lines = dav::unfold_lines(ics);
     let mut todos = Vec::new();
     let mut in_todo = false;
     let mut summary = String::new();
@@ -238,7 +204,7 @@ fn parse_vtodos(ics: &str) -> Vec<ParsedVtodo> {
         let date_only = key_upper.contains("VALUE=DATE") && !key_upper.contains("VALUE=DATE-TIME");
 
         match key {
-            "SUMMARY" => summary = unescape_ics_text(value),
+            "SUMMARY" => summary = dav::unescape_text(value),
             "DUE" => due = format_ics_datetime(value, date_only),
             "STATUS" => status = value.trim().to_string(),
             _ => {}
@@ -277,60 +243,16 @@ pub fn validate_credentials(apple_id: &str, app_password: &str) -> Result<(), St
     Ok(())
 }
 
-/// Discovers the account's calendars (which also covers reminder lists —
-/// iCloud stores both under the same calendar-home-set) and returns the
-/// collection list alongside the base URL each `href` resolves against.
-fn discover_calendars(
-    apple_id: &str,
-    app_password: &str,
-) -> Result<(reqwest::blocking::Client, String, Vec<DiscoveredCollection>), String> {
-    let client = dav::dav_client()?;
-    let principal_url =
-        dav::discover_principal_url(&client, ICLOUD_CALDAV_ROOT, apple_id, app_password)?;
-
-    let home_response = dav::dav_request(
-        &client,
-        Method::from_bytes(b"PROPFIND").unwrap(),
-        &principal_url,
-        apple_id,
-        app_password,
-        "0",
-        HOME_SET_PROPFIND_BODY,
-    )?;
-    if let Some(message) = dav::friendly_status_error(home_response.status()) {
-        return Err(message);
-    }
-    let home_base = home_response.url().to_string();
-    let home_body = home_response
-        .text()
-        .map_err(|e| format!("Failed to read iCloud's response: {e}"))?;
-    let home_href = dav::extract_property_href(&home_body, b"calendar-home-set")
-        .ok_or_else(|| "Could not find your iCloud calendar list.".to_string())?;
-    let home_url = dav::resolve_href(&home_base, &home_href)?;
-
-    let list_response = dav::dav_request(
-        &client,
-        Method::from_bytes(b"PROPFIND").unwrap(),
-        &home_url,
-        apple_id,
-        app_password,
-        "1",
-        CALENDAR_LIST_PROPFIND_BODY,
-    )?;
-    if let Some(message) = dav::friendly_status_error(list_response.status()) {
-        return Err(message);
-    }
-    let list_base = list_response.url().to_string();
-    let list_body = list_response
-        .text()
-        .map_err(|e| format!("Failed to read iCloud's response: {e}"))?;
-    let calendars = dav::extract_collections(&list_body, b"calendar");
-    if calendars.is_empty() {
-        return Err("No calendars were found in your iCloud account.".to_string());
-    }
-
-    Ok((client, list_base, calendars))
-}
+/// Also covers reminder lists: iCloud stores both under the same calendar-home-set.
+const CALENDARS: dav::Home = dav::Home {
+    root: ICLOUD_CALDAV_ROOT,
+    home_query: HOME_SET_PROPFIND_BODY,
+    home_tag: b"calendar-home-set",
+    list_query: CALENDAR_LIST_PROPFIND_BODY,
+    resourcetype: b"calendar",
+    no_home: "Could not find your iCloud calendar list.",
+    no_collections: "No calendars were found in your iCloud account.",
+};
 
 fn compact_utc_rfc3339(value: &str) -> Result<String, String> {
     let value = value.trim();
@@ -376,7 +298,7 @@ pub fn fetch_events_in_range(
     time_min_rfc3339: &str,
     time_max_rfc3339: &str,
 ) -> Result<Vec<CalendarEvent>, String> {
-    let (client, list_base, calendars) = discover_calendars(apple_id, app_password)?;
+    let (client, list_base, calendars) = dav::discover_collections(&CALENDARS, apple_id, app_password)?;
 
     let time_min = compact_utc_rfc3339(time_min_rfc3339)?;
     let time_max = compact_utc_rfc3339(time_max_rfc3339)?;
@@ -401,31 +323,9 @@ pub fn fetch_events_in_range(
 </C:calendar-query>"#
     );
 
-    // Best-effort per calendar: one calendar failing to answer shouldn't
-    // blank out the others.
     let mut all_events = Vec::new();
     for calendar in calendars.iter().take(10) {
-        let Ok(calendar_url) = dav::resolve_href(&list_base, &calendar.href) else {
-            continue;
-        };
-        let Ok(report_response) = dav::dav_request(
-            &client,
-            Method::from_bytes(b"REPORT").unwrap(),
-            &calendar_url,
-            apple_id,
-            app_password,
-            "1",
-            &query_body,
-        ) else {
-            continue;
-        };
-        if !report_response.status().is_success() {
-            continue;
-        }
-        let Ok(report_body) = report_response.text() else {
-            continue;
-        };
-        for ics_block in dav::extract_data_blocks(&report_body, b"calendar-data") {
+        for ics_block in dav::report_blocks(&client, &list_base, calendar, apple_id, app_password, &query_body, b"calendar-data") {
             for vevent in parse_vevents(&ics_block) {
                 all_events.push(CalendarEvent {
                     calendar_name: calendar.display_name.clone(),
@@ -467,31 +367,11 @@ pub fn fetch_reminders(
     app_password: &str,
     max_results: usize,
 ) -> Result<Vec<ReminderItem>, String> {
-    let (client, list_base, calendars) = discover_calendars(apple_id, app_password)?;
+    let (client, list_base, calendars) = dav::discover_collections(&CALENDARS, apple_id, app_password)?;
 
     let mut all_reminders = Vec::new();
     for calendar in calendars.iter().take(10) {
-        let Ok(calendar_url) = dav::resolve_href(&list_base, &calendar.href) else {
-            continue;
-        };
-        let Ok(report_response) = dav::dav_request(
-            &client,
-            Method::from_bytes(b"REPORT").unwrap(),
-            &calendar_url,
-            apple_id,
-            app_password,
-            "1",
-            VTODO_QUERY_BODY,
-        ) else {
-            continue;
-        };
-        if !report_response.status().is_success() {
-            continue;
-        }
-        let Ok(report_body) = report_response.text() else {
-            continue;
-        };
-        for ics_block in dav::extract_data_blocks(&report_body, b"calendar-data") {
+        for ics_block in dav::report_blocks(&client, &list_base, calendar, apple_id, app_password, VTODO_QUERY_BODY, b"calendar-data") {
             for vtodo in parse_vtodos(&ics_block) {
                 if vtodo.completed {
                     continue;
@@ -636,7 +516,7 @@ fn discover_component_calendar(
     app_password: &str,
     component: &str,
 ) -> Result<(reqwest::blocking::Client, String), String> {
-    let (client, list_base, calendars) = discover_calendars(apple_id, app_password)?;
+    let (client, list_base, calendars) = dav::discover_collections(&CALENDARS, apple_id, app_password)?;
     for calendar in calendars.iter().take(10) {
         let Ok(calendar_url) = dav::resolve_href(&list_base, &calendar.href) else {
             continue;
@@ -683,44 +563,51 @@ pub fn create_event(
     end_rfc3339: &str,
 ) -> Result<(), String> {
     let (client, calendar_url) = discover_component_calendar(apple_id, app_password, "VEVENT")?;
-    let uid = uuid::Uuid::new_v4();
     let start = compact_utc_rfc3339(start_rfc3339)?;
     let end = compact_utc_rfc3339(end_rfc3339)?;
     if start >= end {
         return Err("The iCloud Calendar event end time must be after its start time.".to_string());
     }
-
-    let mut lines = vec![
-        "BEGIN:VCALENDAR".to_string(),
-        "VERSION:2.0".to_string(),
-        "PRODID:-//GreenCube//Agent Actions//EN".to_string(),
-        "BEGIN:VEVENT".to_string(),
-        format!("UID:{uid}@greencube.local"),
-        format!("DTSTAMP:{}", current_dtstamp()),
+    let mut fields = vec![
         format!("DTSTART:{start}"),
         format!("DTEND:{end}"),
         format!("SUMMARY:{}", escape_ics_text(summary)),
     ];
     if let Some(description) = description.filter(|value| !value.trim().is_empty()) {
-        lines.push(format!("DESCRIPTION:{}", escape_ics_text(description)));
+        fields.push(format!("DESCRIPTION:{}", escape_ics_text(description)));
     }
-    lines.push("END:VEVENT".to_string());
-    lines.push("END:VCALENDAR".to_string());
-    let ics_body = fold_ics_lines(&lines);
+    put_new(&client, &calendar_url, apple_id, app_password, "VEVENT", fields)
+}
 
-    let put_url = resource_put_url(&calendar_url, &uid);
+/// Saves one new VEVENT or VTODO in a calendar.
+fn put_new(
+    client: &reqwest::blocking::Client,
+    calendar_url: &str,
+    apple_id: &str,
+    app_password: &str,
+    component: &str,
+    fields: Vec<String>,
+) -> Result<(), String> {
+    let uid = uuid::Uuid::new_v4();
+    let mut lines = vec![
+        "BEGIN:VCALENDAR".to_string(),
+        "VERSION:2.0".to_string(),
+        "PRODID:-//GreenCube//Agent Actions//EN".to_string(),
+        format!("BEGIN:{component}"),
+        format!("UID:{uid}@greencube.local"),
+        format!("DTSTAMP:{}", current_dtstamp()),
+    ];
+    lines.extend(fields);
+    lines.extend([format!("END:{component}"), "END:VCALENDAR".to_string()]);
     let response = dav::dav_put(
-        &client,
-        &put_url,
+        client,
+        &resource_put_url(calendar_url, &uid),
         apple_id,
         app_password,
         "text/calendar; charset=utf-8",
-        &ics_body,
+        &fold_ics_lines(&lines),
     )?;
-    if let Some(message) = dav::friendly_status_error(response.status()) {
-        return Err(message);
-    }
-    Ok(())
+    dav::friendly_status_error(response.status()).map_or(Ok(()), Err)
 }
 
 /// Creates a new reminder on whichever calendar collection supports VTODO.
@@ -731,38 +618,12 @@ pub fn create_reminder(
     due_rfc3339: Option<&str>,
 ) -> Result<(), String> {
     let (client, calendar_url) = discover_component_calendar(apple_id, app_password, "VTODO")?;
-    let uid = uuid::Uuid::new_v4();
-
-    let mut lines = vec![
-        "BEGIN:VCALENDAR".to_string(),
-        "VERSION:2.0".to_string(),
-        "PRODID:-//GreenCube//Agent Actions//EN".to_string(),
-        "BEGIN:VTODO".to_string(),
-        format!("UID:{uid}@greencube.local"),
-        format!("DTSTAMP:{}", current_dtstamp()),
-        format!("SUMMARY:{}", escape_ics_text(title)),
-        "STATUS:NEEDS-ACTION".to_string(),
-    ];
+    let mut fields =
+        vec![format!("SUMMARY:{}", escape_ics_text(title)), "STATUS:NEEDS-ACTION".to_string()];
     if let Some(due) = due_rfc3339 {
-        lines.push(format!("DUE:{}", compact_utc_rfc3339(due)?));
+        fields.push(format!("DUE:{}", compact_utc_rfc3339(due)?));
     }
-    lines.push("END:VTODO".to_string());
-    lines.push("END:VCALENDAR".to_string());
-    let ics_body = fold_ics_lines(&lines);
-
-    let put_url = resource_put_url(&calendar_url, &uid);
-    let response = dav::dav_put(
-        &client,
-        &put_url,
-        apple_id,
-        app_password,
-        "text/calendar; charset=utf-8",
-        &ics_body,
-    )?;
-    if let Some(message) = dav::friendly_status_error(response.status()) {
-        return Err(message);
-    }
-    Ok(())
+    put_new(&client, &calendar_url, apple_id, app_password, "VTODO", fields)
 }
 
 #[cfg(test)]
@@ -839,7 +700,7 @@ mod tests {
         let line = format!("SUMMARY:{}", "Café meeting ".repeat(12));
         let folded = fold_ics_lines(std::slice::from_ref(&line));
         assert!(folded.lines().all(|part| part.len() <= 75));
-        assert_eq!(unfold_ics_lines(&folded), vec![line]);
+        assert_eq!(dav::unfold_lines(&folded), vec![line]);
     }
 
     #[test]
