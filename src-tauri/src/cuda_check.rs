@@ -210,14 +210,17 @@ pub fn app_closing() {
     happened(Event::AppClosing);
 }
 
-/// A model that did not fit on the card whole, and the engine that tried.
+/// A model with layers left out of the card, and the engine that tried.
 type DoesNotFit = (String, GpuEngine);
 
-/// What to note once `model` is loaded. CUDA writes 8-34% faster than Vulkan with
-/// the whole model on the card, and 16-36% slower without: it keeps more of the
-/// card for itself, so fewer layers fit (T4 with 3.4 and 5.2 GB free, 24 Dec 2026;
-/// slower on a GTX 1650 too). A model CUDA could not fit stays noted when Vulkan then
-/// fits it, or the two would take turns at every start.
+/// What to note once `model` is loaded. Measured on a T4 with 3.4 to 11 GB free
+/// (24 Dec 2026): with every layer on the card CUDA writes 8-34% faster than Vulkan,
+/// and 6-32% faster when only experts stay in memory. With some layers left out it
+/// was 16-36% slower on a small card, because CUDA keeps more of the card for itself
+/// and fewer layers fit (slower on a GTX 1650 too); that cost shrinks on a bigger
+/// card, but Vulkan is never worse there than what people had. A model CUDA could
+/// not fit stays noted when Vulkan then fits it, or the two would take turns at
+/// every start.
 fn after_loading(noted: Option<DoesNotFit>, model: &str, engine: GpuEngine, fits: bool) -> Option<DoesNotFit> {
     let cuda_could_not = engine == GpuEngine::Vulkan && noted.as_ref().is_some_and(|(name, by)| name == model && *by == GpuEngine::Cuda);
     if cuda_could_not {
@@ -258,14 +261,14 @@ pub fn model_loaded(path: &str) {
         return;
     }
     let (Some(engine), Some(file), Some(model)) = (gpu_engine(), does_not_fit_file(), std::path::Path::new(path).file_name()) else { return };
-    use crate::runtime::{experts_run_from_memory, is_partial_gpu_offload, no_room_on_card};
-    let fits = !no_room_on_card() && !is_partial_gpu_offload() && !experts_run_from_memory();
+    use crate::runtime::{is_partial_gpu_offload, no_room_on_card};
+    let fits = !no_room_on_card() && !is_partial_gpu_offload();
     let before = std::fs::read_to_string(&file).ok().and_then(|noted| read_does_not_fit(&noted, env!("CARGO_PKG_VERSION")));
     let now = after_loading(before.clone(), &model.to_string_lossy(), engine, fits);
     if now != before {
         let noted = match &now {
             Some((model, engine)) => {
-                log::info!("{model} does not fit on the card whole: Vulkan from the next start");
+                log::info!("Not every layer of {model} fits on the card: Vulkan from the next start");
                 file.parent().map_or(Ok(()), std::fs::create_dir_all)
                     .and_then(|()| std::fs::write(&file, format!("{} {} {model}", env!("CARGO_PKG_VERSION"), engine.label())))
             }

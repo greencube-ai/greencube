@@ -125,7 +125,7 @@ fn load() -> Option<GpuEngine> {
             } else if crate::cuda_check::keeps_failing() {
                 log::warn!("Not using the CUDA engine: the last starts on it crashed or failed before an answer; using Vulkan");
             } else if let Some(model) = crate::cuda_check::does_not_fit() {
-                log::info!("Not using the CUDA engine: {model} does not fit on the card whole, and Vulkan is faster then");
+                log::info!("Not using the CUDA engine: not every layer of {model} fits on the card, and more of them fit with Vulkan");
             } else {
                 crate::cuda_check::while_loading(|| load_with_dependencies_from(&pack.dir()));
                 if has_device("CUDA") {
