@@ -105,6 +105,26 @@ const ENGLISH_EVERYDAY: &[&str] = &[
     "music", "folder", "all", "any", "just", "about", "tell", "get", "need", "want", "much", "many", "does", "did", "who", "when", "why", "where", "ok", "yes",
 ];
 
+/// Catalan nouns in "-ció" ("la informació"), told from Spanish past tenses, which end the same
+/// ("nació", "creció"). Some endings are never or hardly ever a Spanish verb; the rest count
+/// where a noun stands. Spanish puts "la" before a verb too ("la conoció").
+fn catalan_noun(before: Option<&str>, word: &str) -> bool {
+    if ["cions", "cció", "pció", "tució", "bució", "cució"].iter().any(|e| word.ends_with(e)) || (word.ends_with("ació") && word.chars().count() > 7) {
+        return true;
+    }
+    if !word.ends_with("ció") {
+        return false;
+    }
+    if word.starts_with("l'") || word.starts_with("d'") {
+        return true;
+    }
+    match before {
+        Some("la") => word.ends_with("ació") || word.ends_with("ució"),
+        Some(w) => matches!(w, "l" | "d" | "una" | "d'una" | "de" | "en" | "sobre" | "sense" | "cada" | "bona" | "gran" | "nova") || MARKS.iter().any(|(lang, list)| *lang == Lang::Ca && list.contains(&w)),
+        None => false,
+    }
+}
+
 pub fn of(message: &str) -> Lang {
     of_in(message, ui())
 }
@@ -119,8 +139,9 @@ fn of_in(message: &str, ui: Option<Lang>) -> Lang {
     let ending = |lang: Lang| {
         words
             .iter()
-            .filter(|w| match lang {
-                Lang::Ca => w.ends_with("ció") || w.ends_with("cions"),
+            .enumerate()
+            .filter(|(i, w)| match lang {
+                Lang::Ca => catalan_noun(i.checked_sub(1).map(|before| words[before]), w),
                 // Typed without accents too: "faz slides sobre a revolucao industrial" read
                 // English Wikipedia and got the Carnation Revolution (meaning set, 16 Nov).
                 // Long words only: "cacao" is Spanish and English.
@@ -158,11 +179,12 @@ fn of_in(message: &str, ui: Option<Lang>) -> Lang {
     let spanish = crate::commands::reads_as_spanish(message);
     // A long text has a few marks of every language: a Spanish contract read as Italian,
     // then French (robot, 14 Nov). Read as Spanish, another language must beat Spanish's
-    // own words. Not Catalan, which shares them and has its own checks.
+    // own words. Catalan shares many of them, so it must beat only those it never writes.
     let spanish_words = score(&["el", "los", "las", "del", "que", "por", "para", "con", "pero", "está", "también", "son", "hay", "muy", "sus", "este", "esta", "cuando", "donde", "como", "una"]);
+    let only_spanish_words = score(&["los", "las", "por", "para", "con", "pero", "está", "también", "hay", "muy", "sus", "cuando", "donde", "como", "y", "cuándo", "dónde", "cómo", "quién", "qué", "cuál"]);
     match best {
         // Two marks, or one with a letter only that language uses.
-        Some((lang, s)) if s >= 2 && !(spanish && lang != Lang::Ca && s <= spanish_words) && !(spanish && lang == Lang::It && s < 3) => lang,
+        Some((lang, s)) if s >= 2 && !(spanish && s <= if lang == Lang::Ca { only_spanish_words } else { spanish_words }) && !(spanish && lang == Lang::It && s < 3) => lang,
         Some((Lang::Ca, 1)) if lower.contains("ç") || lower.contains("l·l") || lower.contains("à") => Lang::Ca,
         Some((Lang::Pt, 1)) if lower.contains("ã") || lower.contains("õ") => Lang::Pt,
         _ if spanish => Lang::Es,
@@ -822,6 +844,29 @@ pub fn wiki_code(lang: Lang) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spanish_past_tenses_are_not_catalan_nouns() {
+        for spanish in [
+            "¿En qué año falleció la autora de este libro?",
+            "¿Quién la conoció antes de la guerra?",
+            "¿Por qué desapareció el barco y cuándo apareció?",
+            "¿Cuándo se estableció la primera colonia?",
+        ] {
+            assert_eq!(of_in(spanish, None), Lang::Es, "{spanish}");
+        }
+        assert_ne!(of_in("Benefició a los agricultores", None), Lang::Ca);
+        assert_eq!(of_in("creció mucho", Some(Lang::Es)), Lang::Es);
+        for catalan in [
+            "explica la situació econòmica del país",
+            "resumeix l'edició d'aquest diari",
+            "una introducció curta sobre la nutrició",
+            "corregeix la redacció",
+            "compara les dues opcions i les seves condicions",
+        ] {
+            assert_eq!(of_in(catalan, None), Lang::Ca, "{catalan}");
+        }
+    }
 
     #[test]
     fn a_colour_note_in_each_language() {
