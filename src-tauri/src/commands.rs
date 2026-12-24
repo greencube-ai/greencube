@@ -51458,13 +51458,14 @@ pub fn list_chat_cards(conversation_id: String, state: State<'_, AppState>) -> R
 }
 
 #[tauri::command]
-pub fn save_card_note(conversation_id: String, content: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn save_card_note(conversation_id: String, content: String, by_user: Option<bool>, state: State<'_, AppState>) -> Result<(), String> {
     let content = content.trim();
     if content.is_empty() || content.len() > 20_000 {
         return Ok(());
     }
     let db = state.db.lock().map_err(|_| "The database is busy.".to_string())?;
-    db.add_message(&conversation_id, "assistant", content).map_err(|e| e.to_string())
+    let role = if by_user == Some(true) { "user" } else { "assistant" };
+    db.add_message(&conversation_id, role, content).map_err(|e| e.to_string())
 }
 
 /// The thread's own save of its reply, decided under the same lock as Stop's:
