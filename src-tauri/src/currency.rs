@@ -99,6 +99,7 @@ const UNPARSED_SCALES: &[&str] = &[
     "demi", "demie", "halb", "halbe", "halben", "mezzo", "mezza", "meio", "meia",
     "couple", "pair", "par", "parell",
     "thousands", "millions", "billions", "miles", "cientos", "centenares", "decenas",
+    "centimo", "centimos", "centim", "centims", "centime", "centimes", "centavo", "centavos", "pence", "penny", "pennies",
     "percent", "porcentaje", "plus", "minus", "times", "double", "triple", "doble",
     "%", "+", "*",
 ];
@@ -366,21 +367,27 @@ fn words(query: &str) -> Vec<Word> {
     let mut last = ' ';
     let mut chars = plain.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch == '$'
-            && last.is_ascii_alphabetic()
-            && raw
-                .last()
-                .is_some_and(|w| matches!(w.as_str(), "us" | "ca" | "au" | "mx" | "usd" | "cad" | "aud" | "mxn"))
-        {
-            // Keep "US$", "CA$", "AU$", "MX$" joined so "give us $50" never becomes "us$ 50"
-            // and "4m$" keeps "m" and "$" separate.
-            raw.last_mut().unwrap().push('$');
-            last = ' ';
-            continue;
+        if ch == '$' && last.is_ascii_alphabetic() {
+            // Keep currency prefixes joined ("US$", "CA$", and unsupported ones like "NZ$"/"HK$"
+            // so they don't turn into USD), while leaving scale suffixes after digits ("3,5M$") separate.
+            let is_scale_after_amount = raw.len() >= 2
+                && raw.last().is_some_and(|w| AMOUNT_TOUCHING_UNPARSED.contains(&w.as_str()))
+                && raw[raw.len() - 2].starts_with(|c: char| c.is_ascii_digit());
+            if !is_scale_after_amount {
+                raw.last_mut().unwrap().push('$');
+                last = ' ';
+                continue;
+            }
         }
         if matches!(ch, '€' | '$' | '£' | '¥' | '%' | '+' | '*') {
             raw.push(ch.to_string());
             last = ' ';
+            continue;
+        }
+        if matches!(ch, '.' | ',') && !last.is_ascii_alphanumeric() && chars.peek().is_some_and(char::is_ascii_digit) {
+            // Leading decimal like ".75" or "$.25" means "0.75", never "75".
+            raw.push("0.".to_string());
+            last = '.';
             continue;
         }
         if ch == '→' || (ch == '-' && chars.peek() == Some(&'>')) {
@@ -633,7 +640,7 @@ fn asked_in_year(query: &str, current_year: i32) -> Option<(String, String, f64)
     let lower = crate::text_safe::lower(&query);
     if !joined_by_a
         && !(asked_in.is_some() && !priced.is_empty())
-        && !["exchange rate", "convert", " to ", " in ", " en ", " em ", " naar ", "cambio", "convierte", "/", "->", "→"]
+        && !["exchange rate", "convert", " to ", " in ", " into ", " en ", " em ", " naar ", "cambio", "convierte", "/", "->", "→"]
             .iter()
             .any(|joint| lower.contains(joint))
     {
@@ -729,6 +736,12 @@ mod tests {
         assert_eq!(pair("12,5 francos suizos a euros"), is("CHF", "EUR", 12.5));
         assert_eq!(pair("1,250.75 usd to cad"), is("USD", "CAD", 1250.75));
         assert_eq!(pair("0.125 usd to jpy"), is("USD", "JPY", 0.125));
+        assert_eq!(pair(".75 euros in dollars"), is("EUR", "USD", 0.75));
+        assert_eq!(pair("$.25 to eur"), is("USD", "EUR", 0.25));
+        assert_eq!(pair(",5 pounds to eur"), is("GBP", "EUR", 0.5));
+        assert_eq!(pair("40 euros into dollars"), is("EUR", "USD", 40.0));
+        assert!(bare("40 euros into dollars"));
+        assert!(bare(".75 euros in dollars"));
         assert_eq!(pair("35 000 rupees in pounds"), is("INR", "GBP", 35000.0));
         assert_eq!(pair("4 200 000 yenes en dólares"), is("JPY", "USD", 4_200_000.0));
         assert_eq!(pair("3 456,78 euros en dólares"), is("EUR", "USD", 3456.78));
@@ -789,6 +802,9 @@ mod tests {
         assert_eq!(pair("3x 40 euros in dollars"), None);
         assert_eq!(pair("20-30 euros in dollars"), None);
         assert_eq!(pair("50 euros and 20 euros in dollars"), None);
+        assert_eq!(pair("NZ$40 to euros"), None);
+        assert_eq!(pair("B$40 to euros"), None);
+        assert_eq!(pair("30 centimos de euro en dolares"), None);
     }
 
     #[test]
