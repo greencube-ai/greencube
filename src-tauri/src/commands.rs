@@ -453,6 +453,26 @@ const MIN_BELIEVABLE_PREFILL_TOK_PER_SEC: f64 = 20.0;
 /// reached the engine with no history, 11-10).
 const EXCHANGE_ROOM_TOKENS: usize = 350;
 
+/// Emails that went on a Send card, as one line each, all but the newest, which a change needs whole. After six emails
+/// word for word in one chat, Gemma E2B wrote an email to every message, "can you send emails?" too.
+fn emails_as_lines(history: Vec<db::StoredMessage>, cards: &[(i64, i64, String)]) -> Vec<db::StoredMessage> {
+    let mails: Vec<serde_json::Value> =
+        cards.iter().filter_map(|(_, _, card)| serde_json::from_str(card).ok()).filter(|card: &serde_json::Value| card["kind"] == "mail").collect();
+    let on_a_card = |m: &db::StoredMessage| {
+        let holds = |card: &&serde_json::Value| card["body"].as_str().map(str::trim).is_some_and(|body| !body.is_empty() && m.content.contains(body));
+        (m.role == "assistant").then(|| mails.iter().find(holds)).flatten()
+    };
+    let newest = history.iter().rposition(|m| on_a_card(m).is_some());
+    let shorten = |(i, m): (usize, db::StoredMessage)| match on_a_card(&m).filter(|_| Some(i) != newest) {
+        Some(card) => db::StoredMessage {
+            content: format!("[a mail was made here: \"{}\", to {}]", card["subject"].as_str().unwrap_or_default(), card["to"].as_str().unwrap_or_default()),
+            ..m
+        },
+        None => m,
+    };
+    history.into_iter().enumerate().map(shorten).collect()
+}
+
 /// Cards in the history as one line each, all but the newest: the engine only
 /// edits the newest, and a deck's or quiz's whole JSON earlier in the chat
 /// filled the window so the conversation itself was dropped (logs, 11-10).
@@ -52241,6 +52261,7 @@ pub fn send_message_streaming(
                     } else {
                         db.load_messages(&conv_id_thread).unwrap_or_default()
                     };
+                    let history = emails_as_lines(history, &db.list_chat_cards(&conv_id_thread).unwrap_or_default());
                     let memory_query = build_memory_lookup_query(&history, &history_prompt);
                     // Phase 1: read-only retrieval of saved memories (budgeted).
                     let memories = if MEMORY_RETRIEVAL_ENABLED {
@@ -72833,6 +72854,18 @@ mod history_reaches_the_engine {
 
     fn msg(id: i64, role: &str, content: &str) -> StoredMessage {
         StoredMessage { id, role: role.into(), content: content.into() }
+    }
+
+    #[test]
+    fn older_emails_on_cards_become_one_line_and_the_newest_stays() {
+        let card = |to: &str, body: &str| (0, 0, serde_json::json!({ "kind": "mail", "to": to, "subject": "Keys", "body": body, "status": "draft" }).to_string());
+        let first = "Subject: Keys\n\nHi Bo,\n\nThe keys are here.";
+        let second = "Subject: Keys\n\nHi Cy,\n\nCome at six.";
+        let h = vec![msg(1, "user", "tell bo"), msg(2, "assistant", first), msg(3, "user", "tell cy"), msg(4, "assistant", second), msg(5, "assistant", "Keys are made of brass.")];
+        let c = super::emails_as_lines(h.clone(), &[card("bo@example.com", "Hi Bo,\n\nThe keys are here."), card("cy@example.com", "Hi Cy,\n\nCome at six.")]);
+        assert_eq!(c[1].content, "[a mail was made here: \"Keys\", to bo@example.com]");
+        assert_eq!((c[3].content.as_str(), c[4].content.as_str()), (second, "Keys are made of brass."));
+        assert_eq!(super::emails_as_lines(h, &[])[1].content, first, "no card: an answer like any other");
     }
 
     #[test]
