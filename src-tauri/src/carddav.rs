@@ -7,8 +7,6 @@
 //! iCloud has no OAuth for contacts either — same Apple ID + app-specific
 //! password as Calendar and Mail.
 
-use reqwest::Method;
-
 use crate::dav;
 
 const ICLOUD_CARDDAV_ROOT: &str = "https://contacts.icloud.com/";
@@ -21,40 +19,11 @@ pub struct Contact {
 
 // ---------------------------------------------------------------------------
 // vCard (RFC 6350) — just enough FN/EMAIL/TEL extraction for a directory
-// line. Line folding is identical to iCalendar's, so the unfold logic mirrors
-// `crate::caldav::unfold_ics_lines`.
+// line.
 // ---------------------------------------------------------------------------
 
-fn unfold_vcard_lines(vcard: &str) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for raw_line in vcard.split(['\r', '\n']) {
-        if raw_line.is_empty() {
-            continue;
-        }
-        if (raw_line.starts_with(' ') || raw_line.starts_with('\t')) && !lines.is_empty() {
-            if let Some(last) = lines.last_mut() {
-                last.push_str(&raw_line[1..]);
-            }
-        } else {
-            lines.push(raw_line.to_string());
-        }
-    }
-    lines
-}
-
-fn unescape_vcard_text(value: &str) -> String {
-    value
-        .replace("\\n", " ")
-        .replace("\\N", " ")
-        .replace("\\,", ",")
-        .replace("\\;", ";")
-        .replace("\\\\", "\\")
-        .trim()
-        .to_string()
-}
-
 fn parse_vcards(text: &str) -> Vec<Contact> {
-    let lines = unfold_vcard_lines(text);
+    let lines = dav::unfold_lines(text);
     let mut contacts = Vec::new();
     let mut in_card = false;
     let mut fn_name = String::new();
@@ -99,7 +68,7 @@ fn parse_vcards(text: &str) -> Vec<Contact> {
             continue;
         };
         let (key_part, value) = line.split_at(colon_idx);
-        let value = unescape_vcard_text(&value[1..]);
+        let value = dav::unescape_text(&value[1..]);
         let key_upper = key_part.to_ascii_uppercase();
         let key = key_upper
             .split(';')
@@ -163,6 +132,16 @@ const ADDRESS_DATA_REPORT_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   <C:filter/>
 </C:addressbook-query>"#;
 
+const ADDRESS_BOOKS: dav::Home = dav::Home {
+    root: ICLOUD_CARDDAV_ROOT,
+    home_query: HOME_SET_PROPFIND_BODY,
+    home_tag: b"addressbook-home-set",
+    list_query: ADDRESSBOOK_LIST_PROPFIND_BODY,
+    resourcetype: b"addressbook",
+    no_home: "Could not find your iCloud address book.",
+    no_collections: "No address books were found in your iCloud account.",
+};
+
 /// Confirms an Apple ID + app-specific password authenticate against the
 /// CardDAV endpoint (kept separate from `crate::caldav::validate_credentials`
 /// since Contacts and Calendar live on different iCloud hosts).
@@ -183,50 +162,8 @@ pub fn fetch_contacts(
     app_password: &str,
     max_results: usize,
 ) -> Result<Vec<Contact>, String> {
-    let client = dav::dav_client()?;
-    let principal_url =
-        dav::discover_principal_url(&client, ICLOUD_CARDDAV_ROOT, apple_id, app_password)?;
-
-    let home_response = dav::dav_request(
-        &client,
-        Method::from_bytes(b"PROPFIND").unwrap(),
-        &principal_url,
-        apple_id,
-        app_password,
-        "0",
-        HOME_SET_PROPFIND_BODY,
-    )?;
-    if let Some(message) = dav::friendly_status_error(home_response.status()) {
-        return Err(message);
-    }
-    let home_base = home_response.url().to_string();
-    let home_body = home_response
-        .text()
-        .map_err(|e| format!("Failed to read iCloud's response: {e}"))?;
-    let home_href = dav::extract_property_href(&home_body, b"addressbook-home-set")
-        .ok_or_else(|| "Could not find your iCloud address book.".to_string())?;
-    let home_url = dav::resolve_href(&home_base, &home_href)?;
-
-    let list_response = dav::dav_request(
-        &client,
-        Method::from_bytes(b"PROPFIND").unwrap(),
-        &home_url,
-        apple_id,
-        app_password,
-        "1",
-        ADDRESSBOOK_LIST_PROPFIND_BODY,
-    )?;
-    if let Some(message) = dav::friendly_status_error(list_response.status()) {
-        return Err(message);
-    }
-    let list_base = list_response.url().to_string();
-    let list_body = list_response
-        .text()
-        .map_err(|e| format!("Failed to read iCloud's response: {e}"))?;
-    let addressbooks = dav::extract_collections(&list_body, b"addressbook");
-    if addressbooks.is_empty() {
-        return Err("No address books were found in your iCloud account.".to_string());
-    }
+    let (client, list_base, addressbooks) =
+        dav::discover_collections(&ADDRESS_BOOKS, apple_id, app_password)?;
 
     let max_results = max_results.clamp(1, 50);
     let mut all_contacts = Vec::new();
@@ -234,27 +171,7 @@ pub fn fetch_contacts(
         if all_contacts.len() >= max_results {
             break;
         }
-        let Ok(addressbook_url) = dav::resolve_href(&list_base, &addressbook.href) else {
-            continue;
-        };
-        let Ok(report_response) = dav::dav_request(
-            &client,
-            Method::from_bytes(b"REPORT").unwrap(),
-            &addressbook_url,
-            apple_id,
-            app_password,
-            "1",
-            ADDRESS_DATA_REPORT_BODY,
-        ) else {
-            continue;
-        };
-        if !report_response.status().is_success() {
-            continue;
-        }
-        let Ok(report_body) = report_response.text() else {
-            continue;
-        };
-        for vcard_block in dav::extract_data_blocks(&report_body, b"address-data") {
+        for vcard_block in dav::report_blocks(&client, &list_base, addressbook, apple_id, app_password, ADDRESS_DATA_REPORT_BODY, b"address-data") {
             all_contacts.extend(parse_vcards(&vcard_block));
         }
     }

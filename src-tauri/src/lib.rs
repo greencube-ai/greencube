@@ -110,12 +110,15 @@ pub mod capture {
 }
 
 pub mod commands;
+mod connections;
+mod currency;
 pub mod db;
 pub mod first_run;
 pub mod hardware;
 pub mod image_gen;
 pub mod picture_rules;
 pub mod watermark;
+mod web_search;
 mod no_window;
 pub mod inference;
 pub mod llm_text;
@@ -158,6 +161,7 @@ pub mod school_catalog;
 pub mod templates;
 pub mod templates_ca;
 pub mod text_safe;
+pub mod oauth;
 pub mod processes;
 pub mod punnett;
 pub mod econ;
@@ -175,7 +179,6 @@ pub mod deck_intent_weights;
 pub mod card_intent_weights;
 pub mod kind_weights;
 pub mod runtime;
-pub mod spelling;
 pub mod study_intake;
 
 #[cfg(all(windows, feature = "computer-use"))]
@@ -416,7 +419,10 @@ pub fn run() {
             }
             commands::load_user_name(&db);
             commands::remember_address_from_notes(&db.address_notes().unwrap_or_default());
-            spelling::keep_written_words_in(data_dir.join("spelling-written-words.txt"));
+            // Left by the spelling repair, removed in 0.1.57: words from past replies, read by nothing now.
+            for left_over in ["spelling-written-words.txt", "spelling_engines.txt"] {
+                let _ = std::fs::remove_file(data_dir.join(left_over));
+            }
 
             let hw = hardware::detect();
             log::info!(

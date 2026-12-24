@@ -1,8 +1,9 @@
 use crate::llm_text::ModelText;
 use std::cell::Cell;
 use crate::no_window::NoConsoleWindow;
+use crate::connections::*;
+use crate::web_search::*;
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +16,11 @@ use llama_cpp_2::{llama_backend::LlamaBackend, model::LlamaModel};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{db, hardware, models, policy, runtime};
+use crate::{db, hardware, models, oauth, policy, runtime};
+
+mod mail_and_files;
+mod ready_replies;
+mod turn;
 
 const OPERATOR_SURFACE_CONTROL: &str = "surface-control";
 const OPERATOR_TERMINAL_CONTROL: &str = "terminal-control";
@@ -24,60 +29,6 @@ const OPERATOR_BROWSER_AUTOMATION: &str = "browser-automation";
 const OPERATOR_OUTBOUND_ACTIONS: &str = "outbound-actions";
 const OPERATOR_DESTRUCTIVE_ACTIONS: &str = "destructive-actions";
 const OPERATOR_GENERAL_DESKTOP: &str = "general-desktop";
-const GOOGLE_CLIENT_ID_SETTING: &str = "google.client_id";
-const GOOGLE_CLIENT_SECRET_SETTING: &str = "google.client_secret";
-const GOOGLE_ACCESS_TOKEN_SETTING: &str = "google.access_token";
-const GOOGLE_REFRESH_TOKEN_SETTING: &str = "google.refresh_token";
-const GOOGLE_GRANTED_SCOPES_SETTING: &str = "google.granted_scopes";
-const GOOGLE_ACCESS_TOKEN_EXPIRES_AT_SETTING: &str = "google.access_token_expires_at";
-const GOOGLE_ACCOUNT_EMAIL_SETTING: &str = "google.account_email";
-const GOOGLE_PLACES_API_KEY_SETTING: &str = "google.places_api_key";
-const GOOGLE_CONNECTED_AT_SETTING: &str = "google.connected_at";
-const GOOGLE_LAST_TOKEN_REFRESHED_AT_SETTING: &str = "google.last_token_refreshed_at";
-const MICROSOFT_365_TENANT_ID_SETTING: &str = "microsoft365.tenant_id";
-const MICROSOFT_365_CLIENT_ID_SETTING: &str = "microsoft365.client_id";
-const MICROSOFT_365_CLIENT_SECRET_SETTING: &str = "microsoft365.client_secret";
-const MICROSOFT_365_ACCESS_TOKEN_SETTING: &str = "microsoft365.access_token";
-const MICROSOFT_365_REFRESH_TOKEN_SETTING: &str = "microsoft365.refresh_token";
-const MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING: &str = "microsoft365.access_token_expires_at";
-const MICROSOFT_365_ACCOUNT_EMAIL_SETTING: &str = "microsoft365.account_email";
-const MICROSOFT_365_CONNECTED_AT_SETTING: &str = "microsoft365.connected_at";
-const MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING: &str = "microsoft365.last_token_refreshed_at";
-const GITHUB_CLIENT_ID_SETTING: &str = "github.client_id";
-const GITHUB_CLIENT_SECRET_SETTING: &str = "github.client_secret";
-const GITHUB_ACCESS_TOKEN_SETTING: &str = "github.access_token";
-const GITHUB_ACCOUNT_LOGIN_SETTING: &str = "github.account_login";
-const GITHUB_CONNECTED_AT_SETTING: &str = "github.connected_at";
-const NOTION_CLIENT_ID_SETTING: &str = "notion.client_id";
-const NOTION_CLIENT_SECRET_SETTING: &str = "notion.client_secret";
-const NOTION_ACCESS_TOKEN_SETTING: &str = "notion.access_token";
-const NOTION_REFRESH_TOKEN_SETTING: &str = "notion.refresh_token";
-const NOTION_WORKSPACE_NAME_SETTING: &str = "notion.workspace_name";
-const NOTION_WORKSPACE_ID_SETTING: &str = "notion.workspace_id";
-const NOTION_ACCOUNT_NAME_SETTING: &str = "notion.account_name";
-const NOTION_CONNECTED_AT_SETTING: &str = "notion.connected_at";
-const NOTION_LAST_TOKEN_REFRESHED_AT_SETTING: &str = "notion.last_token_refreshed_at";
-const DROPBOX_CLIENT_ID_SETTING: &str = "dropbox.client_id";
-const DROPBOX_CLIENT_SECRET_SETTING: &str = "dropbox.client_secret";
-const DROPBOX_ACCESS_TOKEN_SETTING: &str = "dropbox.access_token";
-const DROPBOX_REFRESH_TOKEN_SETTING: &str = "dropbox.refresh_token";
-const DROPBOX_ACCOUNT_EMAIL_SETTING: &str = "dropbox.account_email";
-const DROPBOX_ACCOUNT_NAME_SETTING: &str = "dropbox.account_name";
-const DROPBOX_CONNECTED_AT_SETTING: &str = "dropbox.connected_at";
-const DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING: &str = "dropbox.last_token_refreshed_at";
-const SLACK_CLIENT_ID_SETTING: &str = "slack.client_id";
-const SLACK_CLIENT_SECRET_SETTING: &str = "slack.client_secret";
-const SLACK_SIGNING_SECRET_SETTING: &str = "slack.signing_secret";
-const SLACK_BOT_TOKEN_SETTING: &str = "slack.bot_token";
-const SLACK_WORKSPACE_NAME_SETTING: &str = "slack.workspace_name";
-const SLACK_TEAM_ID_SETTING: &str = "slack.team_id";
-const SLACK_CONNECTED_AT_SETTING: &str = "slack.connected_at";
-const APPLE_ID_SETTING: &str = "apple.apple_id";
-const APPLE_APP_SPECIFIC_PASSWORD_SETTING: &str = "apple.app_specific_password";
-const APPLE_ACCOUNT_EMAIL_SETTING: &str = "apple.account_email";
-const APPLE_CONNECTED_AT_SETTING: &str = "apple.connected_at";
-const APPLE_PROTOCOL_VALIDATION_SETTING: &str = "apple.protocol_validation";
-const APPLE_PROTOCOL_VALIDATION_VERSION: &str = "caldav+carddav+imap:v1";
 const DIRECT_MODE_SETTING: &str = "privacy.direct_mode";
 const DIRECT_MODE_MATURE_SETTING: &str = "privacy.direct_mode_mature";
 const DIRECT_MODE_AGE_CONFIRMED_SETTING: &str = "privacy.direct_mode_age_confirmed";
@@ -572,12 +523,6 @@ const HISTORY_FLOOR_CHARS: usize = 160;
 
 static DOWNLOAD_GATE: OnceLock<Mutex<()>> = OnceLock::new();
 static VISION_GATE: OnceLock<Mutex<()>> = OnceLock::new();
-static GOOGLE_OAUTH_FLOW: OnceLock<Mutex<Option<GoogleOAuthFlowState>>> = OnceLock::new();
-static MICROSOFT_365_OAUTH_FLOW: OnceLock<Mutex<Option<Microsoft365OAuthFlowState>>> =
-    OnceLock::new();
-static GITHUB_DEVICE_FLOW: OnceLock<Mutex<Option<GitHubDeviceFlowState>>> = OnceLock::new();
-static NOTION_OAUTH_FLOW: OnceLock<Mutex<Option<NotionOAuthFlowState>>> = OnceLock::new();
-static DROPBOX_OAUTH_FLOW: OnceLock<Mutex<Option<DropboxOAuthFlowState>>> = OnceLock::new();
 static PENDING_AGENT_ACTIONS: OnceLock<Mutex<HashMap<String, PendingAgentAction>>> =
     OnceLock::new();
 
@@ -719,26 +664,6 @@ fn vision_gate() -> &'static Mutex<()> {
     VISION_GATE.get_or_init(|| Mutex::new(()))
 }
 
-fn google_oauth_flow() -> &'static Mutex<Option<GoogleOAuthFlowState>> {
-    GOOGLE_OAUTH_FLOW.get_or_init(|| Mutex::new(None))
-}
-
-fn microsoft_365_oauth_flow() -> &'static Mutex<Option<Microsoft365OAuthFlowState>> {
-    MICROSOFT_365_OAUTH_FLOW.get_or_init(|| Mutex::new(None))
-}
-
-fn github_device_flow() -> &'static Mutex<Option<GitHubDeviceFlowState>> {
-    GITHUB_DEVICE_FLOW.get_or_init(|| Mutex::new(None))
-}
-
-fn notion_oauth_flow() -> &'static Mutex<Option<NotionOAuthFlowState>> {
-    NOTION_OAUTH_FLOW.get_or_init(|| Mutex::new(None))
-}
-
-fn dropbox_oauth_flow() -> &'static Mutex<Option<DropboxOAuthFlowState>> {
-    DROPBOX_OAUTH_FLOW.get_or_init(|| Mutex::new(None))
-}
-
 fn pending_agent_actions() -> &'static Mutex<HashMap<String, PendingAgentAction>> {
     PENDING_AGENT_ACTIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -750,39 +675,6 @@ enum PromptFlavor {
     /// their own instructions without the language rule or the identity
     /// guard, and switching between them re-read the instructions.
     General,
-}
-
-/// Build the full ChatML prompt from memories, conversation history, and the new message.
-/// Memories are injected into the system block so the model always has that context.
-#[allow(dead_code)]
-fn build_system_block(memories: &[db::Memory]) -> String {
-    const MAX_MEM_CHARS: usize = 800;
-    let mut system = String::from(
-        "You are a coding assistant. You help write, debug, explain, and review code.\n\
-         \n\
-         Rules:\n\
-         - Always wrap code in fenced blocks with a language tag (e.g. ```rust, ```typescript).\n\
-         - When editing existing code, show the complete modified function or section — never just the changed lines.\n\
-         - Output working code first; keep explanations brief and after the code.\n\
-         - Match the programming language and style the user is already using.\n\
-         - If a request is ambiguous and would require writing more than ~20 lines, ask one clarifying question before writing.\n\
-         - When thinking before a response, keep your reasoning under 150 words.",
-    );
-    if !memories.is_empty() {
-        system.push_str("\n\nThings you know about the user:\n");
-        for mem in memories {
-            if format_memory_for_prompt(mem).len() <= MAX_MEM_CHARS {
-                system.push_str(&format!("- {}\n", format_memory_for_prompt(mem)));
-            } else {
-                let head = format_memory_for_prompt(mem)
-                    .chars()
-                    .take(MAX_MEM_CHARS)
-                    .collect::<String>();
-                system.push_str(&format!("- {}… [truncated]\n", head));
-            }
-        }
-    }
-    system
 }
 
 /// Context size based on available RAM, not just total.
@@ -2805,22 +2697,13 @@ pub fn chat_turn_for_bench(
     // Without these steps the engine, handed "search the web for ...", said it
     // had searched (2026-10-11).
     if searched {
-        let honest_abstain_only = |answer: &str| {
-            is_clean_abstain_answer(answer)
-                && !asks_about_a_named_work(&asked)
-                && !live_lookup_requires_verified_answer(&asked)
-        };
         if let Some(answer) = resolve_live_search_answer(&asked, &history, None, context_size, backend, model, model_path)
-            .filter(|answer| !honest_abstain_only(answer))
+            .filter(|answer| !only_says_nothing_was_found(&asked, answer))
         {
             return (asked, true, "web", answer);
         }
-        if live_lookup_requires_verified_answer(&asked) {
-            let abstain = no_results_message_for_prompt(&asked);
-            return (asked, true, "abstain (web empty)", abstain);
-        }
-        if engine_does_not_know_the_name(backend, model, model_path, &asked, context_size) {
-            return (asked.clone(), true, "abstain (unknown name)", unknown_name_reply(&asked));
+        if let Some(abstain) = reply_instead_of_a_guess(backend, model, model_path, &asked, context_size) {
+            return (asked, true, "abstain", abstain);
         }
     }
     let message = if searched { build_live_search_model_fallback_prompt(&asked) } else { asked.clone() };
@@ -2930,7 +2813,7 @@ fn web_kind_by_words(message: &str) -> crate::embed_router::WebKind {
     if crate::sports::ask_kind(message).is_some() {
         WebKind::Sports
     } else if (price && extract_crypto_price_target(message).is_some())
-        || extract_exchange_rate_target(message).is_some()
+        || crate::currency::asked(message).is_some()
         || (price && (extract_market_quote_target(message).is_some() || asks_about_shares(message)))
     {
         WebKind::Market
@@ -15285,8 +15168,8 @@ pub fn fallback_answer_for_bench(
     context_size: u32,
 ) -> String {
     let _online = RequestOnlineAccessGuard::set(true);
-    if engine_does_not_know_the_name(backend, model, model_path, prompt, context_size) {
-        return unknown_name_reply(prompt);
+    if let Some(abstain) = reply_instead_of_a_guess(backend, model, model_path, prompt, context_size) {
+        return abstain;
     }
     let chat = chat_prompt_for_bench_with_history(model, model_path, turns, &build_live_search_model_fallback_prompt(prompt), context_size);
     let mut raw = String::new();
@@ -15501,9 +15384,6 @@ pub fn prime_chat_instructions(backend: &LlamaBackend, model: &LlamaModel, model
 /// for a message reads only this before answering it; the card rules would hold
 /// up a message that carries none of them.
 fn prime_everyday_instructions(backend: &LlamaBackend, model: &LlamaModel, model_path: &str, context_size: u32) -> usize {
-    // The spelling repair's word list comes from the engine's vocabulary: built
-    // here, after a load, not inside the first message (4.2 s, 2026-10-18).
-    crate::spelling::warm(model);
     prime_instructions_for(backend, model, model_path, context_size, PromptFlavor::General, false)
 }
 
@@ -20438,15 +20318,6 @@ fn live_context_window_for_state(state: &AppState) -> u32 {
     ctx_size_for(&model_path)
 }
 
-/// Legacy background summary refresh hook. Compaction now runs synchronously pre-turn
-/// at >=80% fill (avoiding lock contention and KV thrashing) or manually on demand via
-/// `compact_conversation`, so post-turn detached background threads are no longer spawned.
-fn spawn_summary_refresh(
-    _loaded: Arc<Mutex<Option<LoadedState>>>,
-    _db_arc: Arc<Mutex<db::Db>>,
-    _conversation_id: String,
-) {}
-
 fn spawn_memory_refresh(
     loaded: Arc<Mutex<Option<LoadedState>>>,
     db_arc: Arc<Mutex<db::Db>>,
@@ -21026,119 +20897,6 @@ pub struct LiveSearchEvalSummary {
     pub cases: Vec<LiveSearchEvalCaseResult>,
 }
 
-#[derive(Serialize)]
-pub struct GoogleWorkspaceStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub access_token_configured: bool,
-    pub refresh_token_configured: bool,
-    pub access_token_expires_at: Option<i64>,
-    pub account_email: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub last_token_refresh_at: Option<i64>,
-    pub gmail_ready: bool,
-    pub calendar_ready: bool,
-    pub places_api_key_configured: bool,
-    pub places_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct Microsoft365Status {
-    pub tenant_id_configured: bool,
-    pub client_id_configured: bool,
-    pub access_token_configured: bool,
-    pub refresh_token_configured: bool,
-    pub access_token_expires_at: Option<i64>,
-    pub account_email: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub last_token_refresh_at: Option<i64>,
-    pub mail_ready: bool,
-    pub calendar_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct GitHubStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub access_token_configured: bool,
-    pub account_login: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub repo_ready: bool,
-    pub issue_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct NotionStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub access_token_configured: bool,
-    pub refresh_token_configured: bool,
-    pub workspace_name: Option<String>,
-    pub workspace_id: Option<String>,
-    pub account_name: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub last_token_refresh_at: Option<i64>,
-    pub search_ready: bool,
-    pub page_create_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct DropboxStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub access_token_configured: bool,
-    pub refresh_token_configured: bool,
-    pub account_email: Option<String>,
-    pub account_name: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub last_token_refresh_at: Option<i64>,
-    pub file_list_ready: bool,
-    pub upload_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct SlackStatus {
-    pub client_id_configured: bool,
-    pub client_secret_configured: bool,
-    pub signing_secret_configured: bool,
-    pub bot_token_configured: bool,
-    pub workspace_name: Option<String>,
-    pub team_id: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub message_ready: bool,
-    pub channel_lookup_ready: bool,
-}
-
-#[derive(Serialize)]
-pub struct AppleICloudStatus {
-    pub apple_id_configured: bool,
-    pub app_specific_password_configured: bool,
-    pub native_macos_available: bool,
-    pub requires_app_specific_password: bool,
-    pub account_email: Option<String>,
-    pub signed_in: bool,
-    pub remembered_on_device: bool,
-    pub connected_at: Option<i64>,
-    pub mail_ready: bool,
-    pub mail_send_ready: bool,
-    pub calendar_ready: bool,
-    pub contacts_ready: bool,
-    pub reminders_ready: bool,
-    pub drive_ready: bool,
-}
-
 #[derive(Deserialize)]
 pub struct GoogleWorkspaceConfigInput {
     pub client_id: Option<String>,
@@ -21154,137 +20912,6 @@ pub struct GoogleWorkspaceConfigInput {
 pub struct GoogleWorkspaceDisconnectResult {
     pub disconnected: bool,
     pub status: GoogleWorkspaceStatus,
-}
-
-#[derive(Serialize, Clone)]
-pub struct GoogleWorkspaceOAuthStartResult {
-    pub auth_url: String,
-    pub redirect_uri: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct GoogleWorkspaceOAuthFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub auth_url: Option<String>,
-    pub redirect_uri: Option<String>,
-    pub account_email: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct Microsoft365OAuthStartResult {
-    pub auth_url: String,
-    pub redirect_uri: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct Microsoft365OAuthFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub auth_url: Option<String>,
-    pub redirect_uri: Option<String>,
-    pub account_email: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct NotionOAuthStartResult {
-    pub auth_url: String,
-    pub redirect_uri: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct NotionOAuthFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub auth_url: Option<String>,
-    pub redirect_uri: Option<String>,
-    pub account_name: Option<String>,
-    pub workspace_name: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct DropboxOAuthStartResult {
-    pub auth_url: String,
-    pub redirect_uri: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct DropboxOAuthFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub auth_url: Option<String>,
-    pub redirect_uri: Option<String>,
-    pub account_email: Option<String>,
-    pub account_name: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct GitHubDeviceFlowStartResult {
-    pub verification_uri: String,
-    pub user_code: String,
-    pub auth_url: String,
-    pub expires_in_seconds: u64,
-    pub browser_opened: bool,
-    pub browser_open_error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct GitHubDeviceFlowStatus {
-    pub active: bool,
-    pub stage: String,
-    pub verification_uri: Option<String>,
-    pub user_code: Option<String>,
-    pub auth_url: Option<String>,
-    pub account_login: Option<String>,
-    pub error: Option<String>,
-    pub started_at: Option<i64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct AppIntegrationSetupField {
-    pub key: String,
-    pub label: String,
-    pub required: bool,
-    pub secret: bool,
-    pub placeholder: String,
-}
-
-#[derive(Serialize, Clone)]
-pub struct AppIntegrationStatus {
-    pub id: String,
-    pub title: String,
-    pub category: String,
-    pub status: String,
-    pub auth_kind: String,
-    pub summary: String,
-    pub detail: String,
-    pub connected_account: Option<String>,
-    pub remembered_on_device: bool,
-    pub requires_owner_setup: bool,
-    pub owner_setup_complete: bool,
-    pub user_sign_in_required: bool,
-    pub owner_setup_fields: Vec<AppIntegrationSetupField>,
-    pub supported_actions: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -21636,140 +21263,12 @@ pub struct RestaurantOutreachLead {
     pub status: String,
 }
 
-#[derive(Clone, Default)]
-struct GoogleWorkspaceCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    access_token_expires_at: Option<i64>,
-    account_email: Option<String>,
-    places_api_key: Option<String>,
-    connected_at: Option<i64>,
-    last_token_refresh_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct Microsoft365Credentials {
-    tenant_id: Option<String>,
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    access_token_expires_at: Option<i64>,
-    account_email: Option<String>,
-    connected_at: Option<i64>,
-    last_token_refresh_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct GitHubCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    account_login: Option<String>,
-    connected_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct NotionCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    workspace_name: Option<String>,
-    workspace_id: Option<String>,
-    account_name: Option<String>,
-    connected_at: Option<i64>,
-    last_token_refresh_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct DropboxCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    account_email: Option<String>,
-    account_name: Option<String>,
-    connected_at: Option<i64>,
-    last_token_refresh_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct SlackCredentials {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    signing_secret: Option<String>,
-    bot_token: Option<String>,
-    workspace_name: Option<String>,
-    team_id: Option<String>,
-    connected_at: Option<i64>,
-}
-
-#[derive(Clone, Default)]
-struct AppleICloudCredentials {
-    apple_id: Option<String>,
-    app_specific_password: Option<String>,
-    account_email: Option<String>,
-    connected_at: Option<i64>,
-    protocols_validated: bool,
-}
-
 #[derive(Clone)]
 struct GooglePlacesCandidate {
     name: String,
     address: Option<String>,
     website_url: Option<String>,
     source_url: String,
-}
-
-struct GoogleOAuthFlowState {
-    stage: String,
-    auth_url: String,
-    redirect_uri: String,
-    started_at: i64,
-    account_email: Option<String>,
-    error: Option<String>,
-}
-
-struct Microsoft365OAuthFlowState {
-    stage: String,
-    auth_url: String,
-    redirect_uri: String,
-    started_at: i64,
-    account_email: Option<String>,
-    error: Option<String>,
-}
-
-struct GitHubDeviceFlowState {
-    stage: String,
-    verification_uri: String,
-    user_code: String,
-    auth_url: String,
-    started_at: i64,
-    account_login: Option<String>,
-    error: Option<String>,
-}
-
-struct NotionOAuthFlowState {
-    stage: String,
-    auth_url: String,
-    redirect_uri: String,
-    started_at: i64,
-    account_name: Option<String>,
-    workspace_name: Option<String>,
-    error: Option<String>,
-}
-
-struct DropboxOAuthFlowState {
-    stage: String,
-    auth_url: String,
-    redirect_uri: String,
-    started_at: i64,
-    account_email: Option<String>,
-    account_name: Option<String>,
-    error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -22074,97 +21573,6 @@ fn strip_latex_artifacts(text: &str) -> String {
     out
 }
 
-#[allow(dead_code)]
-fn try_firecrawl_page_text(url: &str) -> Option<String> {
-    let api_key = configured_firecrawl_api_key()?;
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return None;
-    }
-
-    let client = crate::browser::make_http_client(12).ok()?;
-    let request_url = format!(
-        "{}/scrape",
-        configured_firecrawl_base_url().trim_end_matches('/')
-    );
-    let payload = serde_json::json!({
-        "url": url,
-        "formats": ["markdown"],
-        "onlyMainContent": true,
-        "storeInCache": true,
-        "timeout": 30_000,
-        "blockAds": true,
-        "removeBase64Images": true
-    });
-    let payload = serde_json::to_string(&payload).ok()?;
-
-    let response = client
-        .post(request_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .bearer_auth(api_key)
-        .body(payload)
-        .send()
-        .ok()?;
-    let status = response.status();
-    let body = response.text().ok()?;
-    if !status.is_success() {
-        log::info!("[search] {}", firecrawl_failure_reason(status, &body));
-        return None;
-    }
-    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
-
-    let markdown = value["data"]["markdown"].as_str().unwrap_or("").trim();
-    let html = value["data"]["html"].as_str().unwrap_or("").trim();
-    let cleaned = if !markdown.is_empty() {
-        normalize_auto_web_lookup_text(markdown)
-    } else if !html.is_empty() {
-        normalize_auto_web_lookup_text(&crate::browser::extract_text(html))
-    } else {
-        String::new()
-    };
-
-    if cleaned.len() < 120 {
-        None
-    } else {
-        Some(cleaned)
-    }
-}
-
-#[allow(dead_code)]
-fn try_browserless_page_text(url: &str) -> Option<String> {
-    let token = configured_browserless_token()?;
-    let client = crate::browser::make_http_client(12).ok()?;
-    let mut endpoint = reqwest::Url::parse(&configured_browserless_base_url()).ok()?;
-    endpoint
-        .query_pairs_mut()
-        .append_pair("token", &token)
-        .append_pair("url", url);
-    let html = client
-        .get(endpoint)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::ACCEPT,
-            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        )
-        .send()
-        .ok()?
-        .text()
-        .ok()?;
-    let cleaned = normalize_auto_web_lookup_text(&crate::browser::extract_text(&html));
-    if cleaned.len() < 120 {
-        None
-    } else {
-        Some(cleaned)
-    }
-}
-
 fn looks_like_webpage_challenge_or_block(title: &str, text: &str) -> bool {
     let combined = format!(
         "{} {}",
@@ -22347,38 +21755,7 @@ fn read_operator_browser_page_snapshot(url: &str) -> Result<OperatorBrowserPageS
     })
 }
 
-/// Public SearXNG instances to try in order.
-/// SearXNG is an open-source meta-search aggregator with a JSON API. Public instances are
-/// increasingly rate-limited, so this is an opportunistic fallback after the direct providers.
-/// The first instance that returns results wins.
-const SEARXNG_INSTANCES: &[&str] = &[
-    "https://paulgo.io",
-    "https://priv.au",
-    "https://searxng.world",
-    "https://search.inetol.net",
-    "https://search.mdosch.de",
-    "https://search.bus-hit.me",
-    "https://searx.tiekoetter.com",
-    "https://search.sapti.me",
-    "https://searx.fmac.xyz",
-    "https://searxng.site",
-    "https://searx.work",
-    "https://search.ononoki.org",
-];
-
-struct ProviderSearchOutcome {
-    provider_name: &'static str,
-    search_url: String,
-    final_url: String,
-    results: Vec<OperatorBrowserWebSearchItem>,
-}
-
-struct ProviderSearchRun {
-    outcome: Option<ProviderSearchOutcome>,
-    trace_steps: Vec<OperatorBrowserWebSearchTraceStep>,
-}
-
-fn make_operator_web_search_trace_step(
+pub(crate) fn make_operator_web_search_trace_step(
     stage: &str,
     provider: &str,
     query: &str,
@@ -22398,32 +21775,6 @@ fn make_operator_web_search_trace_step(
         result_count,
         note: note.into(),
     }
-}
-
-fn build_search_url(base: &str, params: &[(&str, &str)]) -> Option<String> {
-    let mut url = reqwest::Url::parse(base).ok()?;
-    {
-        let mut pairs = url.query_pairs_mut();
-        for (key, value) in params {
-            pairs.append_pair(key, value);
-        }
-    }
-    Some(url.to_string())
-}
-
-fn browser_search_items_to_operator_items(
-    items: Vec<crate::browser::SearchItem>,
-    limit: usize,
-) -> Vec<OperatorBrowserWebSearchItem> {
-    items
-        .into_iter()
-        .take(limit.clamp(1, 10))
-        .map(|item| OperatorBrowserWebSearchItem {
-            title: item.title,
-            url: item.url,
-            snippet: item.snippet,
-        })
-        .collect()
 }
 
 fn canonicalize_search_result_url(raw_url: &str) -> Option<String> {
@@ -22530,822 +21881,6 @@ fn rank_and_diversify_search_results(
     selected
 }
 
-fn search_challenge_reason(html: &str) -> Option<&'static str> {
-    let lower = html.to_ascii_lowercase();
-    if lower.contains("challenges.cloudflare.com/turnstile")
-        || (lower.contains("captcha") && lower.contains("challenge/verify"))
-        || lower.contains("id=\"challenge-form\"")
-        || lower.contains("unfortunately, bots use duckduckgo too")
-    {
-        Some("Provider returned an anti-bot challenge instead of search results")
-    } else {
-        None
-    }
-}
-
-fn run_duckduckgo_html_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let client = match crate::browser::make_http_client(5) {
-        Ok(client) => client,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "DuckDuckGo",
-                    query,
-                    "https://duckduckgo.com/".to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to create HTTP client: {error}"),
-                )],
-            };
-        }
-    };
-    let max = limit.clamp(1, 10);
-    let mut trace_steps = Vec::new();
-
-    // DuckDuckGo Lite gave no results in 47 of 47 tries in the logs (10-12 Nov): a
-    // second dead request before the answer. Only the HTML page is asked now.
-    for (provider_name, endpoint) in [("DuckDuckGo HTML", "https://html.duckduckgo.com/html/")] {
-        log::info!("[search] trying {provider_name}");
-        // Searches are the slowest thing GreenCube does (30-70s on a laptop)
-        // and the most common "why is it taking so long". The QUERY is never
-        // recorded — it is the person's question in their own words.
-        log_activity("search", format!("asking {provider_name}"));
-        let Some(search_url) =
-            build_search_url("https://duckduckgo.com/", &[("q", query), ("kl", "us-en")])
-        else {
-            trace_steps.push(make_operator_web_search_trace_step(
-                "search",
-                provider_name,
-                query,
-                endpoint.to_string(),
-                String::new(),
-                false,
-                0,
-                "Failed to construct search URL",
-            ));
-            continue;
-        };
-        let (final_url, html) = match crate::browser::post_form_page(
-            &client,
-            endpoint,
-            crate::browser::USER_AGENT_BROWSER,
-            &[("q", query), ("kl", "us-en")],
-        ) {
-            Ok(result) => result,
-            Err(error) => {
-                log::info!("[search] {provider_name} failed: {error}");
-                trace_steps.push(make_operator_web_search_trace_step(
-                    "search",
-                    provider_name,
-                    query,
-                    endpoint.to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Provider request failed: {error}"),
-                ));
-                continue;
-            }
-        };
-
-        let Some(base_url) = reqwest::Url::parse(&final_url).ok() else {
-            trace_steps.push(make_operator_web_search_trace_step(
-                "search",
-                provider_name,
-                query,
-                search_url.clone(),
-                final_url.clone(),
-                false,
-                0,
-                "Provider returned an invalid final URL",
-            ));
-            continue;
-        };
-        if let Some(reason) = search_challenge_reason(&html) {
-            trace_steps.push(make_operator_web_search_trace_step(
-                "search",
-                provider_name,
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                reason,
-            ));
-            continue;
-        }
-        let results = browser_search_items_to_operator_items(
-            crate::browser::extract_search_results_ddg(&html, &base_url, max),
-            max,
-        );
-        log::info!("[search] {provider_name} -> {} result(s)", results.len());
-        trace_steps.push(make_operator_web_search_trace_step(
-            "search",
-            provider_name,
-            query,
-            search_url.clone(),
-            final_url.clone(),
-            !results.is_empty(),
-            results.len(),
-            if results.is_empty() {
-                "Provider returned no structured search results".to_string()
-            } else {
-                "Provider returned structured search results".to_string()
-            },
-        ));
-        if !results.is_empty() {
-            return ProviderSearchRun {
-                outcome: Some(ProviderSearchOutcome {
-                    provider_name,
-                    search_url,
-                    final_url,
-                    results,
-                }),
-                trace_steps,
-            };
-        }
-    }
-
-    ProviderSearchRun {
-        outcome: None,
-        trace_steps,
-    }
-}
-
-fn run_bing_html_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let client = match crate::browser::make_http_client(5) {
-        Ok(client) => client,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Bing",
-                    query,
-                    "https://www.bing.com/search".to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to create HTTP client: {error}"),
-                )],
-            };
-        }
-    };
-    let max = limit.clamp(1, 10);
-    let Some(search_url) = build_search_url(
-        "https://www.bing.com/search",
-        &[("q", query), ("setlang", "en-US"), ("cc", "us")],
-    ) else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Bing",
-                query,
-                "https://www.bing.com/search".to_string(),
-                String::new(),
-                false,
-                0,
-                "Failed to construct search URL",
-            )],
-        };
-    };
-
-    log::info!("[search] trying Bing");
-    let (final_url, html) = match crate::browser::fetch_raw_page(
-        &client,
-        &search_url,
-        crate::browser::USER_AGENT_BROWSER,
-    ) {
-        Ok(result) => result,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Bing",
-                    query,
-                    search_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Provider request failed: {error}"),
-                )],
-            };
-        }
-    };
-    let Some(base_url) = reqwest::Url::parse(&final_url).ok() else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Bing",
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                "Provider returned an invalid final URL",
-            )],
-        };
-    };
-    if let Some(reason) = search_challenge_reason(&html) {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search", "Bing", query, search_url, final_url, false, 0, reason,
-            )],
-        };
-    }
-    let results = browser_search_items_to_operator_items(
-        crate::browser::extract_search_results_bing(&html, &base_url, max),
-        max,
-    );
-    let result_count = results.len();
-    log::info!("[search] Bing -> {} result(s)", results.len());
-    if results.is_empty() {
-        ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Bing",
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                "Provider returned no structured search results",
-            )],
-        }
-    } else {
-        ProviderSearchRun {
-            outcome: Some(ProviderSearchOutcome {
-                provider_name: "Bing",
-                search_url: search_url.clone(),
-                final_url: final_url.clone(),
-                results,
-            }),
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Bing",
-                query,
-                search_url,
-                final_url,
-                true,
-                result_count,
-                "Provider returned structured search results",
-            )],
-        }
-    }
-}
-
-fn run_yahoo_html_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let client = match crate::browser::make_http_client(7) {
-        Ok(client) => client,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Yahoo",
-                    query,
-                    "https://search.yahoo.com/search".to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to create HTTP client: {error}"),
-                )],
-            };
-        }
-    };
-    let max = limit.clamp(1, 10);
-    let Some(search_url) = build_search_url(
-        "https://search.yahoo.com/search",
-        &[("p", query), ("n", "10"), ("vl", "lang_en")],
-    ) else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Yahoo",
-                query,
-                "https://search.yahoo.com/search".to_string(),
-                String::new(),
-                false,
-                0,
-                "Failed to construct search URL",
-            )],
-        };
-    };
-
-    log::info!("[search] trying Yahoo");
-    let (final_url, html) = match crate::browser::fetch_raw_page(
-        &client,
-        &search_url,
-        crate::browser::USER_AGENT_BROWSER,
-    ) {
-        Ok(result) => result,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Yahoo",
-                    query,
-                    search_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Provider request failed: {error}"),
-                )],
-            };
-        }
-    };
-    let Some(base_url) = reqwest::Url::parse(&final_url).ok() else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Yahoo",
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                "Provider returned an invalid final URL",
-            )],
-        };
-    };
-    if let Some(reason) = search_challenge_reason(&html) {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search", "Yahoo", query, search_url, final_url, false, 0, reason,
-            )],
-        };
-    }
-    let results = browser_search_items_to_operator_items(
-        crate::browser::extract_search_results_yahoo(&html, &base_url, max),
-        max,
-    );
-    let result_count = results.len();
-    log::info!("[search] Yahoo -> {result_count} result(s)");
-    if results.is_empty() {
-        ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Yahoo",
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                "Provider returned no structured search results",
-            )],
-        }
-    } else {
-        ProviderSearchRun {
-            outcome: Some(ProviderSearchOutcome {
-                provider_name: "Yahoo",
-                search_url: search_url.clone(),
-                final_url: final_url.clone(),
-                results,
-            }),
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Yahoo",
-                query,
-                search_url,
-                final_url,
-                true,
-                result_count,
-                "Provider returned structured search results",
-            )],
-        }
-    }
-}
-
-// Brave's public HTML results require no API key. This is deliberately separate
-// from the optional paid Brave Search API implementation below.
-fn run_brave_html_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let client = match crate::browser::make_http_client(5) {
-        Ok(client) => client,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Brave",
-                    query,
-                    "https://search.brave.com/search".to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to create HTTP client: {error}"),
-                )],
-            };
-        }
-    };
-    let max = limit.clamp(1, 10);
-    let Some(search_url) = build_search_url(
-        "https://search.brave.com/search",
-        &[("source", "web"), ("q", query)],
-    ) else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Brave",
-                query,
-                "https://search.brave.com/search".to_string(),
-                String::new(),
-                false,
-                0,
-                "Failed to construct search URL",
-            )],
-        };
-    };
-
-    log::info!("[search] trying Brave");
-    let (final_url, html) = match crate::browser::fetch_raw_page(
-        &client,
-        &search_url,
-        crate::browser::USER_AGENT_BROWSER,
-    ) {
-        Ok(result) => result,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Brave",
-                    query,
-                    search_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Provider request failed: {error}"),
-                )],
-            };
-        }
-    };
-    let Some(base_url) = reqwest::Url::parse(&final_url).ok() else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Brave",
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                "Provider returned an invalid final URL",
-            )],
-        };
-    };
-    if let Some(reason) = search_challenge_reason(&html) {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search", "Brave", query, search_url, final_url, false, 0, reason,
-            )],
-        };
-    }
-    let results = browser_search_items_to_operator_items(
-        crate::browser::extract_search_results_brave(&html, &base_url, max),
-        max,
-    );
-    let result_count = results.len();
-    log::info!("[search] Brave -> {} result(s)", results.len());
-    if results.is_empty() {
-        ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Brave",
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                "Provider returned no structured search results",
-            )],
-        }
-    } else {
-        ProviderSearchRun {
-            outcome: Some(ProviderSearchOutcome {
-                provider_name: "Brave",
-                search_url: search_url.clone(),
-                final_url: final_url.clone(),
-                results,
-            }),
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Brave",
-                query,
-                search_url,
-                final_url,
-                true,
-                result_count,
-                "Provider returned structured search results",
-            )],
-        }
-    }
-}
-
-fn configured_nonempty_env(keys: &[&str]) -> Option<String> {
-    keys.iter()
-        .find_map(|key| std::env::var(key).ok())
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-fn configured_nonempty_embedded(value: Option<&'static str>) -> Option<String> {
-    value
-        .map(|raw| raw.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-#[cfg(debug_assertions)]
-fn configured_local_integration_value(key: &str) -> Option<String> {
-    let manifest_path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("google_workspace.config.json");
-    let contents = std::fs::read_to_string(manifest_path).ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&contents).ok()?;
-    parsed
-        .get(key)
-        .and_then(|value| value.as_str())
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-#[cfg(not(debug_assertions))]
-fn configured_local_integration_value(_key: &str) -> Option<String> {
-    // Release builds must never reach back into the build machine's ignored
-    // owner configuration. Production credentials belong in user settings or
-    // a server-side OAuth/token broker, not beside the source tree.
-    None
-}
-
-fn embedded_google_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GOOGLE_CLIENT_ID"))
-}
-
-fn embedded_google_places_api_key() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GOOGLE_PLACES_API_KEY"))
-}
-
-fn configured_google_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID"])
-        .or_else(embedded_google_client_id)
-        .or_else(|| configured_local_integration_value("client_id"))
-        .or_else(|| configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GMAIL_CLIENT_ID")))
-}
-
-fn configured_google_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET"])
-        // The "Desktop app" client built into the installer, with the client ID above (build.rs).
-        .or_else(|| configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GMAIL_CLIENT_SECRET")))
-        .or_else(|| configured_local_integration_value("client_secret"))
-}
-
-/// Google's sign-in can be offered: a client is built in or set.
-pub(crate) fn google_sign_in_available() -> bool {
-    configured_google_client_id().is_some()
-}
-
-fn configured_google_places_api_key() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_GOOGLE_PLACES_API_KEY",
-        "GOOGLE_PLACES_API_KEY",
-        "GREENCUBE_GOOGLE_MAPS_API_KEY",
-        "GOOGLE_MAPS_API_KEY",
-    ])
-    .or_else(embedded_google_places_api_key)
-    .or_else(|| configured_local_integration_value("places_api_key"))
-}
-
-fn configured_google_access_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_ACCESS_TOKEN", "GOOGLE_ACCESS_TOKEN"])
-}
-
-fn configured_google_refresh_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_REFRESH_TOKEN", "GOOGLE_REFRESH_TOKEN"])
-}
-
-fn configured_google_account_email() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GOOGLE_ACCOUNT_EMAIL", "GOOGLE_ACCOUNT_EMAIL"])
-}
-
-fn configured_google_access_token_expires_at() -> Option<i64> {
-    configured_nonempty_env(&[
-        "GREENCUBE_GOOGLE_ACCESS_TOKEN_EXPIRES_AT",
-        "GOOGLE_ACCESS_TOKEN_EXPIRES_AT",
-    ])
-    .and_then(|value| value.parse::<i64>().ok())
-}
-
-fn embedded_microsoft_365_tenant_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_MICROSOFT_365_TENANT_ID"))
-}
-
-fn embedded_microsoft_365_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_MICROSOFT_365_CLIENT_ID"))
-}
-
-fn embedded_github_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_GITHUB_CLIENT_ID"))
-}
-
-fn embedded_notion_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_NOTION_CLIENT_ID"))
-}
-
-fn embedded_dropbox_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_DROPBOX_CLIENT_ID"))
-}
-
-fn embedded_slack_client_id() -> Option<String> {
-    configured_nonempty_embedded(option_env!("GREENCUBE_EMBEDDED_SLACK_CLIENT_ID"))
-}
-
-fn configured_microsoft_365_tenant_id() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_TENANT_ID",
-        "MICROSOFT_365_TENANT_ID",
-        "GREENCUBE_MICROSOFT_TENANT_ID",
-        "MICROSOFT_TENANT_ID",
-    ])
-    .or_else(embedded_microsoft_365_tenant_id)
-    .or_else(|| configured_local_integration_value("microsoft_365_tenant_id"))
-    .or_else(|| Some("common".to_string()))
-}
-
-fn configured_microsoft_365_client_id() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_CLIENT_ID",
-        "MICROSOFT_365_CLIENT_ID",
-        "GREENCUBE_MICROSOFT_CLIENT_ID",
-        "MICROSOFT_CLIENT_ID",
-    ])
-    .or_else(embedded_microsoft_365_client_id)
-    .or_else(|| configured_local_integration_value("microsoft_365_client_id"))
-}
-
-fn configured_microsoft_365_client_secret() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_CLIENT_SECRET",
-        "MICROSOFT_365_CLIENT_SECRET",
-        "GREENCUBE_MICROSOFT_CLIENT_SECRET",
-        "MICROSOFT_CLIENT_SECRET",
-    ])
-    .or_else(|| configured_local_integration_value("microsoft_365_client_secret"))
-}
-
-fn configured_microsoft_365_access_token() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_ACCESS_TOKEN",
-        "MICROSOFT_365_ACCESS_TOKEN",
-    ])
-}
-
-fn configured_microsoft_365_refresh_token() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_REFRESH_TOKEN",
-        "MICROSOFT_365_REFRESH_TOKEN",
-    ])
-}
-
-fn configured_microsoft_365_account_email() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_ACCOUNT_EMAIL",
-        "MICROSOFT_365_ACCOUNT_EMAIL",
-    ])
-}
-
-fn configured_microsoft_365_access_token_expires_at() -> Option<i64> {
-    configured_nonempty_env(&[
-        "GREENCUBE_MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT",
-        "MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT",
-    ])
-    .and_then(|value| value.parse::<i64>().ok())
-}
-
-fn configured_github_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GITHUB_CLIENT_ID", "GITHUB_CLIENT_ID"])
-        .or_else(embedded_github_client_id)
-        .or_else(|| configured_local_integration_value("github_client_id"))
-}
-
-fn configured_github_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GITHUB_CLIENT_SECRET", "GITHUB_CLIENT_SECRET"])
-        .or_else(|| configured_local_integration_value("github_client_secret"))
-}
-
-fn configured_github_access_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GITHUB_ACCESS_TOKEN", "GITHUB_ACCESS_TOKEN"])
-}
-
-fn configured_github_account_login() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_GITHUB_ACCOUNT_LOGIN", "GITHUB_ACCOUNT_LOGIN"])
-}
-
-fn configured_notion_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_CLIENT_ID", "NOTION_CLIENT_ID"])
-        .or_else(embedded_notion_client_id)
-        .or_else(|| configured_local_integration_value("notion_client_id"))
-}
-
-fn configured_notion_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_CLIENT_SECRET", "NOTION_CLIENT_SECRET"])
-        .or_else(|| configured_local_integration_value("notion_client_secret"))
-}
-
-fn configured_notion_access_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_ACCESS_TOKEN", "NOTION_ACCESS_TOKEN"])
-}
-
-fn configured_notion_refresh_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_REFRESH_TOKEN", "NOTION_REFRESH_TOKEN"])
-}
-
-fn configured_notion_workspace_name() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_WORKSPACE_NAME", "NOTION_WORKSPACE_NAME"])
-}
-
-fn configured_notion_workspace_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_WORKSPACE_ID", "NOTION_WORKSPACE_ID"])
-}
-
-fn configured_notion_account_name() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NOTION_ACCOUNT_NAME", "NOTION_ACCOUNT_NAME"])
-}
-
-fn configured_dropbox_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_CLIENT_ID", "DROPBOX_CLIENT_ID"])
-        .or_else(embedded_dropbox_client_id)
-        .or_else(|| configured_local_integration_value("dropbox_client_id"))
-}
-
-fn configured_dropbox_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_CLIENT_SECRET", "DROPBOX_CLIENT_SECRET"])
-        .or_else(|| configured_local_integration_value("dropbox_client_secret"))
-}
-
-fn configured_dropbox_access_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_ACCESS_TOKEN", "DROPBOX_ACCESS_TOKEN"])
-}
-
-fn configured_dropbox_refresh_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_REFRESH_TOKEN", "DROPBOX_REFRESH_TOKEN"])
-}
-
-fn configured_dropbox_account_email() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_ACCOUNT_EMAIL", "DROPBOX_ACCOUNT_EMAIL"])
-}
-
-fn configured_dropbox_account_name() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_DROPBOX_ACCOUNT_NAME", "DROPBOX_ACCOUNT_NAME"])
-}
-
-fn configured_slack_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SLACK_CLIENT_ID", "SLACK_CLIENT_ID"])
-        .or_else(embedded_slack_client_id)
-        .or_else(|| configured_local_integration_value("slack_client_id"))
-}
-
-fn configured_slack_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SLACK_CLIENT_SECRET", "SLACK_CLIENT_SECRET"])
-        .or_else(|| configured_local_integration_value("slack_client_secret"))
-}
-
-fn configured_slack_signing_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SLACK_SIGNING_SECRET", "SLACK_SIGNING_SECRET"])
-        .or_else(|| configured_local_integration_value("slack_signing_secret"))
-}
-
-fn configured_slack_bot_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SLACK_BOT_TOKEN", "SLACK_BOT_TOKEN"])
-        .or_else(|| configured_local_integration_value("slack_bot_token"))
-}
-
-fn load_nonempty_setting(db: &db::Db, key: &str) -> Option<String> {
-    db.get_app_setting_value(key)
-        .ok()
-        .flatten()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-fn load_i64_setting(db: &db::Db, key: &str) -> Option<i64> {
-    load_nonempty_setting(db, key).and_then(|value| value.parse::<i64>().ok())
-}
-
 fn resolve_refresh_token(
     existing_refresh_token: Option<String>,
     token_exchange_refresh_token: Option<String>,
@@ -23353,13 +21888,6 @@ fn resolve_refresh_token(
     token_exchange_refresh_token
         .filter(|value| !value.trim().is_empty())
         .or(existing_refresh_token.filter(|value| !value.trim().is_empty()))
-}
-
-/// A Google token as saved: sealed with Windows' per-user protection (`secret_store`). One
-/// saved before that was plain text and still reads.
-fn load_google_token(db: &db::Db, key: &str) -> Option<String> {
-    let saved = load_nonempty_setting(db, key)?;
-    Some(crate::secret_store::reveal(&saved).unwrap_or(saved))
 }
 
 /// A Google token, sealed before it is saved.
@@ -23374,457 +21902,6 @@ fn persist_google_token(db: &db::Db, key: &str, value: Option<&str>) -> Result<(
         }
         None => persist_optional_setting(db, key, value),
     }
-}
-
-fn load_google_workspace_credentials_from_db(db: &db::Db) -> GoogleWorkspaceCredentials {
-    GoogleWorkspaceCredentials {
-        client_id: load_nonempty_setting(db, GOOGLE_CLIENT_ID_SETTING)
-            .or_else(configured_google_client_id),
-        client_secret: load_nonempty_setting(db, GOOGLE_CLIENT_SECRET_SETTING)
-            .or_else(configured_google_client_secret),
-        access_token: load_google_token(db, GOOGLE_ACCESS_TOKEN_SETTING)
-            .or_else(configured_google_access_token),
-        refresh_token: load_google_token(db, GOOGLE_REFRESH_TOKEN_SETTING)
-            .or_else(configured_google_refresh_token),
-        access_token_expires_at: load_i64_setting(db, GOOGLE_ACCESS_TOKEN_EXPIRES_AT_SETTING)
-            .or_else(configured_google_access_token_expires_at),
-        account_email: load_nonempty_setting(db, GOOGLE_ACCOUNT_EMAIL_SETTING)
-            .or_else(configured_google_account_email),
-        places_api_key: load_nonempty_setting(db, GOOGLE_PLACES_API_KEY_SETTING)
-            .or_else(configured_google_places_api_key),
-        connected_at: load_i64_setting(db, GOOGLE_CONNECTED_AT_SETTING),
-        last_token_refresh_at: load_i64_setting(db, GOOGLE_LAST_TOKEN_REFRESHED_AT_SETTING),
-    }
-}
-
-fn load_google_workspace_credentials(
-    db_arc: &Arc<Mutex<db::Db>>,
-) -> Result<GoogleWorkspaceCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_google_workspace_credentials_from_db(&db))
-}
-
-fn load_microsoft_365_credentials_from_db(db: &db::Db) -> Microsoft365Credentials {
-    Microsoft365Credentials {
-        tenant_id: load_nonempty_setting(db, MICROSOFT_365_TENANT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("microsoft-365", "tenant_id"),
-                )
-            })
-            .or_else(configured_microsoft_365_tenant_id),
-        client_id: load_nonempty_setting(db, MICROSOFT_365_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("microsoft-365", "client_id"),
-                )
-            })
-            .or_else(configured_microsoft_365_client_id),
-        client_secret: load_nonempty_setting(db, MICROSOFT_365_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("microsoft-365", "client_secret"),
-                )
-            })
-            .or_else(configured_microsoft_365_client_secret),
-        access_token: load_nonempty_setting(db, MICROSOFT_365_ACCESS_TOKEN_SETTING)
-            .or_else(configured_microsoft_365_access_token),
-        refresh_token: load_nonempty_setting(db, MICROSOFT_365_REFRESH_TOKEN_SETTING)
-            .or_else(configured_microsoft_365_refresh_token),
-        access_token_expires_at: load_i64_setting(
-            db,
-            MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING,
-        )
-        .or_else(configured_microsoft_365_access_token_expires_at),
-        account_email: load_nonempty_setting(db, MICROSOFT_365_ACCOUNT_EMAIL_SETTING)
-            .or_else(configured_microsoft_365_account_email),
-        connected_at: load_i64_setting(db, MICROSOFT_365_CONNECTED_AT_SETTING),
-        last_token_refresh_at: load_i64_setting(db, MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING),
-    }
-}
-
-fn load_microsoft_365_credentials(
-    db_arc: &Arc<Mutex<db::Db>>,
-) -> Result<Microsoft365Credentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_microsoft_365_credentials_from_db(&db))
-}
-
-fn load_github_credentials_from_db(db: &db::Db) -> GitHubCredentials {
-    GitHubCredentials {
-        client_id: load_nonempty_setting(db, GITHUB_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("github", "client_id"))
-            })
-            .or_else(configured_github_client_id),
-        client_secret: load_nonempty_setting(db, GITHUB_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("github", "client_secret"),
-                )
-            })
-            .or_else(configured_github_client_secret),
-        access_token: load_nonempty_setting(db, GITHUB_ACCESS_TOKEN_SETTING)
-            .or_else(configured_github_access_token),
-        account_login: load_nonempty_setting(db, GITHUB_ACCOUNT_LOGIN_SETTING)
-            .or_else(configured_github_account_login),
-        connected_at: load_i64_setting(db, GITHUB_CONNECTED_AT_SETTING),
-    }
-}
-
-fn load_github_credentials(db_arc: &Arc<Mutex<db::Db>>) -> Result<GitHubCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_github_credentials_from_db(&db))
-}
-
-fn load_notion_credentials_from_db(db: &db::Db) -> NotionCredentials {
-    NotionCredentials {
-        client_id: load_nonempty_setting(db, NOTION_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("notion", "client_id"))
-            })
-            .or_else(configured_notion_client_id),
-        client_secret: load_nonempty_setting(db, NOTION_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("notion", "client_secret"),
-                )
-            })
-            .or_else(configured_notion_client_secret),
-        access_token: load_nonempty_setting(db, NOTION_ACCESS_TOKEN_SETTING)
-            .or_else(configured_notion_access_token),
-        refresh_token: load_nonempty_setting(db, NOTION_REFRESH_TOKEN_SETTING)
-            .or_else(configured_notion_refresh_token),
-        workspace_name: load_nonempty_setting(db, NOTION_WORKSPACE_NAME_SETTING)
-            .or_else(configured_notion_workspace_name),
-        workspace_id: load_nonempty_setting(db, NOTION_WORKSPACE_ID_SETTING)
-            .or_else(configured_notion_workspace_id),
-        account_name: load_nonempty_setting(db, NOTION_ACCOUNT_NAME_SETTING)
-            .or_else(configured_notion_account_name),
-        connected_at: load_i64_setting(db, NOTION_CONNECTED_AT_SETTING),
-        last_token_refresh_at: load_i64_setting(db, NOTION_LAST_TOKEN_REFRESHED_AT_SETTING),
-    }
-}
-
-fn load_notion_credentials(db_arc: &Arc<Mutex<db::Db>>) -> Result<NotionCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_notion_credentials_from_db(&db))
-}
-
-fn load_dropbox_credentials_from_db(db: &db::Db) -> DropboxCredentials {
-    DropboxCredentials {
-        client_id: load_nonempty_setting(db, DROPBOX_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("dropbox", "client_id"))
-            })
-            .or_else(configured_dropbox_client_id),
-        client_secret: load_nonempty_setting(db, DROPBOX_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("dropbox", "client_secret"),
-                )
-            })
-            .or_else(configured_dropbox_client_secret),
-        access_token: load_nonempty_setting(db, DROPBOX_ACCESS_TOKEN_SETTING)
-            .or_else(configured_dropbox_access_token),
-        refresh_token: load_nonempty_setting(db, DROPBOX_REFRESH_TOKEN_SETTING)
-            .or_else(configured_dropbox_refresh_token),
-        account_email: load_nonempty_setting(db, DROPBOX_ACCOUNT_EMAIL_SETTING)
-            .or_else(configured_dropbox_account_email),
-        account_name: load_nonempty_setting(db, DROPBOX_ACCOUNT_NAME_SETTING)
-            .or_else(configured_dropbox_account_name),
-        connected_at: load_i64_setting(db, DROPBOX_CONNECTED_AT_SETTING),
-        last_token_refresh_at: load_i64_setting(db, DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING),
-    }
-}
-
-fn load_dropbox_credentials(db_arc: &Arc<Mutex<db::Db>>) -> Result<DropboxCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_dropbox_credentials_from_db(&db))
-}
-
-fn load_slack_credentials_from_db(db: &db::Db) -> SlackCredentials {
-    SlackCredentials {
-        client_id: load_nonempty_setting(db, SLACK_CLIENT_ID_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("slack", "client_id"))
-            })
-            .or_else(configured_slack_client_id),
-        client_secret: load_nonempty_setting(db, SLACK_CLIENT_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("slack", "client_secret"))
-            })
-            .or_else(configured_slack_client_secret),
-        signing_secret: load_nonempty_setting(db, SLACK_SIGNING_SECRET_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(
-                    db,
-                    &integration_owner_setting_key("slack", "signing_secret"),
-                )
-            })
-            .or_else(configured_slack_signing_secret),
-        bot_token: load_nonempty_setting(db, SLACK_BOT_TOKEN_SETTING)
-            .or_else(|| {
-                load_nonempty_setting(db, &integration_owner_setting_key("slack", "bot_token"))
-            })
-            .or_else(configured_slack_bot_token),
-        workspace_name: load_nonempty_setting(db, SLACK_WORKSPACE_NAME_SETTING),
-        team_id: load_nonempty_setting(db, SLACK_TEAM_ID_SETTING),
-        connected_at: load_i64_setting(db, SLACK_CONNECTED_AT_SETTING),
-    }
-}
-
-fn load_slack_credentials(db_arc: &Arc<Mutex<db::Db>>) -> Result<SlackCredentials, String> {
-    let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    Ok(load_slack_credentials_from_db(&db))
-}
-
-fn load_apple_icloud_credentials_from_db(db: &db::Db) -> AppleICloudCredentials {
-    AppleICloudCredentials {
-        apple_id: load_nonempty_setting(db, APPLE_ID_SETTING),
-        app_specific_password: load_nonempty_setting(db, APPLE_APP_SPECIFIC_PASSWORD_SETTING),
-        account_email: load_nonempty_setting(db, APPLE_ACCOUNT_EMAIL_SETTING),
-        connected_at: load_i64_setting(db, APPLE_CONNECTED_AT_SETTING),
-        protocols_validated: load_nonempty_setting(db, APPLE_PROTOCOL_VALIDATION_SETTING)
-            .as_deref()
-            == Some(APPLE_PROTOCOL_VALIDATION_VERSION),
-    }
-}
-
-fn build_google_workspace_status_from_credentials(
-    credentials: &GoogleWorkspaceCredentials,
-) -> GoogleWorkspaceStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let refresh_token_configured = credentials.refresh_token.is_some();
-    let places_api_key_configured = credentials.places_api_key.is_some();
-    let signed_in = client_id_configured && (access_token_configured || refresh_token_configured);
-    let remembered_on_device = signed_in && refresh_token_configured;
-    let writable_ready = signed_in;
-
-    GoogleWorkspaceStatus {
-        client_id_configured,
-        client_secret_configured,
-        access_token_configured,
-        refresh_token_configured,
-        access_token_expires_at: credentials.access_token_expires_at,
-        account_email: credentials.account_email.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        last_token_refresh_at: credentials.last_token_refresh_at,
-        gmail_ready: writable_ready,
-        calendar_ready: writable_ready,
-        places_api_key_configured,
-        places_ready: places_api_key_configured,
-    }
-}
-
-pub(crate) fn build_google_workspace_status_from_db(db: &db::Db) -> GoogleWorkspaceStatus {
-    let credentials = load_google_workspace_credentials_from_db(db);
-    build_google_workspace_status_from_credentials(&credentials)
-}
-
-fn build_microsoft_365_status_from_credentials(
-    credentials: &Microsoft365Credentials,
-) -> Microsoft365Status {
-    let tenant_id_configured = credentials.tenant_id.is_some();
-    let client_id_configured = credentials.client_id.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let refresh_token_configured = credentials.refresh_token.is_some();
-    let signed_in = client_id_configured && (access_token_configured || refresh_token_configured);
-    let remembered_on_device = signed_in && refresh_token_configured;
-    let writable_ready = signed_in;
-
-    Microsoft365Status {
-        tenant_id_configured,
-        client_id_configured,
-        access_token_configured,
-        refresh_token_configured,
-        access_token_expires_at: credentials.access_token_expires_at,
-        account_email: credentials.account_email.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        last_token_refresh_at: credentials.last_token_refresh_at,
-        mail_ready: writable_ready,
-        calendar_ready: writable_ready,
-    }
-}
-
-pub(crate) fn build_microsoft_365_status_from_db(db: &db::Db) -> Microsoft365Status {
-    let credentials = load_microsoft_365_credentials_from_db(db);
-    build_microsoft_365_status_from_credentials(&credentials)
-}
-
-fn build_github_status_from_credentials(credentials: &GitHubCredentials) -> GitHubStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let signed_in = client_id_configured && access_token_configured;
-    let remembered_on_device = signed_in;
-    let repo_ready = signed_in;
-    let issue_ready = signed_in;
-
-    GitHubStatus {
-        client_id_configured,
-        client_secret_configured,
-        access_token_configured,
-        account_login: credentials.account_login.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        repo_ready,
-        issue_ready,
-    }
-}
-
-fn build_github_status_from_db(db: &db::Db) -> GitHubStatus {
-    let credentials = load_github_credentials_from_db(db);
-    build_github_status_from_credentials(&credentials)
-}
-
-fn build_notion_status_from_credentials(credentials: &NotionCredentials) -> NotionStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let refresh_token_configured = credentials.refresh_token.is_some();
-    let signed_in = client_id_configured && (access_token_configured || refresh_token_configured);
-    let remembered_on_device = signed_in && refresh_token_configured;
-    let writable_ready = signed_in;
-
-    NotionStatus {
-        client_id_configured,
-        client_secret_configured,
-        access_token_configured,
-        refresh_token_configured,
-        workspace_name: credentials.workspace_name.clone(),
-        workspace_id: credentials.workspace_id.clone(),
-        account_name: credentials.account_name.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        last_token_refresh_at: credentials.last_token_refresh_at,
-        search_ready: writable_ready,
-        page_create_ready: writable_ready,
-    }
-}
-
-fn build_notion_status_from_db(db: &db::Db) -> NotionStatus {
-    let credentials = load_notion_credentials_from_db(db);
-    build_notion_status_from_credentials(&credentials)
-}
-
-fn build_dropbox_status_from_credentials(credentials: &DropboxCredentials) -> DropboxStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let access_token_configured = credentials.access_token.is_some();
-    let refresh_token_configured = credentials.refresh_token.is_some();
-    let signed_in = client_id_configured && (access_token_configured || refresh_token_configured);
-    let remembered_on_device = signed_in && refresh_token_configured;
-    let writable_ready = signed_in;
-
-    DropboxStatus {
-        client_id_configured,
-        client_secret_configured,
-        access_token_configured,
-        refresh_token_configured,
-        account_email: credentials.account_email.clone(),
-        account_name: credentials.account_name.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        last_token_refresh_at: credentials.last_token_refresh_at,
-        file_list_ready: writable_ready,
-        upload_ready: writable_ready,
-    }
-}
-
-fn build_dropbox_status_from_db(db: &db::Db) -> DropboxStatus {
-    let credentials = load_dropbox_credentials_from_db(db);
-    build_dropbox_status_from_credentials(&credentials)
-}
-
-fn build_slack_status_from_credentials(credentials: &SlackCredentials) -> SlackStatus {
-    let client_id_configured = credentials.client_id.is_some();
-    let client_secret_configured = credentials.client_secret.is_some();
-    let signing_secret_configured = credentials.signing_secret.is_some();
-    let bot_token_configured = credentials.bot_token.is_some();
-    let signed_in = bot_token_configured;
-    let remembered_on_device = signed_in;
-
-    SlackStatus {
-        client_id_configured,
-        client_secret_configured,
-        signing_secret_configured,
-        bot_token_configured,
-        workspace_name: credentials.workspace_name.clone(),
-        team_id: credentials.team_id.clone(),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        message_ready: bot_token_configured,
-        channel_lookup_ready: bot_token_configured,
-    }
-}
-
-fn build_slack_status_from_db(db: &db::Db) -> SlackStatus {
-    let credentials = load_slack_credentials_from_db(db);
-    build_slack_status_from_credentials(&credentials)
-}
-
-fn build_apple_icloud_status_from_credentials(
-    credentials: &AppleICloudCredentials,
-) -> AppleICloudStatus {
-    build_apple_icloud_status_from_credentials_with_native(credentials, cfg!(target_os = "macos"))
-}
-
-fn build_apple_icloud_status_from_credentials_with_native(
-    credentials: &AppleICloudCredentials,
-    native_macos_available: bool,
-) -> AppleICloudStatus {
-    let apple_id_configured = credentials.apple_id.is_some();
-    let app_specific_password_configured = credentials.app_specific_password.is_some();
-    let protocol_ready =
-        apple_id_configured && app_specific_password_configured && credentials.protocols_validated;
-    let signed_in = protocol_ready;
-    let remembered_on_device = signed_in;
-
-    AppleICloudStatus {
-        apple_id_configured,
-        app_specific_password_configured,
-        native_macos_available,
-        requires_app_specific_password: true,
-        account_email: credentials
-            .account_email
-            .clone()
-            .or_else(|| credentials.apple_id.clone()),
-        signed_in,
-        remembered_on_device,
-        connected_at: credentials.connected_at,
-        mail_ready: protocol_ready,
-        // iCloud protocol credentials currently power read-only IMAP. The
-        // native macOS sender exists, but cfg!(macOS) alone cannot prove that
-        // Mail has an account or that Automation permission was granted.
-        mail_send_ready: false,
-        calendar_ready: protocol_ready,
-        contacts_ready: protocol_ready,
-        reminders_ready: protocol_ready,
-        // There is no iCloud Drive protocol/native adapter in this build.
-        drive_ready: false,
-    }
-}
-
-fn build_apple_icloud_status_from_db(db: &db::Db) -> AppleICloudStatus {
-    let credentials = load_apple_icloud_credentials_from_db(db);
-    build_apple_icloud_status_from_credentials(&credentials)
 }
 
 // ---------------------------------------------------------------------------
@@ -24068,584 +22145,6 @@ fn operator_permission_effectively_allowed(
     permissions.contains(OPERATOR_GENERAL_DESKTOP) || permissions.contains(permission_id)
 }
 
-#[derive(Clone)]
-struct PlannedAppIntegrationBlueprint {
-    id: &'static str,
-    title: &'static str,
-    category: &'static str,
-    auth_kind: &'static str,
-    summary: &'static str,
-    detail: &'static str,
-    requires_owner_setup: bool,
-    user_sign_in_required: bool,
-    owner_setup_fields: Vec<AppIntegrationSetupField>,
-    supported_actions: Vec<&'static str>,
-}
-
-fn setup_field(
-    key: &str,
-    label: &str,
-    secret: bool,
-    placeholder: &str,
-) -> AppIntegrationSetupField {
-    setup_field_with_required(key, label, true, secret, placeholder)
-}
-
-fn setup_field_with_required(
-    key: &str,
-    label: &str,
-    required: bool,
-    secret: bool,
-    placeholder: &str,
-) -> AppIntegrationSetupField {
-    AppIntegrationSetupField {
-        key: key.to_string(),
-        label: label.to_string(),
-        required,
-        secret,
-        placeholder: placeholder.to_string(),
-    }
-}
-
-fn common_oauth_owner_setup_fields() -> Vec<AppIntegrationSetupField> {
-    vec![
-        setup_field(
-            "client_id",
-            "Client ID",
-            false,
-            "Provider OAuth app client ID",
-        ),
-        setup_field(
-            "client_secret",
-            "Client secret",
-            true,
-            "Provider OAuth app client secret",
-        ),
-        setup_field_with_required(
-            "redirect_uri",
-            "Redirect URI",
-            false,
-            false,
-            "http://127.0.0.1:<port>/oauth/callback",
-        ),
-    ]
-}
-
-fn scaffolded_blueprint(
-    id: &'static str,
-    title: &'static str,
-    category: &'static str,
-    auth_kind: &'static str,
-    summary: &'static str,
-    detail: &'static str,
-    supported_actions: Vec<&'static str>,
-) -> PlannedAppIntegrationBlueprint {
-    PlannedAppIntegrationBlueprint {
-        id,
-        title,
-        category,
-        auth_kind,
-        summary,
-        detail,
-        requires_owner_setup: true,
-        user_sign_in_required: auth_kind == "oauth",
-        owner_setup_fields: match auth_kind {
-            "api-key" => vec![setup_field("api_key", "API key", true, "provider API key")],
-            "webhook" => vec![
-                setup_field("webhook_url", "Webhook URL", false, "https://..."),
-                setup_field_with_required(
-                    "signing_secret",
-                    "Signing secret",
-                    false,
-                    true,
-                    "webhook signing secret",
-                ),
-            ],
-            _ => common_oauth_owner_setup_fields(),
-        },
-        supported_actions,
-    }
-}
-
-fn additional_scaffolded_integration_blueprints() -> Vec<PlannedAppIntegrationBlueprint> {
-    vec![
-        scaffolded_blueprint("gmail", "Gmail", "communication", "oauth", "Email search, drafting, and send workflows.", "Dedicated Gmail provider scaffold layered on top of the Google Workspace auth path.", vec!["search email", "draft replies", "send messages"]),
-        scaffolded_blueprint("google-calendar", "Google Calendar", "calendar", "oauth", "Scheduling, availability, and event changes.", "Dedicated Google Calendar provider scaffold for calendar-native workflows.", vec!["find availability", "create events", "move meetings"]),
-        scaffolded_blueprint("whatsapp-business", "WhatsApp Business", "communication", "api-key", "WhatsApp customer and personal messaging workflows.", "WhatsApp Business Cloud API scaffold for message sends, templates, and contact workflows.", vec!["send WhatsApp messages", "use approved templates", "notify contacts"]),
-        scaffolded_blueprint("telegram", "Telegram", "communication", "api-key", "Bot chats, channel messages, and alerts.", "Telegram bot scaffold for lightweight chat automations.", vec!["send bot messages", "read updates", "route alerts"]),
-        scaffolded_blueprint("linear", "Linear", "project-management", "oauth", "Issues, cycles, and product work.", "Linear provider scaffold for issue triage and roadmap workflows.", vec!["read issues", "create tasks", "update cycles"]),
-        scaffolded_blueprint("asana", "Asana", "project-management", "oauth", "Projects, tasks, and team status.", "Asana provider scaffold for task and project operations.", vec!["create tasks", "update projects", "summarize work"]),
-        scaffolded_blueprint("trello", "Trello", "project-management", "oauth", "Boards, cards, and checklists.", "Trello provider scaffold for board workflows.", vec!["move cards", "create checklists", "summarize boards"]),
-        scaffolded_blueprint("monday", "Monday.com", "project-management", "api-key", "Boards, items, and team operations.", "Monday.com provider scaffold for board and item workflows.", vec!["read boards", "update items", "create tasks"]),
-        scaffolded_blueprint("clickup", "ClickUp", "project-management", "oauth", "Tasks, docs, goals, and spaces.", "ClickUp provider scaffold for workspace task management.", vec!["create tasks", "update statuses", "search docs"]),
-        scaffolded_blueprint("airtable", "Airtable", "database", "oauth", "Bases, tables, and lightweight apps.", "Airtable provider scaffold for structured records and automations.", vec!["read records", "create rows", "update tables"]),
-        scaffolded_blueprint("postgres", "PostgreSQL", "database", "api-key", "Local or hosted relational data access.", "PostgreSQL connector scaffold for controlled query workflows.", vec!["run safe queries", "inspect schemas", "summarize tables"]),
-        scaffolded_blueprint("mysql", "MySQL", "database", "api-key", "MySQL and MariaDB database workflows.", "MySQL connector scaffold for controlled data access.", vec!["inspect schemas", "run reports", "summarize rows"]),
-        scaffolded_blueprint("mongodb", "MongoDB", "database", "api-key", "Collections, documents, and Atlas workflows.", "MongoDB provider scaffold for document database access.", vec!["search collections", "summarize documents", "update records"]),
-        scaffolded_blueprint("supabase", "Supabase", "developer", "api-key", "Projects, tables, auth, and storage.", "Supabase provider scaffold for backend project workflows.", vec!["query tables", "inspect auth", "manage storage"]),
-        scaffolded_blueprint("firebase", "Firebase", "developer", "api-key", "Firestore, auth, hosting, and functions.", "Firebase provider scaffold for app backend workflows.", vec!["read Firestore", "inspect auth", "manage deploys"]),
-        scaffolded_blueprint("vercel", "Vercel", "developer", "api-key", "Deployments, projects, domains, and logs.", "Vercel provider scaffold for frontend deployment workflows.", vec!["read deploys", "inspect logs", "manage domains"]),
-        scaffolded_blueprint("netlify", "Netlify", "developer", "api-key", "Sites, deploys, forms, and functions.", "Netlify provider scaffold for deployment workflows.", vec!["read deploys", "inspect forms", "manage sites"]),
-        scaffolded_blueprint("gitlab", "GitLab", "developer", "oauth", "Repos, issues, pipelines, and merge requests.", "GitLab provider scaffold for developer workflows.", vec!["read repositories", "create issues", "inspect pipelines"]),
-        scaffolded_blueprint("bitbucket", "Bitbucket", "developer", "oauth", "Repos, pull requests, and pipelines.", "Bitbucket provider scaffold for source control workflows.", vec!["read repos", "create pull requests", "inspect builds"]),
-        scaffolded_blueprint("sentry", "Sentry", "observability", "api-key", "Errors, releases, and issue triage.", "Sentry provider scaffold for production debugging.", vec!["read issues", "summarize errors", "triage releases"]),
-        scaffolded_blueprint("datadog", "Datadog", "observability", "api-key", "Metrics, logs, monitors, and incidents.", "Datadog provider scaffold for observability workflows.", vec!["query logs", "inspect monitors", "summarize incidents"]),
-        scaffolded_blueprint("new-relic", "New Relic", "observability", "api-key", "APM, logs, traces, and alerts.", "New Relic provider scaffold for application monitoring.", vec!["inspect traces", "query logs", "summarize alerts"]),
-        scaffolded_blueprint("pagerduty", "PagerDuty", "operations", "api-key", "Incidents, schedules, and escalation policies.", "PagerDuty provider scaffold for on-call operations.", vec!["read incidents", "check schedules", "route escalations"]),
-        scaffolded_blueprint("google-drive", "Google Drive", "files", "oauth", "Drive files, folders, and sharing.", "Google Drive provider scaffold for document and file workflows.", vec!["search files", "read documents", "share folders"]),
-        scaffolded_blueprint("box", "Box", "files", "oauth", "Enterprise files, folders, and sharing.", "Box provider scaffold for file workflows.", vec!["search files", "upload documents", "manage sharing"]),
-        scaffolded_blueprint("onedrive", "OneDrive", "files", "oauth", "Microsoft file access and sharing.", "OneDrive provider scaffold layered on Microsoft Graph.", vec!["search files", "read documents", "share links"]),
-        scaffolded_blueprint("google-sheets", "Google Sheets", "productivity", "oauth", "Spreadsheets, ranges, and reporting.", "Google Sheets provider scaffold for spreadsheet workflows.", vec!["read sheets", "update ranges", "create reports"]),
-        scaffolded_blueprint("excel-online", "Excel Online", "productivity", "oauth", "Workbooks, tables, and calculations.", "Excel Online provider scaffold layered on Microsoft Graph.", vec!["read workbooks", "update tables", "create reports"]),
-        scaffolded_blueprint("figma", "Figma", "design", "oauth", "Files, comments, components, and design handoff.", "Figma provider scaffold for product design workflows.", vec!["read files", "summarize comments", "inspect components"]),
-        scaffolded_blueprint("canva", "Canva", "design", "oauth", "Design assets, templates, and exports.", "Canva provider scaffold for content workflows.", vec!["find designs", "create exports", "manage assets"]),
-        scaffolded_blueprint("mailchimp", "Mailchimp", "marketing", "oauth", "Audiences, campaigns, and email marketing.", "Mailchimp provider scaffold for marketing operations.", vec!["read audiences", "draft campaigns", "inspect reports"]),
-        scaffolded_blueprint("sendgrid", "SendGrid", "communication", "api-key", "Transactional email and templates.", "SendGrid provider scaffold for email delivery workflows.", vec!["send email", "manage templates", "inspect delivery"]),
-        scaffolded_blueprint("intercom", "Intercom", "support", "oauth", "Customer conversations and support inbox.", "Intercom provider scaffold for support and success workflows.", vec!["read conversations", "reply to users", "summarize accounts"]),
-        scaffolded_blueprint("freshdesk", "Freshdesk", "support", "api-key", "Support tickets and agent workflows.", "Freshdesk provider scaffold for ticket workflows.", vec!["read tickets", "reply to customers", "update status"]),
-        scaffolded_blueprint("quickbooks", "QuickBooks", "finance", "oauth", "Invoices, customers, and accounting data.", "QuickBooks provider scaffold for finance workflows.", vec!["read invoices", "inspect customers", "summarize cashflow"]),
-        scaffolded_blueprint("xero", "Xero", "finance", "oauth", "Accounting, invoices, and bank feeds.", "Xero provider scaffold for accounting workflows.", vec!["read invoices", "summarize accounts", "inspect bills"]),
-        scaffolded_blueprint("plaid", "Plaid", "finance", "api-key", "Bank connections, balances, and transactions.", "Plaid provider scaffold for financial data workflows.", vec!["read balances", "classify transactions", "summarize spending"]),
-        scaffolded_blueprint("paypal", "PayPal", "commerce", "oauth", "Payments, orders, and customer transactions.", "PayPal provider scaffold for commerce workflows.", vec!["read payments", "inspect orders", "summarize transactions"]),
-        scaffolded_blueprint("woocommerce", "WooCommerce", "commerce", "api-key", "Store products, orders, and customers.", "WooCommerce provider scaffold for ecommerce operations.", vec!["read orders", "update products", "summarize store activity"]),
-        scaffolded_blueprint("square", "Square", "commerce", "oauth", "Payments, catalog, customers, and locations.", "Square provider scaffold for retail workflows.", vec!["read payments", "inspect catalog", "summarize sales"]),
-        scaffolded_blueprint("calendly", "Calendly", "calendar", "oauth", "Scheduling links, event types, and bookings.", "Calendly provider scaffold for booking workflows.", vec!["read bookings", "manage event types", "create scheduling links"]),
-        scaffolded_blueprint("todoist", "Todoist", "productivity", "oauth", "Tasks, projects, labels, and reminders.", "Todoist provider scaffold for personal productivity.", vec!["create tasks", "read projects", "update reminders"]),
-        scaffolded_blueprint("evernote", "Evernote", "knowledge", "oauth", "Notes, notebooks, and personal knowledge.", "Evernote provider scaffold for note workflows.", vec!["search notes", "create notes", "summarize notebooks"]),
-        scaffolded_blueprint("readwise", "Readwise", "knowledge", "api-key", "Highlights, books, and review workflows.", "Readwise provider scaffold for learning and highlights.", vec!["read highlights", "sync notes", "build study cards"]),
-        scaffolded_blueprint("rss", "RSS Feeds", "knowledge", "api-key", "Feeds, articles, and watchlists.", "RSS provider scaffold for local feed monitoring.", vec!["read feeds", "summarize articles", "track topics"]),
-        scaffolded_blueprint("openweather", "OpenWeather", "data", "api-key", "Weather, forecasts, and alerts.", "OpenWeather provider scaffold for weather workflows.", vec!["get forecasts", "check alerts", "plan around weather"]),
-        scaffolded_blueprint("google-maps", "Google Maps", "data", "api-key", "Places, routing, and local discovery.", "Google Maps provider scaffold for location workflows.", vec!["search places", "calculate routes", "inspect reviews"]),
-        scaffolded_blueprint("yelp", "Yelp", "data", "api-key", "Local businesses, reviews, and recommendations.", "Yelp provider scaffold for local search workflows.", vec!["find businesses", "compare ratings", "summarize reviews"]),
-        scaffolded_blueprint("spotify", "Spotify", "media", "oauth", "Music, playlists, and listening workflows.", "Spotify provider scaffold for media workflows.", vec!["read playlists", "create playlists", "search tracks"]),
-        scaffolded_blueprint("youtube", "YouTube", "media", "oauth", "Videos, channels, playlists, and transcripts.", "YouTube provider scaffold for video workflows.", vec!["search videos", "summarize channels", "manage playlists"]),
-        scaffolded_blueprint("zoom-recordings", "Zoom Recordings", "meetings", "oauth", "Meeting recordings and transcript workflows.", "Zoom recordings provider scaffold for post-meeting work.", vec!["find recordings", "summarize transcripts", "share recaps"]),
-        scaffolded_blueprint("apple-calendar", "Apple Calendar", "calendar", "oauth", "iCloud calendar events and availability.", "Apple Calendar/iCloud scaffold for personal scheduling workflows.", vec!["read events", "create reminders", "check availability"]),
-        scaffolded_blueprint("apple-reminders", "Apple Reminders", "productivity", "oauth", "Personal reminders, lists, and due dates.", "Apple Reminders scaffold for personal task capture.", vec!["create reminders", "read lists", "update due dates"]),
-        scaffolded_blueprint("icloud-drive", "iCloud Drive", "files", "oauth", "iCloud files, folders, and document workflows.", "iCloud Drive scaffold for Apple file workflows.", vec!["search files", "read documents", "organize folders"]),
-        scaffolded_blueprint("microsoft-teams", "Microsoft Teams", "collaboration", "oauth", "Teams channels, chats, and meeting recaps.", "Dedicated Teams scaffold layered on Microsoft Graph.", vec!["send channel messages", "summarize chats", "create meetings"]),
-        scaffolded_blueprint("outlook-calendar", "Outlook Calendar", "calendar", "oauth", "Outlook scheduling, invites, and availability.", "Dedicated Outlook Calendar scaffold layered on Microsoft Graph.", vec!["find availability", "create events", "move meetings"]),
-        scaffolded_blueprint("outlook-mail", "Outlook Mail", "communication", "oauth", "Outlook inbox, drafting, and sending.", "Dedicated Outlook Mail scaffold layered on Microsoft Graph.", vec!["search mail", "draft replies", "send messages"]),
-        scaffolded_blueprint("microsoft-todo", "Microsoft To Do", "productivity", "oauth", "Lists, tasks, reminders, and daily planning.", "Microsoft To Do scaffold for task workflows.", vec!["create tasks", "read lists", "update reminders"]),
-        scaffolded_blueprint("miro", "Miro", "design", "oauth", "Whiteboards, sticky notes, and workshop artifacts.", "Miro scaffold for collaborative board workflows.", vec!["read boards", "create sticky notes", "summarize workshops"]),
-        scaffolded_blueprint("loom", "Loom", "media", "oauth", "Videos, transcripts, and async updates.", "Loom scaffold for video knowledge workflows.", vec!["find videos", "summarize transcripts", "share recaps"]),
-        scaffolded_blueprint("typeform", "Typeform", "forms", "oauth", "Forms, responses, and survey workflows.", "Typeform scaffold for form and response operations.", vec!["read responses", "summarize surveys", "create forms"]),
-        scaffolded_blueprint("google-forms", "Google Forms", "forms", "oauth", "Forms, quizzes, and response collection.", "Google Forms scaffold for form workflows.", vec!["read responses", "summarize answers", "create quizzes"]),
-        scaffolded_blueprint("docusign", "DocuSign", "documents", "oauth", "Envelopes, signatures, and contract workflows.", "DocuSign scaffold for e-signature operations.", vec!["send envelopes", "check status", "summarize contracts"]),
-        scaffolded_blueprint("panda-doc", "PandaDoc", "documents", "api-key", "Proposals, quotes, and document approvals.", "PandaDoc scaffold for sales document workflows.", vec!["create proposals", "check approvals", "summarize documents"]),
-        scaffolded_blueprint("greenhouse", "Greenhouse", "hr", "api-key", "Candidates, jobs, and hiring pipelines.", "Greenhouse scaffold for recruiting workflows.", vec!["read candidates", "update stages", "summarize pipelines"]),
-        scaffolded_blueprint("lever", "Lever", "hr", "api-key", "Recruiting pipelines and candidate feedback.", "Lever scaffold for hiring workflows.", vec!["read opportunities", "summarize feedback", "update candidates"]),
-        scaffolded_blueprint("workday", "Workday", "hr", "oauth", "HR, finance, and workforce records.", "Workday scaffold for enterprise HR workflows.", vec!["read worker records", "summarize requests", "route approvals"]),
-        scaffolded_blueprint("bamboohr", "BambooHR", "hr", "api-key", "People data, time off, and HR workflows.", "BambooHR scaffold for HR operations.", vec!["read employees", "check time off", "summarize HR data"]),
-        scaffolded_blueprint("rippling", "Rippling", "hr", "oauth", "Employee systems, devices, and app access.", "Rippling scaffold for people operations workflows.", vec!["read employee data", "inspect app access", "summarize changes"]),
-        scaffolded_blueprint("aws", "AWS", "cloud", "api-key", "Cloud resources, logs, billing, and operations.", "AWS scaffold for cloud administration workflows.", vec!["inspect resources", "query logs", "summarize costs"]),
-        scaffolded_blueprint("azure", "Azure", "cloud", "oauth", "Azure resources, Entra ID, logs, and billing.", "Azure scaffold for Microsoft cloud operations.", vec!["inspect resources", "query logs", "summarize costs"]),
-        scaffolded_blueprint("google-cloud", "Google Cloud", "cloud", "oauth", "GCP projects, logs, billing, and operations.", "Google Cloud scaffold for cloud administration workflows.", vec!["inspect projects", "query logs", "summarize billing"]),
-        scaffolded_blueprint("cloudflare", "Cloudflare", "cloud", "api-key", "DNS, security, workers, and analytics.", "Cloudflare scaffold for edge and DNS workflows.", vec!["manage DNS", "inspect analytics", "update workers"]),
-        scaffolded_blueprint("digitalocean", "DigitalOcean", "cloud", "api-key", "Droplets, apps, databases, and billing.", "DigitalOcean scaffold for infrastructure workflows.", vec!["inspect droplets", "manage apps", "summarize usage"]),
-        scaffolded_blueprint("kubernetes", "Kubernetes", "operations", "api-key", "Clusters, workloads, pods, and services.", "Kubernetes scaffold for cluster operations.", vec!["inspect pods", "summarize deployments", "check services"]),
-        scaffolded_blueprint("docker-hub", "Docker Hub", "developer", "api-key", "Images, repositories, and container publishing.", "Docker Hub scaffold for container workflows.", vec!["read repositories", "inspect tags", "summarize images"]),
-        scaffolded_blueprint("npm", "npm", "developer", "api-key", "Packages, versions, and publishing workflows.", "npm scaffold for package operations.", vec!["inspect packages", "check versions", "manage publishing"]),
-        scaffolded_blueprint("pypi", "PyPI", "developer", "api-key", "Python packages, releases, and metadata.", "PyPI scaffold for Python package workflows.", vec!["inspect releases", "check versions", "manage publishing"]),
-        scaffolded_blueprint("cargo-registry", "Cargo Registry", "developer", "api-key", "Rust crates, releases, and publishing.", "Cargo registry scaffold for Rust package workflows.", vec!["inspect crates", "check versions", "manage publishing"]),
-        scaffolded_blueprint("linkedin", "LinkedIn", "social", "oauth", "Professional profiles, posts, and outreach.", "LinkedIn scaffold for professional network workflows.", vec!["draft posts", "summarize profiles", "log outreach"]),
-        scaffolded_blueprint("x-twitter", "X / Twitter", "social", "oauth", "Posts, mentions, search, and social listening.", "X scaffold for social media workflows.", vec!["search posts", "draft updates", "summarize mentions"]),
-        scaffolded_blueprint("reddit", "Reddit", "social", "oauth", "Subreddits, posts, comments, and community research.", "Reddit scaffold for community workflows.", vec!["search posts", "summarize threads", "draft replies"]),
-        scaffolded_blueprint("facebook-pages", "Facebook Pages", "social", "oauth", "Pages, comments, posts, and audience workflows.", "Facebook Pages scaffold for social operations.", vec!["read comments", "draft posts", "summarize engagement"]),
-        scaffolded_blueprint("instagram-business", "Instagram Business", "social", "oauth", "Business posts, comments, and insights.", "Instagram Business scaffold for social workflows.", vec!["read insights", "draft captions", "summarize comments"]),
-    ]
-}
-
-fn integration_owner_setting_key(integration_id: &str, field_key: &str) -> String {
-    format!("integration.{integration_id}.{field_key}")
-}
-
-fn integration_owner_field_present(db: &db::Db, integration_id: &str, field_key: &str) -> bool {
-    load_nonempty_setting(
-        db,
-        &integration_owner_setting_key(integration_id, field_key),
-    )
-    .is_some()
-        || configured_integration_owner_field_present(integration_id, field_key)
-}
-
-fn configured_integration_owner_field_present(integration_id: &str, field_key: &str) -> bool {
-    match (integration_id, field_key) {
-        ("spotify", "client_id") => {
-            configured_nonempty_env(&["GREENCUBE_SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_ID"])
-                .or_else(|| {
-                    configured_nonempty_embedded(option_env!(
-                        "GREENCUBE_EMBEDDED_SPOTIFY_CLIENT_ID"
-                    ))
-                })
-                .or_else(|| configured_local_integration_value("spotify_client_id"))
-                .is_some()
-        }
-        ("spotify", "client_secret") => {
-            configured_nonempty_env(&["GREENCUBE_SPOTIFY_CLIENT_SECRET", "SPOTIFY_CLIENT_SECRET"])
-                .or_else(|| configured_local_integration_value("spotify_client_secret"))
-                .is_some()
-        }
-        _ => false,
-    }
-}
-
-fn planned_app_integration_blueprints() -> Vec<PlannedAppIntegrationBlueprint> {
-    let mut blueprints = vec![
-        PlannedAppIntegrationBlueprint {
-            id: "microsoft-365",
-            title: "Microsoft 365",
-            category: "workspace",
-            auth_kind: "oauth",
-            summary: "Outlook, Calendar, OneDrive, and Teams from one Microsoft sign-in.",
-            detail: "Microsoft Graph provider for Outlook mail, calendar actions, files, and team workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: vec![
-                setup_field_with_required(
-                    "tenant_id",
-                    "Tenant ID",
-                    false,
-                    false,
-                    "common (or a specific tenant ID)",
-                ),
-                setup_field("client_id", "Client ID", false, "Microsoft app client ID"),
-            ],
-            supported_actions: vec![
-                "send Outlook mail",
-                "read and create calendar events",
-                "search OneDrive files",
-                "work with Teams",
-            ],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "apple-icloud",
-            title: "Apple / iCloud",
-            category: "workspace",
-            auth_kind: "icloud-app-password",
-            summary: "iCloud Mail, Calendar, Contacts, and Reminders.",
-            detail: "Users connect their own iCloud account on-device with an Apple ID app-specific password. Apple credentials are never packaged into the app.",
-            requires_owner_setup: false,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "read recent iCloud Mail headers",
-                "read and create calendar events",
-                "read contacts",
-                "read and create reminders",
-            ],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "slack",
-            title: "Slack",
-            category: "collaboration",
-            auth_kind: "workspace-token",
-            summary: "Workspace chat, channels, and threads.",
-            detail: "Slack provider for posting messages and browsing visible workspace channels.",
-            requires_owner_setup: true,
-            user_sign_in_required: false,
-            owner_setup_fields: vec![
-                setup_field("bot_token", "Bot token", true, "xoxb-..."),
-                setup_field_with_required(
-                    "client_id",
-                    "Client ID",
-                    false,
-                    false,
-                    "Slack app client ID (optional)",
-                ),
-                setup_field_with_required(
-                    "client_secret",
-                    "Client secret",
-                    false,
-                    true,
-                    "Slack app client secret (optional)",
-                ),
-                setup_field_with_required(
-                    "signing_secret",
-                    "Signing secret",
-                    false,
-                    true,
-                    "Slack signing secret (optional)",
-                ),
-            ],
-            supported_actions: vec![
-                "send channel messages",
-                "list visible channels",
-                "post into installed workspace channels",
-            ],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "notion",
-            title: "Notion",
-            category: "knowledge",
-            auth_kind: "oauth",
-            summary: "Pages, databases, and knowledge retrieval.",
-            detail: "Notion provider scaffold for reading pages, updating docs, and working with databases.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["search docs", "update pages", "work with databases"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "github",
-            title: "GitHub",
-            category: "developer",
-            auth_kind: "device-flow",
-            summary: "Issues, pull requests, repos, and code search.",
-            detail: "GitHub provider for remembered sign-in, repository browsing, and issue workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: vec![
-                setup_field("client_id", "Client ID", false, "GitHub OAuth app client ID"),
-                setup_field_with_required(
-                    "client_secret",
-                    "Client secret",
-                    false,
-                    true,
-                    "GitHub OAuth app client secret (optional)",
-                ),
-            ],
-            supported_actions: vec!["list repositories", "create issues", "search repositories"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "jira",
-            title: "Jira",
-            category: "project-management",
-            auth_kind: "oauth",
-            summary: "Tickets, sprints, and engineering workflows.",
-            detail: "Jira provider scaffold for ticket triage, sprint work, and status updates.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.insert(0, setup_field("site_url", "Site URL", false, "https://your-team.atlassian.net"));
-                fields
-            },
-            supported_actions: vec!["read tickets", "update issues", "manage sprint work"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "confluence",
-            title: "Confluence",
-            category: "knowledge",
-            auth_kind: "oauth",
-            summary: "Company docs and knowledge base access.",
-            detail: "Confluence provider scaffold for documentation search and page updates.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.insert(0, setup_field("site_url", "Site URL", false, "https://your-team.atlassian.net"));
-                fields
-            },
-            supported_actions: vec!["search documentation", "read pages", "update docs"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "dropbox",
-            title: "Dropbox",
-            category: "files",
-            auth_kind: "oauth",
-            summary: "Cloud file access and sharing.",
-            detail: "Dropbox provider scaffold for reading files, uploads, and shared links.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["browse files", "upload documents", "share links"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "discord",
-            title: "Discord",
-            category: "communication",
-            auth_kind: "oauth",
-            summary: "Server and DM messaging.",
-            detail: "Discord provider scaffold for community workflows and DMs.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.push(setup_field("bot_token", "Bot token", true, "Discord bot token"));
-                fields
-            },
-            supported_actions: vec!["send messages", "read channels", "support community workflows"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "zoom",
-            title: "Zoom",
-            category: "meetings",
-            auth_kind: "oauth",
-            summary: "Meetings and scheduling.",
-            detail: "Zoom provider scaffold for creating meetings and managing schedules.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["schedule meetings", "create call links", "manage upcoming meetings"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "twilio",
-            title: "Twilio",
-            category: "communication",
-            auth_kind: "api-key",
-            summary: "SMS and WhatsApp workflows.",
-            detail: "Twilio provider scaffold for messaging, notifications, and contact flows.",
-            requires_owner_setup: true,
-            user_sign_in_required: false,
-            owner_setup_fields: vec![
-                setup_field("account_sid", "Account SID", false, "Twilio account SID"),
-                setup_field("auth_token", "Auth token", true, "Twilio auth token"),
-                setup_field("from_number", "Default from number", false, "+123456789"),
-            ],
-            supported_actions: vec!["send SMS", "send WhatsApp messages", "run notification workflows"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "hubspot",
-            title: "HubSpot",
-            category: "crm",
-            auth_kind: "oauth",
-            summary: "Contacts, deals, and CRM activity.",
-            detail: "HubSpot provider scaffold for lead and customer workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["read contacts", "update deals", "log outreach"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "salesforce",
-            title: "Salesforce",
-            category: "crm",
-            auth_kind: "oauth",
-            summary: "Enterprise CRM and customer records.",
-            detail: "Salesforce provider scaffold for accounts, leads, and case workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: common_oauth_owner_setup_fields(),
-            supported_actions: vec!["read leads", "update cases", "work with accounts"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "zendesk",
-            title: "Zendesk",
-            category: "support",
-            auth_kind: "oauth",
-            summary: "Support tickets and inbox workflows.",
-            detail: "Zendesk provider scaffold for support-agent workflows and ticket updates.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.insert(0, setup_field("subdomain", "Subdomain", false, "yourcompany"));
-                fields
-            },
-            supported_actions: vec!["read tickets", "reply to customers", "update support status"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "stripe",
-            title: "Stripe",
-            category: "commerce",
-            auth_kind: "api-key",
-            summary: "Payments, customers, and subscriptions.",
-            detail: "Stripe provider scaffold for finance and billing workflows.",
-            requires_owner_setup: true,
-            user_sign_in_required: false,
-            owner_setup_fields: vec![
-                setup_field("secret_key", "Secret key", true, "Stripe secret key"),
-                setup_field("webhook_secret", "Webhook secret", true, "Stripe webhook secret"),
-            ],
-            supported_actions: vec!["read customers", "inspect subscriptions", "manage billing workflows"],
-        },
-        PlannedAppIntegrationBlueprint {
-            id: "shopify",
-            title: "Shopify",
-            category: "commerce",
-            auth_kind: "oauth",
-            summary: "Products, orders, and storefront operations.",
-            detail: "Shopify provider scaffold for commerce ops and store data.",
-            requires_owner_setup: true,
-            user_sign_in_required: true,
-            owner_setup_fields: {
-                let mut fields = common_oauth_owner_setup_fields();
-                fields.insert(0, setup_field("shop_domain", "Shop domain", false, "your-store.myshopify.com"));
-                fields
-            },
-            supported_actions: vec!["read orders", "manage products", "inspect store operations"],
-        },
-    ];
-    blueprints.extend(additional_scaffolded_integration_blueprints());
-    blueprints
-}
-
-fn build_planned_app_integrations(db: &db::Db) -> Vec<AppIntegrationStatus> {
-    planned_app_integration_blueprints()
-        .into_iter()
-        .filter(|blueprint| {
-            blueprint.id != "microsoft-365"
-                && blueprint.id != "slack"
-                && blueprint.id != "github"
-                && blueprint.id != "notion"
-                && blueprint.id != "dropbox"
-                && blueprint.id != "apple-calendar"
-                && blueprint.id != "apple-reminders"
-                && blueprint.id != "icloud-drive"
-                && blueprint.id != "apple-icloud"
-        })
-        .map(|blueprint| {
-            let owner_setup_complete = if blueprint.requires_owner_setup {
-                blueprint.owner_setup_fields.iter().all(|field| {
-                    !field.required
-                        || integration_owner_field_present(db, blueprint.id, &field.key)
-                })
-            } else {
-                true
-            };
-
-            let status = if owner_setup_complete {
-                "scaffolded"
-            } else {
-                "planned"
-            };
-            let detail = if owner_setup_complete {
-                format!(
-                    "{} Owner setup is saved for this provider, but user-facing actions are not wired yet.",
-                    blueprint.detail
-                )
-            } else {
-                blueprint.detail.to_string()
-            };
-
-            AppIntegrationStatus {
-                id: blueprint.id.to_string(),
-                title: blueprint.title.to_string(),
-                category: blueprint.category.to_string(),
-                status: status.to_string(),
-                auth_kind: blueprint.auth_kind.to_string(),
-                summary: blueprint.summary.to_string(),
-                detail,
-                connected_account: None,
-                remembered_on_device: false,
-                requires_owner_setup: blueprint.requires_owner_setup,
-                owner_setup_complete,
-                user_sign_in_required: blueprint.user_sign_in_required,
-                owner_setup_fields: blueprint.owner_setup_fields,
-                supported_actions: blueprint
-                    .supported_actions
-                    .into_iter()
-                    .map(|value| value.to_string())
-                    .collect(),
-            }
-        })
-        .collect()
-}
-
-fn known_planned_integration_field_keys(integration_id: &str) -> Option<Vec<String>> {
-    planned_app_integration_blueprints()
-        .into_iter()
-        .find(|blueprint| blueprint.id == integration_id)
-        .map(|blueprint| {
-            blueprint
-                .owner_setup_fields
-                .into_iter()
-                .map(|field| field.key)
-                .collect()
-        })
-}
-
 /// Google reviews the scopes in two steps (Hector, 17 Nov): sending and calendar first (no
 /// security audit), reading and organising mail (gmail.modify, a restricted scope) after. The
 /// sign-in asks only for what Google has approved; flip this when gmail.modify is approved.
@@ -24687,10 +22186,6 @@ fn google_can_send(db: &db::Db) -> bool {
         && load_nonempty_setting(db, GOOGLE_GRANTED_SCOPES_SETTING).is_some_and(|granted| granted.contains("gmail.send") || granted.contains("gmail.modify"))
 }
 
-fn generate_google_pkce_verifier() -> String {
-    generate_oauth_pkce_verifier("gc")
-}
-
 fn microsoft_365_scopes() -> &'static [&'static str] {
     &[
         "openid",
@@ -24707,90 +22202,12 @@ fn github_scopes() -> &'static [&'static str] {
     &["repo", "read:user"]
 }
 
-fn generate_oauth_pkce_verifier(prefix: &str) -> String {
-    let mut verifier = format!("{prefix}-{}-{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4())
-        .replace('-', "")
-        .replace('{', "")
-        .replace('}', "");
-    while verifier.len() < 64 {
-        verifier.push_str(&uuid::Uuid::new_v4().simple().to_string());
-    }
-    verifier.truncate(96);
-    verifier
-}
-
-fn generate_microsoft_365_pkce_verifier() -> String {
-    generate_oauth_pkce_verifier("ms")
-}
-
-/// The challenge that goes out in the browser URL, as SHA-256 rather than the
-/// verifier itself.
-///
-/// PKCE exists to stop anyone who intercepts the authorization code from
-/// trading it for the person's mail and calendar. With `plain` the challenge
-/// IS the verifier, so whoever sees the browser request — another app on the
-/// machine watching the loopback URL, a logging browser extension, the
-/// person's own history — has both halves and PKCE protects nothing. S256
-/// sends only the hash, and both Google and Microsoft prefer it.
-fn oauth_pkce_challenge(verifier: &str) -> String {
-    use base64::Engine;
-    use sha2::{Digest, Sha256};
-
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
-}
-
-fn update_google_oauth_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<GoogleOAuthFlowState>) -> Option<GoogleOAuthFlowState>,
-{
-    if let Ok(mut guard) = google_oauth_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_google_oauth_flow_status() -> GoogleWorkspaceOAuthFlowStatus {
-    let Ok(guard) = google_oauth_flow().lock() else {
-        return GoogleWorkspaceOAuthFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            error: Some("Google OAuth flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        GoogleWorkspaceOAuthFlowStatus {
-            active: matches!(flow.stage.as_str(), "pending" | "waiting-for-browser"),
-            stage: flow.stage.clone(),
-            auth_url: Some(flow.auth_url.clone()),
-            redirect_uri: Some(flow.redirect_uri.clone()),
-            account_email: flow.account_email.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        GoogleWorkspaceOAuthFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
 fn persist_optional_setting(db: &db::Db, key: &str, value: Option<&str>) -> Result<(), String> {
     db.set_app_setting_value(key, value)
         .map_err(|e| format!("Failed to save app setting '{key}': {e}"))
 }
 
-fn extract_google_api_error_summary(body: &str) -> String {
+pub(crate) fn extract_google_api_error_summary(body: &str) -> String {
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return "empty response body".to_string();
@@ -24823,7 +22240,7 @@ fn extract_google_api_error_summary(body: &str) -> String {
         }
     }
 
-    let lower = lowercase_keeping_offsets(&trimmed);
+    let lower = crate::text_safe::lower(&trimmed);
     if let Some(start) = lower.find("<title>") {
         let content_start = start + "<title>".len();
         if let Some(end_rel) = lower[content_start..].find("</title>") {
@@ -24857,58 +22274,22 @@ fn clear_stale_google_tokens(db_arc: &Arc<Mutex<db::Db>>) -> Result<(), String> 
 }
 
 fn fetch_google_account_email(access_token: &str) -> Option<String> {
-    let client = crate::browser::make_http_client(10).ok()?;
-    let response = client
+    let request = crate::browser::make_http_client(10)
+        .ok()?
         .get("https://www.googleapis.com/oauth2/v2/userinfo")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let body = response.text().ok()?;
-    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
-    value["email"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
+        .bearer_auth(access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    oauth::text(&oauth::json_reply(request, "Google user lookup", "Google user response").ok()?["email"])
 }
 
 fn fetch_microsoft_365_account_email(access_token: &str) -> Option<String> {
-    let client = crate::browser::make_http_client(10).ok()?;
-    let response = client
+    let request = crate::browser::make_http_client(10)
+        .ok()?
         .get("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let body = response.text().ok()?;
-    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
-    value["mail"]
-        .as_str()
-        .or_else(|| value["userPrincipalName"].as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
+        .bearer_auth(access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let value = oauth::json_reply(request, "Microsoft 365 user lookup", "Microsoft 365 user response").ok()?;
+    trim_optional_nonempty_string(value["mail"].as_str().or_else(|| value["userPrincipalName"].as_str()))
 }
 
 fn github_api_url(path: &str) -> Result<reqwest::Url, String> {
@@ -24918,340 +22299,98 @@ fn github_api_url(path: &str) -> Result<reqwest::Url, String> {
 }
 
 fn fetch_github_account_login(access_token: &str) -> Result<String, String> {
-    let client = crate::browser::make_http_client(10)?;
-    let response = client
+    let request = crate::browser::make_http_client(10)?
         .get(github_api_url("user")?)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .map_err(|e| format!("GitHub user lookup failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read GitHub user response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "GitHub user lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse GitHub user response: {e}"))?;
-    trim_optional_nonempty_string(value["login"].as_str())
-        .ok_or_else(|| "GitHub user lookup returned no login".to_string())
+        .bearer_auth(access_token)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+    let value = oauth::json_reply(request, "GitHub user lookup", "GitHub user response")?;
+    oauth::text(&value["login"]).ok_or_else(|| "GitHub user lookup returned no login".to_string())
 }
 
 fn ensure_github_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    load_github_credentials(db_arc)?
+    from_saved(db_arc, load_github_credentials_from_db)?
         .access_token
         .ok_or_else(|| {
             "GitHub is not connected yet. Connect it in Settings > Admin first.".to_string()
         })
 }
 
-fn begin_github_device_connect_internal(
-    db_arc: &Arc<Mutex<db::Db>>,
-) -> Result<GitHubDeviceFlowStartResult, String> {
-    let credentials = load_github_credentials(db_arc)?;
-    let client_id = credentials
+fn begin_github_device_connect_internal(db_arc: &Arc<Mutex<db::Db>>) -> Result<oauth::Started, String> {
+    let client_id = from_saved(db_arc, load_github_credentials_from_db)?
         .client_id
         .ok_or_else(|| "GitHub is not configured for this build yet. Add the GitHub OAuth app client ID in Settings > Admin first.".to_string())?;
-    let client = crate::browser::make_http_client(12)?;
-    let scopes = github_scopes().join(" ");
-    let response = client
+    let request = crate::browser::make_http_client(12)?
         .post("https://github.com/login/device/code")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
         .header(reqwest::header::ACCEPT, "application/json")
-        .form(&[
-            ("client_id", client_id.as_str()),
-            ("scope", scopes.as_str()),
-        ])
-        .send()
-        .map_err(|e| format!("GitHub device sign-in start failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read GitHub device sign-in response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "GitHub device sign-in start failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse GitHub device sign-in response: {e}"))?;
-    let device_code = trim_optional_nonempty_string(value["device_code"].as_str())
+        .form(&[("client_id", client_id.as_str()), ("scope", &github_scopes().join(" "))]);
+    let value = oauth::json_reply(request, "GitHub device sign-in start", "GitHub device sign-in response")?;
+    let device_code = oauth::text(&value["device_code"])
         .ok_or_else(|| "GitHub device sign-in did not return a device code".to_string())?;
-    let user_code = trim_optional_nonempty_string(value["user_code"].as_str())
+    let user_code = oauth::text(&value["user_code"])
         .ok_or_else(|| "GitHub device sign-in did not return a user code".to_string())?;
-    let verification_uri = trim_optional_nonempty_string(value["verification_uri"].as_str())
+    let verification_uri = oauth::text(&value["verification_uri"])
         .ok_or_else(|| "GitHub device sign-in did not return a verification URL".to_string())?;
-    let auth_url = trim_optional_nonempty_string(value["verification_uri_complete"].as_str())
-        .unwrap_or_else(|| verification_uri.clone());
+    let auth_url = oauth::text(&value["verification_uri_complete"]).unwrap_or_else(|| verification_uri.clone());
     let expires_in_seconds = value["expires_in"].as_u64().unwrap_or(900);
-    let interval_seconds = value["interval"].as_u64().unwrap_or(5).clamp(1, 15);
-    let started_at = current_unix_seconds();
-    let browser_open_error = open_url_in_system_browser(&auth_url).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_github_device_flow_state(|_| {
-        Some(GitHubDeviceFlowState {
-            stage: "waiting-for-browser".to_string(),
-            verification_uri: verification_uri.clone(),
-            user_code: user_code.clone(),
-            auth_url: auth_url.clone(),
-            started_at,
-            account_login: None,
-            error: None,
-        })
-    });
+    let interval = value["interval"].as_u64().unwrap_or(5).clamp(1, 15);
+    let deadline = current_unix_seconds() + i64::try_from(expires_in_seconds).unwrap_or(900);
+    let links = vec![
+        ("verification_uri", Some(verification_uri)),
+        ("user_code", Some(user_code)),
+        ("auth_url", Some(auth_url)),
+    ];
+    let started = oauth::open_page(&oauth::GITHUB, links, expires_in_seconds, open_url_in_system_browser);
 
     let db_arc = Arc::clone(db_arc);
-    let client_id_for_thread = client_id.clone();
     std::thread::spawn(move || {
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                update_github_device_flow_state(|flow| {
-                    let mut flow = flow?;
-                    flow.stage = "error".to_string();
-                    flow.error = Some(format!("GitHub device-flow polling setup failed: {error}"));
-                    Some(flow)
-                });
-                return;
-            }
-        };
-
-        let deadline = started_at + i64::try_from(expires_in_seconds).unwrap_or(900);
-        let mut interval = interval_seconds;
-        update_github_device_flow_state(|flow| {
-            let mut flow = flow?;
-            flow.stage = "polling".to_string();
-            Some(flow)
+        let outcome = wait_for_github_approval(&client_id, &device_code, deadline, interval).and_then(|access_token| {
+            let login = fetch_github_account_login(&access_token)?;
+            let connected_at = current_unix_seconds().to_string();
+            let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
+            persist_optional_setting(&db, GITHUB_ACCESS_TOKEN_SETTING, Some(&access_token))?;
+            persist_optional_setting(&db, GITHUB_ACCOUNT_LOGIN_SETTING, Some(&login))?;
+            persist_optional_setting(&db, GITHUB_CONNECTED_AT_SETTING, Some(&connected_at))?;
+            Ok(vec![("account_login", Some(login))])
         });
-
-        loop {
-            if current_unix_seconds() >= deadline {
-                update_github_device_flow_state(|flow| {
-                    let mut flow = flow?;
-                    flow.stage = "error".to_string();
-                    flow.error =
-                        Some("GitHub sign-in expired before it was completed.".to_string());
-                    Some(flow)
-                });
-                return;
-            }
-
-            std::thread::sleep(Duration::from_secs(interval));
-            let response = match client
-                .post("https://github.com/login/oauth/access_token")
-                .header(
-                    reqwest::header::USER_AGENT,
-                    crate::browser::USER_AGENT_BROWSER,
-                )
-                .header(reqwest::header::ACCEPT, "application/json")
-                .form(&[
-                    ("client_id", client_id_for_thread.as_str()),
-                    ("device_code", device_code.as_str()),
-                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ])
-                .send()
-            {
-                Ok(response) => response,
-                Err(error) => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(format!("GitHub sign-in polling failed: {error}"));
-                        Some(flow)
-                    });
-                    return;
-                }
-            };
-
-            let status = response.status();
-            let body = match response.text() {
-                Ok(body) => body,
-                Err(error) => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(format!(
-                            "Failed to read GitHub sign-in polling response: {error}"
-                        ));
-                        Some(flow)
-                    });
-                    return;
-                }
-            };
-            if !status.is_success() {
-                update_github_device_flow_state(|flow| {
-                    let mut flow = flow?;
-                    flow.stage = "error".to_string();
-                    flow.error = Some(format!(
-                        "GitHub sign-in polling failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    Some(flow)
-                });
-                return;
-            }
-
-            let value: serde_json::Value = match serde_json::from_str(&body) {
-                Ok(value) => value,
-                Err(error) => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(format!(
-                            "Failed to parse GitHub sign-in polling response: {error}"
-                        ));
-                        Some(flow)
-                    });
-                    return;
-                }
-            };
-
-            if let Some(access_token) =
-                trim_optional_nonempty_string(value["access_token"].as_str())
-            {
-                let account_login = match fetch_github_account_login(&access_token) {
-                    Ok(login) => Some(login),
-                    Err(error) => {
-                        update_github_device_flow_state(|flow| {
-                            let mut flow = flow?;
-                            flow.stage = "error".to_string();
-                            flow.error = Some(error);
-                            Some(flow)
-                        });
-                        return;
-                    }
-                };
-
-                let connected_at = current_unix_seconds();
-                let db = match db_arc.lock() {
-                    Ok(db) => db,
-                    Err(error) => {
-                        update_github_device_flow_state(|flow| {
-                            let mut flow = flow?;
-                            flow.stage = "error".to_string();
-                            flow.error = Some(format!("DB lock error: {error}"));
-                            Some(flow)
-                        });
-                        return;
-                    }
-                };
-                if let Err(error) =
-                    persist_optional_setting(&db, GITHUB_ACCESS_TOKEN_SETTING, Some(&access_token))
-                        .and_then(|_| {
-                            persist_optional_setting(
-                                &db,
-                                GITHUB_ACCOUNT_LOGIN_SETTING,
-                                account_login.as_deref(),
-                            )
-                        })
-                        .and_then(|_| {
-                            persist_optional_setting(
-                                &db,
-                                GITHUB_CONNECTED_AT_SETTING,
-                                Some(&connected_at.to_string()),
-                            )
-                        })
-                {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(error);
-                        Some(flow)
-                    });
-                    return;
-                }
-
-                update_github_device_flow_state(|flow| {
-                    let mut flow = flow?;
-                    flow.stage = "completed".to_string();
-                    flow.account_login = account_login;
-                    flow.error = None;
-                    Some(flow)
-                });
-                return;
-            }
-
-            let error_code =
-                trim_optional_nonempty_string(value["error"].as_str()).unwrap_or_default();
-            match error_code.as_str() {
-                "authorization_pending" => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "waiting-for-approval".to_string();
-                        Some(flow)
-                    });
-                }
-                "slow_down" => {
-                    interval = (interval + 5).min(15);
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "waiting-for-approval".to_string();
-                        Some(flow)
-                    });
-                }
-                "expired_token" => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some("GitHub sign-in expired. Start it again and finish the code entry more quickly.".to_string());
-                        Some(flow)
-                    });
-                    return;
-                }
-                "access_denied" => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some("GitHub sign-in was denied.".to_string());
-                        Some(flow)
-                    });
-                    return;
-                }
-                _ => {
-                    update_github_device_flow_state(|flow| {
-                        let mut flow = flow?;
-                        flow.stage = "error".to_string();
-                        flow.error = Some(if error_code.is_empty() {
-                            extract_google_api_error_summary(&body)
-                        } else {
-                            format!("GitHub sign-in failed: {error_code}")
-                        });
-                        Some(flow)
-                    });
-                    return;
-                }
-            }
-        }
+        oauth::finish(&oauth::GITHUB, outcome);
     });
+    Ok(started)
+}
 
-    Ok(GitHubDeviceFlowStartResult {
-        verification_uri,
-        user_code,
-        auth_url,
-        expires_in_seconds,
-        browser_opened,
-        browser_open_error,
-    })
+/// Asks GitHub every few seconds until the person has typed the code there.
+fn wait_for_github_approval(client_id: &str, device_code: &str, deadline: i64, mut interval: u64) -> Result<String, String> {
+    let client = crate::browser::make_http_client(12)
+        .map_err(|e| format!("GitHub device-flow polling setup failed: {e}"))?;
+    oauth::set_stage(&oauth::GITHUB, "polling");
+    loop {
+        if current_unix_seconds() >= deadline {
+            return Err("GitHub sign-in expired before it was completed.".to_string());
+        }
+        std::thread::sleep(Duration::from_secs(interval));
+        let request = client
+            .post("https://github.com/login/oauth/access_token")
+            .header(reqwest::header::ACCEPT, "application/json")
+            .form(&[
+                ("client_id", client_id),
+                ("device_code", device_code),
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ]);
+        let value = oauth::json_reply(request, "GitHub sign-in polling", "GitHub sign-in polling response")?;
+        if let Some(access_token) = oauth::text(&value["access_token"]) {
+            return Ok(access_token);
+        }
+        match oauth::text(&value["error"]).as_deref() {
+            Some("authorization_pending") => {}
+            Some("slow_down") => interval = (interval + 5).min(15),
+            Some("expired_token") => {
+                return Err("GitHub sign-in expired. Start it again and finish the code entry more quickly.".to_string())
+            }
+            Some("access_denied") => return Err("GitHub sign-in was denied.".to_string()),
+            Some(code) => return Err(format!("GitHub sign-in failed: {code}")),
+            None => return Err(extract_google_api_error_summary(&value.to_string())),
+        }
+        oauth::set_stage(&oauth::GITHUB, "waiting-for-approval");
+    }
 }
 
 fn notion_version_header_value() -> &'static str {
@@ -25273,631 +22412,135 @@ fn extract_notion_owner_display_name(value: &serde_json::Value) -> Option<String
 fn fetch_notion_bot_user_details(
     access_token: &str,
 ) -> Result<(Option<String>, Option<String>, Option<String>), String> {
-    let client = crate::browser::make_http_client(10)?;
-    let response = client
+    let request = crate::browser::make_http_client(10)?
         .get("https://api.notion.com/v1/users/me")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header("Notion-Version", notion_version_header_value())
-        .send()
-        .map_err(|e| format!("Notion user lookup failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Notion user response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Notion user lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Notion user response: {e}"))?;
-    let account_name = trim_optional_nonempty_string(value["name"].as_str())
-        .or_else(|| trim_optional_nonempty_string(value["person"]["email"].as_str()));
-    let workspace_name = trim_optional_nonempty_string(value["bot"]["workspace_name"].as_str());
-    let workspace_id = trim_optional_nonempty_string(value["bot"]["workspace_id"].as_str());
-    Ok((account_name, workspace_name, workspace_id))
+        .bearer_auth(access_token)
+        .header("Notion-Version", notion_version_header_value());
+    let value = oauth::json_reply(request, "Notion user lookup", "Notion user response")?;
+    let account_name = oauth::text(&value["name"]).or_else(|| oauth::text(&value["person"]["email"]));
+    Ok((account_name, oauth::text(&value["bot"]["workspace_name"]), oauth::text(&value["bot"]["workspace_id"])))
 }
 
-fn refresh_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_notion_credentials(db_arc)?;
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Notion client ID is not configured".to_string())?;
-    let client_secret = credentials
-        .client_secret
-        .ok_or_else(|| "Notion client secret is not configured".to_string())?;
-    let refresh_token = credentials
-        .refresh_token
-        .ok_or_else(|| "Notion refresh token is not configured".to_string())?;
-    let client = crate::browser::make_http_client(12)?;
-    let payload = serde_json::to_string(&serde_json::json!({
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token.as_str(),
-    }))
-    .map_err(|e| format!("Failed to build Notion token refresh request: {e}"))?;
-    let response = client
+fn notion_token_request(
+    client: &reqwest::blocking::Client,
+    client_id: &str,
+    client_secret: &str,
+    payload: serde_json::Value,
+) -> reqwest::blocking::RequestBuilder {
+    client
         .post("https://api.notion.com/v1/oauth/token")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .header("Notion-Version", notion_version_header_value())
-        .header(
-            reqwest::header::AUTHORIZATION,
-            notion_basic_auth_header(&client_id, &client_secret),
-        )
-        .body(payload)
-        .send()
-        .map_err(|e| format!("Notion token refresh failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Notion token refresh response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Notion token refresh failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Notion token refresh response: {e}"))?;
-    let access_token = trim_optional_nonempty_string(value["access_token"].as_str())
+        .header(reqwest::header::AUTHORIZATION, notion_basic_auth_header(client_id, client_secret))
+        .body(payload.to_string())
+}
+
+fn refresh_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
+    let credentials = from_saved(db_arc, load_notion_credentials_from_db)?;
+    let client_id = credentials.client_id.ok_or_else(|| "Notion client ID is not configured".to_string())?;
+    let client_secret = credentials.client_secret.ok_or_else(|| "Notion client secret is not configured".to_string())?;
+    let refresh_token = credentials.refresh_token.ok_or_else(|| "Notion refresh token is not configured".to_string())?;
+    let payload = serde_json::json!({"grant_type": "refresh_token", "refresh_token": refresh_token});
+    let request = notion_token_request(&crate::browser::make_http_client(12)?, &client_id, &client_secret, payload);
+    let value = oauth::json_reply(request, "Notion token refresh", "Notion token refresh response")?;
+    let access_token = oauth::text(&value["access_token"])
         .ok_or_else(|| "Notion token refresh did not return an access token".to_string())?;
-    let next_refresh_token = resolve_refresh_token(
-        Some(refresh_token),
-        trim_optional_nonempty_string(value["refresh_token"].as_str()),
-    );
-    let account_name =
-        extract_notion_owner_display_name(&value).or_else(|| credentials.account_name.clone());
-    let workspace_name = trim_optional_nonempty_string(value["workspace_name"].as_str())
-        .or_else(|| credentials.workspace_name.clone());
-    let workspace_id = trim_optional_nonempty_string(value["workspace_id"].as_str())
-        .or_else(|| credentials.workspace_id.clone());
-    let refreshed_at = current_unix_seconds();
+    let next_refresh_token = resolve_refresh_token(Some(refresh_token), oauth::text(&value["refresh_token"]));
+    let account_name = extract_notion_owner_display_name(&value).or(credentials.account_name);
+    let workspace_name = oauth::text(&value["workspace_name"]).or(credentials.workspace_name);
+    let workspace_id = oauth::text(&value["workspace_id"]).or(credentials.workspace_id);
+    let refreshed_at = current_unix_seconds().to_string();
     let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
     persist_optional_setting(&db, NOTION_ACCESS_TOKEN_SETTING, Some(&access_token))?;
-    persist_optional_setting(
-        &db,
-        NOTION_REFRESH_TOKEN_SETTING,
-        next_refresh_token.as_deref(),
-    )?;
+    persist_optional_setting(&db, NOTION_REFRESH_TOKEN_SETTING, next_refresh_token.as_deref())?;
     persist_optional_setting(&db, NOTION_ACCOUNT_NAME_SETTING, account_name.as_deref())?;
-    persist_optional_setting(
-        &db,
-        NOTION_WORKSPACE_NAME_SETTING,
-        workspace_name.as_deref(),
-    )?;
+    persist_optional_setting(&db, NOTION_WORKSPACE_NAME_SETTING, workspace_name.as_deref())?;
     persist_optional_setting(&db, NOTION_WORKSPACE_ID_SETTING, workspace_id.as_deref())?;
-    persist_optional_setting(
-        &db,
-        NOTION_LAST_TOKEN_REFRESHED_AT_SETTING,
-        Some(&refreshed_at.to_string()),
-    )?;
+    persist_optional_setting(&db, NOTION_LAST_TOKEN_REFRESHED_AT_SETTING, Some(&refreshed_at))?;
     if load_i64_setting(&db, NOTION_CONNECTED_AT_SETTING).is_none() {
-        persist_optional_setting(
-            &db,
-            NOTION_CONNECTED_AT_SETTING,
-            Some(&refreshed_at.to_string()),
-        )?;
+        persist_optional_setting(&db, NOTION_CONNECTED_AT_SETTING, Some(&refreshed_at))?;
     }
     Ok(access_token)
 }
 
 fn ensure_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_notion_credentials(db_arc)?;
-    if let Some(access_token) = credentials.access_token {
-        return Ok(access_token);
-    }
-    if credentials.refresh_token.is_some() {
-        return refresh_notion_access_token(db_arc);
-    }
-    Err("Notion is not connected yet. Connect it in Settings > Admin first.".to_string())
+    let saved = from_saved(db_arc, load_notion_credentials_from_db)?;
+    oauth::token_or_refresh(
+        saved.access_token,
+        saved.refresh_token.is_some(),
+        || refresh_notion_access_token(db_arc),
+        "Notion is not connected yet. Connect it in Settings > Admin first.",
+    )
 }
 
-fn begin_notion_oauth_connect_internal(
-    db_arc: &Arc<Mutex<db::Db>>,
-    app: &AppHandle,
-) -> Result<NotionOAuthStartResult, String> {
-    let credentials = load_notion_credentials(db_arc)?;
+fn begin_notion_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
+    let credentials = from_saved(db_arc, load_notion_credentials_from_db)?;
     let client_id = credentials
         .client_id
         .ok_or_else(|| "Notion is not configured for this build yet. Add the Notion OAuth app client ID in Settings > Admin first.".to_string())?;
     let client_secret = credentials
         .client_secret
         .ok_or_else(|| "Notion is not configured for this build yet. Add the Notion OAuth app client secret in Settings > Admin first.".to_string())?;
-    let existing_refresh_token = credentials.refresh_token.clone();
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| format!("Failed to start OAuth callback listener: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Failed to read OAuth callback listener address: {e}"))?
-        .port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/oauth2callback");
-    let state = generate_oauth_pkce_verifier("no");
-
-    let mut auth_url = reqwest::Url::parse("https://api.notion.com/v1/oauth/authorize")
-        .map_err(|e| format!("Failed to build Notion auth URL: {e}"))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("owner", "user")
-        .append_pair("state", &state);
-    let auth_url_string = auth_url.to_string();
-    let started_at = current_unix_seconds();
-    let redirect_uri_for_thread = redirect_uri.clone();
-    let browser_open_error = open_url_in_system_browser(&auth_url_string).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_notion_oauth_flow_state(|_| {
-        Some(NotionOAuthFlowState {
-            stage: "waiting-for-browser".to_string(),
-            auth_url: auth_url_string.clone(),
-            redirect_uri: redirect_uri.clone(),
-            started_at,
-            account_name: None,
-            workspace_name: None,
-            error: None,
-        })
-    });
-
-    let db_arc_thread = db_arc.clone();
-    let app_for_thread = app.clone();
-    std::thread::spawn(move || {
-        struct AppFocusGuard {
-            app: AppHandle,
+    let saved_refresh_token = credentials.refresh_token;
+    let state = oauth::random_verifier("no");
+    let sign_in = oauth::BrowserSignIn {
+        account: &oauth::NOTION,
+        company: "Notion",
+        connects: "workspace",
+        callback: "OAuth callback",
+        redirect_host: "127.0.0.1",
+        redirect_port: 0,
+        authorize_url: "https://api.notion.com/v1/oauth/authorize".to_string(),
+        client_id: client_id.clone(),
+        params: vec![("owner", "user".to_string()), ("state", state.clone())],
+        state,
+        save: persist_optional_setting,
+    };
+    let token_request = move |client: &reqwest::blocking::Client, code: &str, redirect_uri: &str| {
+        let payload = serde_json::json!({"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri});
+        notion_token_request(client, &client_id, &client_secret, payload)
+    };
+    begin_browser_sign_in(db_arc, app, sign_in, token_request, move |tokens, access_token| {
+        let (account_name, workspace_name, workspace_id) = fetch_notion_bot_user_details(&access_token).unwrap_or_default();
+        let account_name = account_name.or_else(|| extract_notion_owner_display_name(tokens));
+        let workspace_name = workspace_name.or_else(|| oauth::text(&tokens["workspace_name"]));
+        let workspace_id = workspace_id.or_else(|| oauth::text(&tokens["workspace_id"]));
+        let connected_at = Some(current_unix_seconds().to_string());
+        oauth::SignedIn {
+            connected_to: workspace_name.as_ref().map_or("Notion".to_string(), |name| format!("the Notion workspace {name}")),
+            shown: vec![("account_name", account_name.clone()), ("workspace_name", workspace_name.clone())],
+            settings: vec![
+                (NOTION_ACCESS_TOKEN_SETTING, Some(access_token)),
+                (NOTION_REFRESH_TOKEN_SETTING, resolve_refresh_token(saved_refresh_token, oauth::text(&tokens["refresh_token"]))),
+                (NOTION_WORKSPACE_NAME_SETTING, workspace_name),
+                (NOTION_WORKSPACE_ID_SETTING, workspace_id),
+                (NOTION_ACCOUNT_NAME_SETTING, account_name),
+                (NOTION_CONNECTED_AT_SETTING, connected_at.clone()),
+                (NOTION_LAST_TOKEN_REFRESHED_AT_SETTING, connected_at),
+            ],
         }
-
-        impl Drop for AppFocusGuard {
-            fn drop(&mut self) {
-                focus_primary_app_window(&self.app);
-            }
-        }
-
-        let _focus_guard = AppFocusGuard {
-            app: app_for_thread.clone(),
-        };
-
-        update_notion_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "pending".to_string();
-                current
-            })
-        });
-
-        let (mut stream, _) = match listener.accept() {
-            Ok(parts) => parts,
-            Err(error) => {
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("OAuth callback listener failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let mut buffer = [0u8; 4096];
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(error) => {
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Failed to read OAuth callback: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-        let request_line = request.lines().next().unwrap_or("");
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-        let callback_url = match reqwest::Url::parse(&format!("http://127.0.0.1{path}")) {
-            Ok(url) => url,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not parse the Notion sign-in callback.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse OAuth callback URL: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let query_pairs = callback_url
-            .query_pairs()
-            .into_owned()
-            .collect::<HashMap<_, _>>();
-        if let Some(error) = query_pairs.get("error") {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "Notion returned an authorization error. GreenCube did not connect the workspace.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!("Notion authorization error: {error}"));
-                    current
-                })
-            });
-            return;
-        }
-
-        if query_pairs.get("state").map(String::as_str) != Some(state.as_str()) {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "GreenCube rejected the callback because the OAuth state did not match.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some("Notion OAuth state mismatch".to_string());
-                    current
-                })
-            });
-            return;
-        }
-
-        let Some(code) = query_pairs.get("code").cloned() else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "Notion did not return an authorization code to GreenCube.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Notion OAuth callback did not include a code".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not create the HTTP client needed to finish sign-in.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(error);
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let payload = match serde_json::to_string(&serde_json::json!({
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri_for_thread,
-        })) {
-            Ok(payload) => payload,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not build the Notion token request.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to build Notion token request: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let response = match client
-            .post("https://api.notion.com/v1/oauth/token")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .header("Notion-Version", notion_version_header_value())
-            .header(
-                reqwest::header::AUTHORIZATION,
-                notion_basic_auth_header(&client_id, &client_secret),
-            )
-            .body(payload)
-            .send()
-        {
-            Ok(response) => response,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not exchange the Notion authorization code for tokens.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Notion token exchange failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let status = response.status();
-        let body = match response.text() {
-            Ok(body) => body,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not read the Notion token response.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to read Notion token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        if !status.is_success() {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "Notion rejected the token exchange. GreenCube did not save any credentials.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!(
-                        "Notion token exchange failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    current
-                })
-            });
-            return;
-        }
-
-        let value: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube could not parse the Notion token response.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse Notion token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let access_token = trim_optional_nonempty_string(value["access_token"].as_str());
-        let refresh_token = resolve_refresh_token(
-            existing_refresh_token.clone(),
-            trim_optional_nonempty_string(value["refresh_token"].as_str()),
-        );
-        let workspace_name = trim_optional_nonempty_string(value["workspace_name"].as_str());
-        let workspace_id = trim_optional_nonempty_string(value["workspace_id"].as_str());
-        let account_name = extract_notion_owner_display_name(&value);
-
-        let Some(access_token) = access_token else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "Notion did not return an access token to GreenCube.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Notion token response did not include an access token".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let (account_name, workspace_name, workspace_id) =
-            match fetch_notion_bot_user_details(&access_token) {
-                Ok((fetched_account_name, fetched_workspace_name, fetched_workspace_id)) => (
-                    fetched_account_name.or(account_name),
-                    fetched_workspace_name.or(workspace_name),
-                    fetched_workspace_id.or(workspace_id),
-                ),
-                Err(_) => (account_name, workspace_name, workspace_id),
-            };
-
-        let connected_at = current_unix_seconds();
-        let db = match db_arc_thread.lock() {
-            Ok(db) => db,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Notion",
-                    false,
-                    "GreenCube connected to Notion but could not save the credentials locally.",
-                );
-                update_notion_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("DB lock error: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        if let Err(error) =
-            persist_optional_setting(&db, NOTION_ACCESS_TOKEN_SETTING, Some(&access_token))
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_REFRESH_TOKEN_SETTING,
-                        refresh_token.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_WORKSPACE_NAME_SETTING,
-                        workspace_name.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_WORKSPACE_ID_SETTING,
-                        workspace_id.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_ACCOUNT_NAME_SETTING,
-                        account_name.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_CONNECTED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        NOTION_LAST_TOKEN_REFRESHED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-        {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Notion",
-                false,
-                "GreenCube finished Notion sign-in but failed while storing the credentials.",
-            );
-            update_notion_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(error);
-                    current
-                })
-            });
-            return;
-        }
-
-        let success_detail = if let Some(workspace_name) = workspace_name.as_deref() {
-            format!("GreenCube connected successfully to the Notion workspace {workspace_name}.")
-        } else {
-            "GreenCube connected successfully to Notion.".to_string()
-        };
-        write_provider_oauth_browser_response(&mut stream, "Notion", true, &success_detail);
-        update_notion_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "completed".to_string();
-                current.account_name = account_name.clone();
-                current.workspace_name = workspace_name.clone();
-                current.error = None;
-                current
-            })
-        });
-    });
-
-    Ok(NotionOAuthStartResult {
-        auth_url: auth_url_string,
-        redirect_uri,
-        expires_in_seconds: 300,
-        browser_opened,
-        browser_open_error,
     })
 }
 
-fn notion_request_with_possible_refresh(
+/// `request` gets the address, the saved token and "application/json" as what it accepts.
+fn notion_reply(
     db_arc: &Arc<Mutex<db::Db>>,
-    build_request: impl Fn(
-        &reqwest::blocking::Client,
-        &str,
-    ) -> Result<reqwest::blocking::RequestBuilder, String>,
-) -> Result<reqwest::blocking::Response, String> {
+    url: &str,
+    action: &str,
+    reply: &str,
+    request: impl Fn(reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder,
+) -> Result<serde_json::Value, String> {
     let client = crate::browser::make_http_client(12)?;
-    let access_token = ensure_notion_access_token(db_arc)?;
-    let first = build_request(&client, &access_token)?
-        .send()
-        .map_err(|e| format!("Notion request failed: {e}"))?;
-    if first.status() != reqwest::StatusCode::UNAUTHORIZED {
-        return Ok(first);
-    }
-
-    let refreshed_token = refresh_notion_access_token(db_arc)?;
-    build_request(&client, &refreshed_token)?
-        .send()
-        .map_err(|e| format!("Notion request failed after token refresh: {e}"))
+    let token = ensure_notion_access_token(db_arc)?;
+    let response = oauth::send_refreshing("Notion", &token, || refresh_notion_access_token(db_arc), |token| {
+        request(client.post(url).bearer_auth(token).header(reqwest::header::ACCEPT, "application/json"))
+    })?;
+    Ok(oauth::json_of(response, action, reply)?)
 }
 
 fn notion_page_title_from_value(value: &serde_json::Value) -> Option<String> {
-    if let Some(title) = trim_optional_nonempty_string(value["title"].as_str()) {
+    if let Some(title) = oauth::text(&value["title"]) {
         return Some(title);
     }
     let properties = value["properties"].as_object()?;
@@ -25934,47 +22577,24 @@ fn search_notion_pages_internal(
         }
     }))
     .map_err(|e| format!("Failed to build Notion search request: {e}"))?;
-    let response = notion_request_with_possible_refresh(db_arc, |client, access_token| {
-        Ok(client
-            .post("https://api.notion.com/v1/search")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
+    let url = "https://api.notion.com/v1/search";
+    let value = notion_reply(db_arc, url, "Notion search", "Notion search response", |request| {
+        request
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header("Notion-Version", notion_version_header_value())
-            .body(payload.clone()))
+            .body(payload.clone())
     })?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Notion search response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Notion search failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Notion search response: {e}"))?;
     let mut results = Vec::new();
     for item in value["results"].as_array().into_iter().flatten() {
-        let Some(id) = trim_optional_nonempty_string(item["id"].as_str()) else {
+        let Some(id) = oauth::text(&item["id"]) else {
             continue;
         };
         let title =
             notion_page_title_from_value(item).unwrap_or_else(|| "Untitled page".to_string());
-        let url = trim_optional_nonempty_string(item["url"].as_str())
+        let url = oauth::text(&item["url"])
             .unwrap_or_else(|| format!("https://www.notion.so/{}", id.replace('-', "")));
-        let object_type = trim_optional_nonempty_string(item["object"].as_str())
-            .unwrap_or_else(|| "page".to_string());
-        let last_edited_time = trim_optional_nonempty_string(item["last_edited_time"].as_str());
+        let object_type = oauth::text(&item["object"]).unwrap_or_else(|| "page".to_string());
+        let last_edited_time = oauth::text(&item["last_edited_time"]);
         results.push(NotionPageSearchItem {
             id,
             title,
@@ -26016,38 +22636,16 @@ fn create_notion_page_internal(
         "markdown": markdown,
     }))
     .map_err(|e| format!("Failed to build Notion page creation request: {e}"))?;
-    let response = notion_request_with_possible_refresh(db_arc, |client, access_token| {
-        Ok(client
-            .post("https://api.notion.com/v1/pages")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
+    let url = "https://api.notion.com/v1/pages";
+    let value = notion_reply(db_arc, url, "Notion page creation", "Notion page creation response", |request| {
+        request
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header("Notion-Version", notion_version_header_value())
-            .body(payload.clone()))
+            .body(payload.clone())
     })?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Notion page creation response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Notion page creation failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Notion page creation response: {e}"))?;
-    let id = trim_optional_nonempty_string(value["id"].as_str())
+    let id = oauth::text(&value["id"])
         .ok_or_else(|| "Notion page creation returned no page ID".to_string())?;
-    let url = trim_optional_nonempty_string(value["url"].as_str())
+    let url = oauth::text(&value["url"])
         .unwrap_or_else(|| format!("https://www.notion.so/{}", id.replace('-', "")));
     let result_title = notion_page_title_from_value(&value).unwrap_or_else(|| title.to_string());
     Ok(NotionPageCreateResult {
@@ -26057,592 +22655,143 @@ fn create_notion_page_internal(
     })
 }
 
-fn fetch_dropbox_account_details(
-    access_token: &str,
-) -> Result<(Option<String>, Option<String>), String> {
-    let client = crate::browser::make_http_client(10)?;
-    let response = client
+fn fetch_dropbox_account_details(access_token: &str) -> Result<(Option<String>, Option<String>), String> {
+    let request = crate::browser::make_http_client(10)?
         .post("https://api.dropboxapi.com/2/users/get_current_account")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body("null")
-        .send()
-        .map_err(|e| format!("Dropbox account lookup failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Dropbox account response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Dropbox account lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Dropbox account response: {e}"))?;
-    let account_email = trim_optional_nonempty_string(value["email"].as_str());
-    let account_name = trim_optional_nonempty_string(value["name"]["display_name"].as_str())
-        .or_else(|| trim_optional_nonempty_string(value["name"]["familiar_name"].as_str()));
-    Ok((account_email, account_name))
+        .body("null");
+    let value = oauth::json_reply(request, "Dropbox account lookup", "Dropbox account response")?;
+    let account_name = oauth::text(&value["name"]["display_name"]).or_else(|| oauth::text(&value["name"]["familiar_name"]));
+    Ok((oauth::text(&value["email"]), account_name))
+}
+
+fn dropbox_token_request(
+    client: &reqwest::blocking::Client,
+    client_id: &str,
+    client_secret: &str,
+    grant: &[(&str, &str)],
+) -> reqwest::blocking::RequestBuilder {
+    let app = [("client_id", client_id), ("client_secret", client_secret)];
+    client
+        .post("https://api.dropboxapi.com/oauth2/token")
+        .header(reqwest::header::ACCEPT, "application/json")
+        .form(&[grant, &app].concat())
 }
 
 fn refresh_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_dropbox_credentials(db_arc)?;
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Dropbox client ID is not configured".to_string())?;
-    let client_secret = credentials
-        .client_secret
-        .ok_or_else(|| "Dropbox client secret is not configured".to_string())?;
-    let refresh_token = credentials
-        .refresh_token
-        .ok_or_else(|| "Dropbox refresh token is not configured".to_string())?;
-    let client = crate::browser::make_http_client(12)?;
-    let response = client
-        .post("https://api.dropboxapi.com/oauth2/token")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token.as_str()),
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-        ])
-        .send()
-        .map_err(|e| format!("Dropbox token refresh failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Dropbox token refresh response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Dropbox token refresh failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Dropbox token refresh response: {e}"))?;
-    let access_token = trim_optional_nonempty_string(value["access_token"].as_str())
+    let credentials = from_saved(db_arc, load_dropbox_credentials_from_db)?;
+    let client_id = credentials.client_id.ok_or_else(|| "Dropbox client ID is not configured".to_string())?;
+    let client_secret = credentials.client_secret.ok_or_else(|| "Dropbox client secret is not configured".to_string())?;
+    let refresh_token = credentials.refresh_token.ok_or_else(|| "Dropbox refresh token is not configured".to_string())?;
+    let grant = [("grant_type", "refresh_token"), ("refresh_token", refresh_token.as_str())];
+    let request = dropbox_token_request(&crate::browser::make_http_client(12)?, &client_id, &client_secret, &grant);
+    let value = oauth::json_reply(request, "Dropbox token refresh", "Dropbox token refresh response")?;
+    let access_token = oauth::text(&value["access_token"])
         .ok_or_else(|| "Dropbox token refresh did not return an access token".to_string())?;
-    let next_refresh_token = resolve_refresh_token(
-        Some(refresh_token),
-        trim_optional_nonempty_string(value["refresh_token"].as_str()),
-    );
-    let (account_email, account_name) = fetch_dropbox_account_details(&access_token).unwrap_or((
-        credentials.account_email.clone(),
-        credentials.account_name.clone(),
-    ));
-    let refreshed_at = current_unix_seconds();
+    let next_refresh_token = resolve_refresh_token(Some(refresh_token), oauth::text(&value["refresh_token"]));
+    let (account_email, account_name) =
+        fetch_dropbox_account_details(&access_token).unwrap_or((credentials.account_email, credentials.account_name));
+    let refreshed_at = current_unix_seconds().to_string();
     let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
     persist_optional_setting(&db, DROPBOX_ACCESS_TOKEN_SETTING, Some(&access_token))?;
-    persist_optional_setting(
-        &db,
-        DROPBOX_REFRESH_TOKEN_SETTING,
-        next_refresh_token.as_deref(),
-    )?;
+    persist_optional_setting(&db, DROPBOX_REFRESH_TOKEN_SETTING, next_refresh_token.as_deref())?;
     persist_optional_setting(&db, DROPBOX_ACCOUNT_EMAIL_SETTING, account_email.as_deref())?;
     persist_optional_setting(&db, DROPBOX_ACCOUNT_NAME_SETTING, account_name.as_deref())?;
-    persist_optional_setting(
-        &db,
-        DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING,
-        Some(&refreshed_at.to_string()),
-    )?;
+    persist_optional_setting(&db, DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING, Some(&refreshed_at))?;
     if load_i64_setting(&db, DROPBOX_CONNECTED_AT_SETTING).is_none() {
-        persist_optional_setting(
-            &db,
-            DROPBOX_CONNECTED_AT_SETTING,
-            Some(&refreshed_at.to_string()),
-        )?;
+        persist_optional_setting(&db, DROPBOX_CONNECTED_AT_SETTING, Some(&refreshed_at))?;
     }
     Ok(access_token)
 }
 
 fn ensure_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_dropbox_credentials(db_arc)?;
-    if let Some(access_token) = credentials.access_token {
-        return Ok(access_token);
-    }
-    if credentials.refresh_token.is_some() {
-        return refresh_dropbox_access_token(db_arc);
-    }
-    Err("Dropbox is not connected yet. Connect it in Settings > Admin first.".to_string())
+    let saved = from_saved(db_arc, load_dropbox_credentials_from_db)?;
+    oauth::token_or_refresh(
+        saved.access_token,
+        saved.refresh_token.is_some(),
+        || refresh_dropbox_access_token(db_arc),
+        "Dropbox is not connected yet. Connect it in Settings > Admin first.",
+    )
 }
 
-fn begin_dropbox_oauth_connect_internal(
-    db_arc: &Arc<Mutex<db::Db>>,
-    app: &AppHandle,
-) -> Result<DropboxOAuthStartResult, String> {
-    let credentials = load_dropbox_credentials(db_arc)?;
+fn begin_dropbox_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
+    let credentials = from_saved(db_arc, load_dropbox_credentials_from_db)?;
     let client_id = credentials
         .client_id
         .ok_or_else(|| "Dropbox is not configured for this build yet. Add the Dropbox OAuth app client ID in Settings > Admin first.".to_string())?;
     let client_secret = credentials
         .client_secret
         .ok_or_else(|| "Dropbox is not configured for this build yet. Add the Dropbox OAuth app client secret in Settings > Admin first.".to_string())?;
-    let existing_refresh_token = credentials.refresh_token.clone();
-    let redirect_port = 53682;
-    let redirect_uri = format!("http://127.0.0.1:{redirect_port}/oauth2callback");
-    let listener = TcpListener::bind(("127.0.0.1", redirect_port))
-        .map_err(|e| format!("Failed to start OAuth callback listener: {e}"))?;
-    let state = generate_oauth_pkce_verifier("no");
-
-    let mut auth_url = reqwest::Url::parse("https://www.dropbox.com/oauth2/authorize")
-        .map_err(|e| format!("Failed to build Dropbox auth URL: {e}"))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("token_access_type", "offline")
-        .append_pair("state", &state);
-    let auth_url_string = auth_url.to_string();
-    let started_at = current_unix_seconds();
-    let redirect_uri_for_thread = redirect_uri.clone();
-    let browser_open_error = open_url_in_system_browser(&auth_url_string).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_dropbox_oauth_flow_state(|_| {
-        Some(DropboxOAuthFlowState {
-            stage: "waiting-for-browser".to_string(),
-            auth_url: auth_url_string.clone(),
-            redirect_uri: redirect_uri.clone(),
-            started_at,
-            account_email: None,
-            account_name: None,
-            error: None,
-        })
-    });
-
-    let db_arc_thread = db_arc.clone();
-    let app_for_thread = app.clone();
-    std::thread::spawn(move || {
-        struct AppFocusGuard {
-            app: AppHandle,
+    let saved_refresh_token = credentials.refresh_token;
+    let state = oauth::random_verifier("no");
+    let sign_in = oauth::BrowserSignIn {
+        account: &oauth::DROPBOX,
+        company: "Dropbox",
+        connects: "account",
+        callback: "OAuth callback",
+        redirect_host: "127.0.0.1",
+        redirect_port: 53682,
+        authorize_url: "https://www.dropbox.com/oauth2/authorize".to_string(),
+        client_id: client_id.clone(),
+        params: vec![("token_access_type", "offline".to_string()), ("state", state.clone())],
+        state,
+        save: persist_optional_setting,
+    };
+    let token_request = move |client: &reqwest::blocking::Client, code: &str, redirect_uri: &str| {
+        let grant = [("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect_uri)];
+        dropbox_token_request(client, &client_id, &client_secret, &grant)
+    };
+    begin_browser_sign_in(db_arc, app, sign_in, token_request, move |tokens, access_token| {
+        let (account_email, account_name) = fetch_dropbox_account_details(&access_token).unwrap_or_default();
+        let connected_at = Some(current_unix_seconds().to_string());
+        oauth::SignedIn {
+            connected_to: account_name.as_ref().map_or("Dropbox".to_string(), |name| format!("Dropbox for {name}")),
+            shown: vec![("account_email", account_email.clone()), ("account_name", account_name.clone())],
+            settings: vec![
+                (DROPBOX_ACCESS_TOKEN_SETTING, Some(access_token)),
+                (DROPBOX_REFRESH_TOKEN_SETTING, resolve_refresh_token(saved_refresh_token, oauth::text(&tokens["refresh_token"]))),
+                (DROPBOX_ACCOUNT_EMAIL_SETTING, account_email),
+                (DROPBOX_ACCOUNT_NAME_SETTING, account_name),
+                (DROPBOX_CONNECTED_AT_SETTING, connected_at.clone()),
+                (DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING, connected_at),
+            ],
         }
-
-        impl Drop for AppFocusGuard {
-            fn drop(&mut self) {
-                focus_primary_app_window(&self.app);
-            }
-        }
-
-        let _focus_guard = AppFocusGuard {
-            app: app_for_thread.clone(),
-        };
-
-        update_dropbox_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "pending".to_string();
-                current
-            })
-        });
-
-        let (mut stream, _) = match listener.accept() {
-            Ok(parts) => parts,
-            Err(error) => {
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("OAuth callback listener failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let mut buffer = [0u8; 4096];
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(error) => {
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Failed to read OAuth callback: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-        let request_line = request.lines().next().unwrap_or("");
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-        let callback_url = match reqwest::Url::parse(&format!("http://127.0.0.1{path}")) {
-            Ok(url) => url,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not parse the Dropbox sign-in callback.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse OAuth callback URL: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let query_pairs = callback_url
-            .query_pairs()
-            .into_owned()
-            .collect::<HashMap<_, _>>();
-        if let Some(error) = query_pairs.get("error") {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "Dropbox returned an authorization error. GreenCube did not connect the account.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!("Dropbox authorization error: {error}"));
-                    current
-                })
-            });
-            return;
-        }
-
-        if query_pairs.get("state").map(String::as_str) != Some(state.as_str()) {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "GreenCube rejected the callback because the OAuth state did not match.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some("Dropbox OAuth state mismatch".to_string());
-                    current
-                })
-            });
-            return;
-        }
-
-        let Some(code) = query_pairs.get("code").cloned() else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "Dropbox did not return an authorization code to GreenCube.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Dropbox OAuth callback did not include a code".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not create the HTTP client needed to finish sign-in.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(error);
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let response = match client
-            .post("https://api.dropboxapi.com/oauth2/token")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("code", code.as_str()),
-                ("redirect_uri", redirect_uri_for_thread.as_str()),
-                ("client_id", client_id.as_str()),
-                ("client_secret", client_secret.as_str()),
-            ])
-            .send()
-        {
-            Ok(response) => response,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not exchange the Dropbox authorization code for tokens.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Dropbox token exchange failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let status = response.status();
-        let body = match response.text() {
-            Ok(body) => body,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not read the Dropbox token response.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to read Dropbox token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        if !status.is_success() {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "Dropbox rejected the token exchange. GreenCube did not save any credentials.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!(
-                        "Dropbox token exchange failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    current
-                })
-            });
-            return;
-        }
-
-        let value: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube could not parse the Dropbox token response.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse Dropbox token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let access_token = trim_optional_nonempty_string(value["access_token"].as_str());
-        let refresh_token = resolve_refresh_token(
-            existing_refresh_token.clone(),
-            trim_optional_nonempty_string(value["refresh_token"].as_str()),
-        );
-
-        let Some(access_token) = access_token else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "Dropbox did not return an access token to GreenCube.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Dropbox token response did not include an access token".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let (account_email, account_name) = match fetch_dropbox_account_details(&access_token) {
-            Ok(details) => details,
-            Err(_) => (None, None),
-        };
-        let connected_at = current_unix_seconds();
-        let db = match db_arc_thread.lock() {
-            Ok(db) => db,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Dropbox",
-                    false,
-                    "GreenCube connected to Dropbox but could not save the credentials locally.",
-                );
-                update_dropbox_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("DB lock error: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        if let Err(error) =
-            persist_optional_setting(&db, DROPBOX_ACCESS_TOKEN_SETTING, Some(&access_token))
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_REFRESH_TOKEN_SETTING,
-                        refresh_token.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_ACCOUNT_EMAIL_SETTING,
-                        account_email.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_ACCOUNT_NAME_SETTING,
-                        account_name.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_CONNECTED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        DROPBOX_LAST_TOKEN_REFRESHED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-        {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Dropbox",
-                false,
-                "GreenCube finished Dropbox sign-in but failed while storing the credentials.",
-            );
-            update_dropbox_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(error);
-                    current
-                })
-            });
-            return;
-        }
-
-        let success_detail = if let Some(account_name) = account_name.as_deref() {
-            format!("GreenCube connected successfully to Dropbox for {account_name}.")
-        } else {
-            "GreenCube connected successfully to Dropbox.".to_string()
-        };
-        write_provider_oauth_browser_response(&mut stream, "Dropbox", true, &success_detail);
-        update_dropbox_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "completed".to_string();
-                current.account_email = account_email.clone();
-                current.account_name = account_name.clone();
-                current.error = None;
-                current
-            })
-        });
-    });
-
-    Ok(DropboxOAuthStartResult {
-        auth_url: auth_url_string,
-        redirect_uri,
-        expires_in_seconds: 300,
-        browser_opened,
-        browser_open_error,
     })
 }
 
-fn dropbox_request_with_possible_refresh(
+/// `request` gets the address, the saved token and "application/json" as what it accepts.
+fn dropbox_reply(
     db_arc: &Arc<Mutex<db::Db>>,
-    build_request: impl Fn(
-        &reqwest::blocking::Client,
-        &str,
-    ) -> Result<reqwest::blocking::RequestBuilder, String>,
-) -> Result<reqwest::blocking::Response, String> {
+    url: &str,
+    action: &str,
+    reply: &str,
+    request: impl Fn(reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder,
+) -> Result<serde_json::Value, String> {
     let client = crate::browser::make_http_client(12)?;
-    let access_token = ensure_dropbox_access_token(db_arc)?;
-    let first = build_request(&client, &access_token)?
-        .send()
-        .map_err(|e| format!("Dropbox request failed: {e}"))?;
-    if first.status() != reqwest::StatusCode::UNAUTHORIZED {
-        return Ok(first);
-    }
-
-    let refreshed_token = refresh_dropbox_access_token(db_arc)?;
-    build_request(&client, &refreshed_token)?
-        .send()
-        .map_err(|e| format!("Dropbox request failed after token refresh: {e}"))
+    let token = ensure_dropbox_access_token(db_arc)?;
+    let response = oauth::send_refreshing("Dropbox", &token, || refresh_dropbox_access_token(db_arc), |token| {
+        request(client.post(url).bearer_auth(token).header(reqwest::header::ACCEPT, "application/json"))
+    })?;
+    Ok(oauth::json_of(response, action, reply)?)
 }
 
 fn parse_dropbox_file_item(item: &serde_json::Value) -> Option<DropboxFileItem> {
-    let kind = trim_optional_nonempty_string(item[".tag"].as_str())?;
-    let id = trim_optional_nonempty_string(item["id"].as_str())
+    let kind = oauth::text(&item[".tag"])?;
+    let id = oauth::text(&item["id"])
         .unwrap_or_else(|| item["path_display"].as_str().unwrap_or("").to_string());
     if id.trim().is_empty() {
         return None;
     }
-    let name = trim_optional_nonempty_string(item["name"].as_str())
-        .unwrap_or_else(|| "Unnamed item".to_string());
+    let name = oauth::text(&item["name"]).unwrap_or_else(|| "Unnamed item".to_string());
     Some(DropboxFileItem {
         id,
         name,
-        path_display: trim_optional_nonempty_string(item["path_display"].as_str()),
+        path_display: oauth::text(&item["path_display"]),
         kind,
         size_bytes: item["size"].as_u64(),
-        client_modified: trim_optional_nonempty_string(item["client_modified"].as_str()),
+        client_modified: oauth::text(&item["client_modified"]),
     })
 }
 
@@ -26658,34 +22807,12 @@ fn list_dropbox_files_internal(
         "limit": 50,
     }))
     .map_err(|e| format!("Failed to build Dropbox list request: {e}"))?;
-    let response = dropbox_request_with_possible_refresh(db_arc, |client, access_token| {
-        Ok(client
-            .post("https://api.dropboxapi.com/2/files/list_folder")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
+    let url = "https://api.dropboxapi.com/2/files/list_folder";
+    let value = dropbox_reply(db_arc, url, "Dropbox file listing", "Dropbox file list response", |request| {
+        request
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(payload.clone()))
+            .body(payload.clone())
     })?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Dropbox file list response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Dropbox file listing failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Dropbox file list response: {e}"))?;
     let query_lower = query
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -26778,43 +22905,19 @@ fn upload_dropbox_text_file_internal(
     })
     .to_string();
     let bytes = content.as_bytes().to_vec();
-    let response = dropbox_request_with_possible_refresh(db_arc, |client, access_token| {
-        Ok(client
-            .post("https://content.dropboxapi.com/2/files/upload")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
+    let url = "https://content.dropboxapi.com/2/files/upload";
+    let value = dropbox_reply(db_arc, url, "Dropbox upload", "Dropbox upload response", |request| {
+        request
             .header("Dropbox-API-Arg", api_arg.clone())
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .body(bytes.clone()))
+            .body(bytes.clone())
     })?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Dropbox upload response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Dropbox upload failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Dropbox upload response: {e}"))?;
-    let id = trim_optional_nonempty_string(value["id"].as_str())
-        .ok_or_else(|| "Dropbox upload returned no file ID".to_string())?;
-    let name =
-        trim_optional_nonempty_string(value["name"].as_str()).unwrap_or_else(|| title.to_string());
+    let id = oauth::text(&value["id"]).ok_or_else(|| "Dropbox upload returned no file ID".to_string())?;
+    let name = oauth::text(&value["name"]).unwrap_or_else(|| title.to_string());
     Ok(DropboxTextUploadResult {
         id,
         name,
-        path_display: trim_optional_nonempty_string(value["path_display"].as_str()),
+        path_display: oauth::text(&value["path_display"]),
     })
 }
 
@@ -26828,44 +22931,24 @@ fn list_github_repositories_internal(
         .append_pair("sort", "updated")
         .append_pair("per_page", "100")
         .append_pair("affiliation", "owner,collaborator,organization_member");
-    let response = client
+    let call = client
         .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .map_err(|e| format!("GitHub repository lookup failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read GitHub repository response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "GitHub repository lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
+        .bearer_auth(&access_token)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+    let body = oauth::text_reply(call, "GitHub repository lookup", "GitHub repository response")?;
     let items: Vec<serde_json::Value> = serde_json::from_str(&body)
         .map_err(|e| format!("Failed to parse GitHub repository response: {e}"))?;
     let mut repos = Vec::new();
     for item in items {
-        let Some(full_name) = trim_optional_nonempty_string(item["full_name"].as_str()) else {
+        let Some(full_name) = oauth::text(&item["full_name"]) else {
             continue;
         };
-        let html_url = trim_optional_nonempty_string(item["html_url"].as_str())
-            .unwrap_or_else(|| format!("https://github.com/{full_name}"));
+        let html_url = oauth::text(&item["html_url"]).unwrap_or_else(|| format!("https://github.com/{full_name}"));
         repos.push(GitHubRepo {
             full_name,
             private: item["private"].as_bool().unwrap_or(false),
             html_url,
-            description: trim_optional_nonempty_string(item["description"].as_str()),
+            description: oauth::text(&item["description"]),
         });
     }
     Ok(GitHubRepoListResult {
@@ -26889,16 +22972,9 @@ fn create_github_issue_internal(
 
     let access_token = ensure_github_access_token(db_arc)?;
     let client = crate::browser::make_http_client(12)?;
-    let response = client
+    let call = client
         .post(github_api_url(&format!("repos/{repo}/issues"))?)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(
@@ -26907,29 +22983,12 @@ fn create_github_issue_internal(
                 "body": request.body.as_deref().map(str::trim).filter(|value| !value.is_empty()),
             })
             .to_string(),
-        )
-        .send()
-        .map_err(|e| format!("GitHub issue creation failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read GitHub issue response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "GitHub issue creation failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse GitHub issue response: {e}"))?;
+        );
+    let value = oauth::json_reply(call, "GitHub issue creation", "GitHub issue response")?;
     Ok(GitHubIssueCreateResult {
         number: value["number"].as_i64().unwrap_or_default(),
-        title: trim_optional_nonempty_string(value["title"].as_str())
-            .unwrap_or_else(|| title.to_string()),
-        html_url: trim_optional_nonempty_string(value["html_url"].as_str())
-            .unwrap_or_else(|| format!("https://github.com/{repo}/issues")),
+        title: oauth::text(&value["title"]).unwrap_or_else(|| title.to_string()),
+        html_url: oauth::text(&value["html_url"]).unwrap_or_else(|| format!("https://github.com/{repo}/issues")),
         repo: repo.to_string(),
     })
 }
@@ -26957,7 +23016,7 @@ fn is_probable_slack_channel_id(raw: &str) -> bool {
 }
 
 fn ensure_slack_bot_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    load_slack_credentials(db_arc)?.bot_token.ok_or_else(|| {
+    from_saved(db_arc, load_slack_credentials_from_db)?.bot_token.ok_or_else(|| {
         "Slack is not configured yet. Save a workspace bot token in Settings > Admin first."
             .to_string()
     })
@@ -26989,35 +23048,13 @@ fn fetch_slack_workspace_identity(
     bot_token: &str,
 ) -> Result<(Option<String>, Option<String>), String> {
     let client = crate::browser::make_http_client(10)?;
-    let response = client
+    let call = client
         .post(slack_api_url("auth.test")?)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {bot_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .map_err(|e| format!("Slack auth test failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Slack auth response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Slack auth test failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
+        .bearer_auth(bot_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let body = oauth::text_reply(call, "Slack auth test", "Slack auth response")?;
     let value = parse_slack_api_success(&body, "Slack auth response")?;
-    Ok((
-        trim_optional_nonempty_string(value["team"].as_str()),
-        trim_optional_nonempty_string(value["team_id"].as_str()),
-    ))
+    Ok((oauth::text(&value["team"]), oauth::text(&value["team_id"])))
 }
 
 fn connect_slack_workspace_internal(db_arc: &Arc<Mutex<db::Db>>) -> Result<SlackStatus, String> {
@@ -27056,38 +23093,18 @@ fn list_slack_conversations_internal(
             }
         }
 
-        let response = client
+        let call = client
             .get(url)
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {bot_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-            .map_err(|e| format!("Slack channel lookup failed: {e}"))?;
-        let status = response.status();
-        let body = response
-            .text()
-            .map_err(|e| format!("Failed to read Slack channel lookup response: {e}"))?;
-        if !status.is_success() {
-            return Err(format!(
-                "Slack channel lookup failed ({}): {}",
-                status.as_u16(),
-                extract_google_api_error_summary(&body)
-            ));
-        }
+            .bearer_auth(&bot_token)
+            .header(reqwest::header::ACCEPT, "application/json");
+        let body = oauth::text_reply(call, "Slack channel lookup", "Slack channel lookup response")?;
 
         let value = parse_slack_api_success(&body, "Slack conversations response")?;
         for item in value["channels"].as_array().cloned().unwrap_or_default() {
-            let Some(id) = trim_optional_nonempty_string(item["id"].as_str()) else {
+            let Some(id) = oauth::text(&item["id"]) else {
                 continue;
             };
-            let name =
-                trim_optional_nonempty_string(item["name"].as_str()).unwrap_or_else(|| id.clone());
+            let name = oauth::text(&item["name"]).unwrap_or_else(|| id.clone());
             conversations.push(SlackConversation {
                 id,
                 name,
@@ -27096,11 +23113,7 @@ fn list_slack_conversations_internal(
             });
         }
 
-        cursor = value["response_metadata"]["next_cursor"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        cursor = oauth::text(&value["response_metadata"]["next_cursor"]);
         if cursor.is_none() || conversations.len() >= 200 {
             break;
         }
@@ -27159,16 +23172,9 @@ fn send_slack_message_internal(
     let bot_token = ensure_slack_bot_token(db_arc)?;
     let (channel_id, channel_name) = resolve_slack_channel_identifier(db_arc, &request.channel)?;
     let client = crate::browser::make_http_client(12)?;
-    let response = client
+    let call = client
         .post(slack_api_url("chat.postMessage")?)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {bot_token}"),
-        )
+        .bearer_auth(&bot_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(
@@ -27177,60 +23183,19 @@ fn send_slack_message_internal(
                 "text": text,
             })
             .to_string(),
-        )
-        .send()
-        .map_err(|e| format!("Slack message send failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Slack message response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Slack message send failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
+        );
+    let body = oauth::text_reply(call, "Slack message send", "Slack message response")?;
 
     let value = parse_slack_api_success(&body, "Slack message response")?;
-    let message_ts = trim_optional_nonempty_string(value["ts"].as_str())
+    let message_ts = oauth::text(&value["ts"])
         .ok_or_else(|| "Slack sent the message but did not return a timestamp".to_string())?;
-    let resolved_channel = trim_optional_nonempty_string(value["channel"].as_str())
-        .unwrap_or_else(|| channel_id.clone());
+    let resolved_channel = oauth::text(&value["channel"]).unwrap_or_else(|| channel_id.clone());
 
     Ok(SlackSendMessageResult {
         channel_id: resolved_channel,
         channel_name,
         message_ts,
     })
-}
-
-fn write_provider_oauth_browser_response(
-    stream: &mut std::net::TcpStream,
-    provider: &str,
-    ok: bool,
-    detail: &str,
-) {
-    let title = if ok {
-        format!("GreenCube {provider} connection complete")
-    } else {
-        format!("GreenCube {provider} connection failed")
-    };
-    let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body style=\"font-family:Segoe UI,Arial,sans-serif;padding:32px;background:#f5f1e8;color:#1e2a22;\"><h2 style=\"margin:0 0 12px;\">{title}</h2><p style=\"max-width:640px;line-height:1.5;\">{}</p><p style=\"margin-top:18px;color:#526056;\">You can close this tab and return to GreenCube.</p></body></html>",
-        detail
-    );
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    );
-    let _ = stream.write_all(response.as_bytes());
-    let _ = stream.flush();
-}
-
-fn write_oauth_browser_response(stream: &mut std::net::TcpStream, ok: bool, detail: &str) {
-    write_provider_oauth_browser_response(stream, "Google", ok, detail);
 }
 
 /// Schemes we hand to the OS. Deny-by-default is the point: this ends up at
@@ -27304,439 +23269,94 @@ fn focus_primary_app_window(app: &AppHandle) {
     }
 }
 
-fn begin_google_workspace_oauth_connect_internal(
+/// The browser sign-in shared by Google, Microsoft, Notion and Dropbox; the app comes back to the
+/// front when it ends, however it ends.
+fn begin_browser_sign_in(
     db_arc: &Arc<Mutex<db::Db>>,
     app: &AppHandle,
-) -> Result<GoogleWorkspaceOAuthStartResult, String> {
-    let credentials = load_google_workspace_credentials(db_arc)?;
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Google client ID is not configured".to_string())?;
-    let client_secret = credentials.client_secret.clone();
-    let existing_refresh_token = credentials.refresh_token.clone();
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| format!("Failed to start OAuth callback listener: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Failed to read OAuth callback listener address: {e}"))?
-        .port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/oauth2callback");
-    let code_verifier = generate_google_pkce_verifier();
+    sign_in: oauth::BrowserSignIn,
+    token_request: impl FnOnce(&reqwest::blocking::Client, &str, &str) -> reqwest::blocking::RequestBuilder + Send + 'static,
+    signed_in: impl FnOnce(&serde_json::Value, String) -> oauth::SignedIn + Send + 'static,
+) -> Result<oauth::Started, String> {
+    let app = app.clone();
+    let after = move || focus_primary_app_window(&app);
+    oauth::start(sign_in, db_arc.clone(), open_url_in_system_browser, token_request, signed_in, after)
+}
+
+/// When a new access token runs out, half a minute early.
+fn token_expires_at(tokens: &serde_json::Value) -> Option<String> {
+    tokens["expires_in"].as_i64().map(|seconds| (current_unix_seconds() + seconds.max(60) - 30).to_string())
+}
+
+/// Google's two tokens are sealed; the rest is saved as it is.
+fn save_google_setting(db: &db::Db, key: &str, value: Option<&str>) -> Result<(), String> {
+    match key {
+        GOOGLE_ACCESS_TOKEN_SETTING | GOOGLE_REFRESH_TOKEN_SETTING => persist_google_token(db, key, value),
+        _ => persist_optional_setting(db, key, value),
+    }
+}
+
+fn begin_google_workspace_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
+    let credentials = from_saved(db_arc, load_google_workspace_credentials_from_db)?;
+    let client_id = credentials.client_id.ok_or_else(|| "Google client ID is not configured".to_string())?;
+    let client_secret = credentials.client_secret.filter(|secret| !secret.is_empty());
+    let saved_refresh_token = credentials.refresh_token;
+    let code_verifier = oauth::random_verifier("gc");
     let state = uuid::Uuid::new_v4().to_string();
-    let scopes = google_scopes().join(" ");
-
-    let mut auth_url = reqwest::Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
-        .map_err(|e| format!("Failed to build Google auth URL: {e}"))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("scope", &scopes)
-        .append_pair("access_type", "offline")
-        .append_pair("prompt", "consent")
-        .append_pair("state", &state)
-        .append_pair("code_challenge", &oauth_pkce_challenge(&code_verifier))
-        .append_pair("code_challenge_method", "S256");
-    let auth_url_string = auth_url.to_string();
-    let started_at = current_unix_seconds();
-    let redirect_uri_for_thread = redirect_uri.clone();
-    let browser_open_error = open_url_in_system_browser(&auth_url_string).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_google_oauth_flow_state(|_| {
-        Some(GoogleOAuthFlowState {
-            stage: "waiting-for-browser".to_string(),
-            auth_url: auth_url_string.clone(),
-            redirect_uri: redirect_uri.clone(),
-            started_at,
-            account_email: None,
-            error: None,
-        })
-    });
-
-    let db_arc_thread = db_arc.clone();
-    let app_for_thread = app.clone();
-    std::thread::spawn(move || {
-        struct AppFocusGuard {
-            app: AppHandle,
-        }
-
-        impl Drop for AppFocusGuard {
-            fn drop(&mut self) {
-                focus_primary_app_window(&self.app);
-            }
-        }
-
-        let _focus_guard = AppFocusGuard {
-            app: app_for_thread.clone(),
-        };
-
-        update_google_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "pending".to_string();
-                current
-            })
-        });
-
-        let (mut stream, _) = match listener.accept() {
-            Ok(parts) => parts,
-            Err(error) => {
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("OAuth callback listener failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let mut buffer = [0u8; 4096];
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(error) => {
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Failed to read OAuth callback: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-        let request_line = request.lines().next().unwrap_or("");
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-        let callback_url = match reqwest::Url::parse(&format!("http://127.0.0.1{path}")) {
-            Ok(url) => url,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not parse the Google sign-in callback.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse OAuth callback URL: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let query_pairs = callback_url
-            .query_pairs()
-            .into_owned()
-            .collect::<HashMap<_, _>>();
-        if let Some(error) = query_pairs.get("error") {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "Google returned an authorization error. GreenCube did not connect the account.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!("Google authorization error: {error}"));
-                    current
-                })
-            });
-            return;
-        }
-
-        if query_pairs.get("state").map(String::as_str) != Some(state.as_str()) {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "GreenCube rejected the callback because the OAuth state did not match.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some("Google OAuth state mismatch".to_string());
-                    current
-                })
-            });
-            return;
-        }
-
-        let Some(code) = query_pairs.get("code").cloned() else {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "Google did not return an authorization code to GreenCube.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Google OAuth callback did not include a code".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not create the HTTP client needed to finish sign-in.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(error);
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
+    let sign_in = oauth::BrowserSignIn {
+        account: &oauth::GOOGLE,
+        company: "Google",
+        connects: "account",
+        callback: "OAuth callback",
+        redirect_host: "127.0.0.1",
+        redirect_port: 0,
+        authorize_url: "https://accounts.google.com/o/oauth2/v2/auth".to_string(),
+        client_id: client_id.clone(),
+        params: vec![
+            ("scope", google_scopes().join(" ")),
+            ("access_type", "offline".to_string()),
+            ("prompt", "consent".to_string()),
+            ("state", state.clone()),
+            ("code_challenge", oauth::pkce_challenge(&code_verifier)),
+            ("code_challenge_method", "S256".to_string()),
+        ],
+        state,
+        save: save_google_setting,
+    };
+    let token_request = move |client: &reqwest::blocking::Client, code: &str, redirect_uri: &str| {
         let mut form = vec![
             ("client_id", client_id.as_str()),
-            ("code", code.as_str()),
+            ("code", code),
             ("code_verifier", code_verifier.as_str()),
             ("grant_type", "authorization_code"),
-            ("redirect_uri", redirect_uri_for_thread.as_str()),
+            ("redirect_uri", redirect_uri),
         ];
-        if let Some(secret) = client_secret.as_deref().filter(|value| !value.is_empty()) {
-            form.push(("client_secret", secret));
-        }
-
-        let response = match client
-            .post("https://oauth2.googleapis.com/token")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .form(&form)
-            .send()
-        {
-            Ok(response) => response,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not exchange the Google authorization code for tokens.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("Google token exchange failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let status = response.status();
-        let body = match response.text() {
-            Ok(body) => body,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not read the Google token response.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to read Google token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        if !status.is_success() {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "Google rejected the token exchange. GreenCube did not save any credentials.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!(
-                        "Google token exchange failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    current
-                })
-            });
-            return;
-        }
-
-        let value: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube could not parse the Google token response.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Failed to parse Google token response: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let access_token = value["access_token"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let refresh_token = value["refresh_token"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let refresh_token = resolve_refresh_token(existing_refresh_token.clone(), refresh_token);
-        let expires_at = value["expires_in"]
-            .as_i64()
-            .map(|seconds| current_unix_seconds() + seconds.max(60) - 30);
-
-        let Some(access_token) = access_token else {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "Google did not return an access token to GreenCube.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Google token response did not include an access token".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
+        form.extend(client_secret.as_deref().map(|secret| ("client_secret", secret)));
+        client.post("https://oauth2.googleapis.com/token").form(&form)
+    };
+    begin_browser_sign_in(db_arc, app, sign_in, token_request, move |tokens, access_token| {
+        let expires_at = token_expires_at(tokens);
         let account_email = fetch_google_account_email(&access_token);
-        let connected_at = current_unix_seconds();
-        let db = match db_arc_thread.lock() {
-            Ok(db) => db,
-            Err(error) => {
-                write_oauth_browser_response(
-                    &mut stream,
-                    false,
-                    "GreenCube connected to Google but could not save the credentials locally.",
-                );
-                update_google_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("DB lock error: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        if let Err(error) =
-            persist_google_token(&db, GOOGLE_ACCESS_TOKEN_SETTING, Some(&access_token))
-                .and_then(|_| {
-                    persist_google_token(
-                        &db,
-                        GOOGLE_REFRESH_TOKEN_SETTING,
-                        refresh_token.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    // Which permissions the person granted: reading mail needs its own.
-                    persist_optional_setting(&db, GOOGLE_GRANTED_SCOPES_SETTING, value["scope"].as_str())
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        GOOGLE_ACCESS_TOKEN_EXPIRES_AT_SETTING,
-                        expires_at.map(|value| value.to_string()).as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        GOOGLE_ACCOUNT_EMAIL_SETTING,
-                        account_email.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        GOOGLE_CONNECTED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        GOOGLE_LAST_TOKEN_REFRESHED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-        {
-            write_oauth_browser_response(
-                &mut stream,
-                false,
-                "GreenCube finished Google sign-in but failed while storing the credentials.",
-            );
-            update_google_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(error);
-                    current
-                })
-            });
-            return;
+        let connected_at = Some(current_unix_seconds().to_string());
+        oauth::SignedIn {
+            connected_to: account_email.clone().unwrap_or_else(|| "Google".to_string()),
+            shown: vec![("account_email", account_email.clone())],
+            settings: vec![
+                (GOOGLE_ACCESS_TOKEN_SETTING, Some(access_token)),
+                (GOOGLE_REFRESH_TOKEN_SETTING, resolve_refresh_token(saved_refresh_token, oauth::text(&tokens["refresh_token"]))),
+                // Which permissions the person granted: reading mail needs its own.
+                (GOOGLE_GRANTED_SCOPES_SETTING, tokens["scope"].as_str().map(str::to_string)),
+                (GOOGLE_ACCESS_TOKEN_EXPIRES_AT_SETTING, expires_at),
+                (GOOGLE_ACCOUNT_EMAIL_SETTING, account_email),
+                (GOOGLE_CONNECTED_AT_SETTING, connected_at.clone()),
+                (GOOGLE_LAST_TOKEN_REFRESHED_AT_SETTING, connected_at),
+            ],
         }
-
-        let success_detail = if let Some(email) = account_email.as_deref() {
-            format!("GreenCube connected successfully to {email}.")
-        } else {
-            "GreenCube connected successfully to Google.".to_string()
-        };
-        write_oauth_browser_response(&mut stream, true, &success_detail);
-        update_google_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "completed".to_string();
-                current.account_email = account_email.clone();
-                current.error = None;
-                current
-            })
-        });
-    });
-
-    Ok(GoogleWorkspaceOAuthStartResult {
-        auth_url: auth_url_string,
-        redirect_uri,
-        expires_in_seconds: 300,
-        browser_opened,
-        browser_open_error,
     })
 }
 
 fn refresh_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_google_workspace_credentials(db_arc)?;
+    let credentials = from_saved(db_arc, load_google_workspace_credentials_from_db)?;
     let client_id = credentials
         .client_id
         .ok_or_else(|| "Google client ID is not configured".to_string())?;
@@ -27793,12 +23413,8 @@ fn refresh_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
 
     let value: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| format!("Failed to parse Google token response: {e}"))?;
-    let access_token = value["access_token"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Google token response did not include an access token".to_string())?
-        .to_string();
+    let access_token = oauth::text(&value["access_token"])
+        .ok_or_else(|| "Google token response did not include an access token".to_string())?;
     let expires_in = value["expires_in"].as_i64().unwrap_or(3600).max(60);
     let expires_at = current_unix_seconds() + expires_in - 30;
     let refreshed_at = current_unix_seconds();
@@ -27832,24 +23448,14 @@ fn refresh_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
 }
 
 fn ensure_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_google_workspace_credentials(db_arc)?;
-    let now = current_unix_seconds();
-
-    if let Some(access_token) = credentials.access_token {
-        let still_valid = credentials
-            .access_token_expires_at
-            .map(|expires_at| expires_at > now + 30)
-            .unwrap_or(true);
-        if still_valid {
-            return Ok(access_token);
-        }
-    }
-
-    if credentials.refresh_token.is_some() {
-        return refresh_google_access_token(db_arc);
-    }
-
-    Err("Google access token is not configured".to_string())
+    let saved = from_saved(db_arc, load_google_workspace_credentials_from_db)?;
+    let soon = current_unix_seconds() + 30;
+    oauth::token_or_refresh(
+        saved.access_token.filter(|_| saved.access_token_expires_at.is_none_or(|expires_at| expires_at > soon)),
+        saved.refresh_token.is_some(),
+        || refresh_google_access_token(db_arc),
+        "Google access token is not configured",
+    )
 }
 
 fn sanitize_email_header_value(value: &str) -> String {
@@ -28048,47 +23654,16 @@ fn send_gmail_message_internal(
     let body = serde_json::to_string(&payload)
         .map_err(|e| format!("Failed to serialize Gmail request: {e}"))?;
 
-    let response = client
+    let call = client
         .post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .map_err(|e| format!("Gmail send failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Gmail response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Gmail send failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value =
-        serde_json::from_str(&body).map_err(|e| format!("Failed to parse Gmail response: {e}"))?;
-    let id = value["id"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Gmail response did not include a message id".to_string())?
-        .to_string();
-    let thread_id = value["threadId"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+        .body(body);
+    let value = oauth::json_reply(call, "Gmail send", "Gmail response")?;
+    let id = oauth::text(&value["id"])
+        .ok_or_else(|| "Gmail response did not include a message id".to_string())?;
+    let thread_id = oauth::text(&value["threadId"]);
     let recipient_count = sanitize_email_addresses(&request.to).len()
         + sanitize_email_addresses(request.cc.as_deref().unwrap_or(&[])).len()
         + sanitize_email_addresses(request.bcc.as_deref().unwrap_or(&[])).len();
@@ -28121,34 +23696,11 @@ fn list_gmail_messages_internal(
         .append_pair("maxResults", &max_results.to_string())
         .append_pair("q", "in:inbox");
 
-    let response = client
+    let call = client
         .get(list_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .map_err(|e| format!("Gmail list failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Gmail list response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Gmail list failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Gmail list response: {e}"))?;
+        .bearer_auth(&access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let value = oauth::json_reply(call, "Gmail list", "Gmail list response")?;
     let ids: Vec<String> = value["messages"]
         .as_array()
         .into_iter()
@@ -28170,29 +23722,9 @@ fn list_gmail_messages_internal(
             .append_pair("metadataHeaders", "Subject")
             .append_pair("metadataHeaders", "From");
 
-        let Ok(detail_response) = client
-            .get(detail_url)
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-        else {
+        let call = client.get(detail_url).bearer_auth(&access_token).header(reqwest::header::ACCEPT, "application/json");
+        let Ok(detail_value) = oauth::json_reply(call, "Gmail message lookup", "Gmail message") else {
             continue; // Best-effort: one failed message fetch shouldn't drop the rest.
-        };
-        if !detail_response.status().is_success() {
-            continue;
-        }
-        let Ok(detail_body) = detail_response.text() else {
-            continue;
-        };
-        let Ok(detail_value) = serde_json::from_str::<serde_json::Value>(&detail_body) else {
-            continue;
         };
 
         let headers = detail_value["payload"]["headers"]
@@ -28336,34 +23868,11 @@ fn list_google_calendar_events_internal(
         }
     }
 
-    let response = client
+    let call = client
         .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .map_err(|e| format!("Calendar event lookup failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Calendar event response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Calendar event lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Calendar event response: {e}"))?;
+        .bearer_auth(&access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let value = oauth::json_reply(call, "Calendar event lookup", "Calendar event response")?;
     let items = value["items"].as_array().cloned().unwrap_or_default();
     let mut events = Vec::with_capacity(items.len());
 
@@ -28371,27 +23880,12 @@ fn list_google_calendar_events_internal(
         let (start, all_day) = extract_google_calendar_event_time_value(&item, "start");
         let (end, _) = extract_google_calendar_event_time_value(&item, "end");
         events.push(GoogleCalendarListEvent {
-            id: item["id"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or_default()
-                .to_string(),
-            status: item["status"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("confirmed")
-                .to_string(),
-            summary: item["summary"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("(untitled event)")
-                .to_string(),
-            description: trim_optional_nonempty_string(item["description"].as_str()),
-            location: trim_optional_nonempty_string(item["location"].as_str()),
-            html_link: trim_optional_nonempty_string(item["htmlLink"].as_str()),
+            id: oauth::text(&item["id"]).unwrap_or_default(),
+            status: oauth::text(&item["status"]).unwrap_or_else(|| "confirmed".to_string()),
+            summary: oauth::text(&item["summary"]).unwrap_or_else(|| "(untitled event)".to_string()),
+            description: oauth::text(&item["description"]),
+            location: oauth::text(&item["location"]),
+            html_link: oauth::text(&item["htmlLink"]),
             start,
             end,
             all_day,
@@ -28478,47 +23972,16 @@ fn create_google_calendar_event_internal(
     let body = serde_json::to_string(&payload)
         .map_err(|e| format!("Failed to serialize Calendar request: {e}"))?;
 
-    let response = client
+    let call = client
         .post(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .map_err(|e| format!("Calendar event creation failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Calendar response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Calendar event creation failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Calendar response: {e}"))?;
-    let id = value["id"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Calendar response did not include an event id".to_string())?
-        .to_string();
-    let html_link = value["htmlLink"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+        .body(body);
+    let value = oauth::json_reply(call, "Calendar event creation", "Calendar response")?;
+    let id = oauth::text(&value["id"])
+        .ok_or_else(|| "Calendar response did not include an event id".to_string())?;
+    let html_link = oauth::text(&value["htmlLink"]);
 
     Ok(GoogleCalendarEventResult {
         id,
@@ -28541,621 +24004,123 @@ fn microsoft_365_graph_base_url(path: &str) -> Result<reqwest::Url, String> {
         .map_err(|e| format!("Failed to build Microsoft Graph URL: {e}"))
 }
 
-fn begin_microsoft_365_oauth_connect_internal(
-    db_arc: &Arc<Mutex<db::Db>>,
-    app: &AppHandle,
-) -> Result<Microsoft365OAuthStartResult, String> {
-    let credentials = load_microsoft_365_credentials(db_arc)?;
-    let tenant_id = credentials
-        .tenant_id
-        .clone()
-        .unwrap_or_else(|| "common".to_string());
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
-    let client_secret = credentials.client_secret.clone();
-    let existing_refresh_token = credentials.refresh_token.clone();
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| format!("Failed to start Microsoft 365 OAuth callback listener: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Failed to read Microsoft 365 OAuth callback listener address: {e}"))?
-        .port();
-    // "localhost", not "127.0.0.1". Microsoft rejects a loopback redirect by IP
-    // with "the provided value for the input parameter 'redirect_uri' is not
-    // valid" (seen signing in, 2026-09-20), because Entra only waives the port
-    // match for a redirect registered as http://localhost. Google is the
-    // opposite and documents 127.0.0.1, so the two flows differ here on
-    // purpose. The app registration needs http://localhost/oauth2callback under
-    // "Mobile and desktop applications"; the port is then ignored.
-    let redirect_uri = format!("http://localhost:{port}/oauth2callback");
-    let code_verifier = generate_microsoft_365_pkce_verifier();
+fn begin_microsoft_365_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
+    let credentials = from_saved(db_arc, load_microsoft_365_credentials_from_db)?;
+    let tenant_id = credentials.tenant_id.unwrap_or_else(|| "common".to_string());
+    let client_id = credentials.client_id.ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
+    let client_secret = credentials.client_secret;
+    let saved_refresh_token = credentials.refresh_token;
+    let authority = microsoft_365_authority_base(Some(&tenant_id));
+    let code_verifier = oauth::random_verifier("ms");
     let state = uuid::Uuid::new_v4().to_string();
     let scopes = microsoft_365_scopes().join(" ");
-
-    let mut auth_url = reqwest::Url::parse(&format!(
-        "{}/authorize",
-        microsoft_365_authority_base(Some(&tenant_id))
-    ))
-    .map_err(|e| format!("Failed to build Microsoft 365 auth URL: {e}"))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("response_mode", "query")
-        .append_pair("scope", &scopes)
-        .append_pair("prompt", "select_account")
-        .append_pair("state", &state)
-        .append_pair("code_challenge", &oauth_pkce_challenge(&code_verifier))
-        .append_pair("code_challenge_method", "S256");
-    let auth_url_string = auth_url.to_string();
-    let started_at = current_unix_seconds();
-    let redirect_uri_for_thread = redirect_uri.clone();
-    let browser_open_error = open_url_in_system_browser(&auth_url_string).err();
-    let browser_opened = browser_open_error.is_none();
-
-    update_microsoft_365_oauth_flow_state(|_| {
-        Some(Microsoft365OAuthFlowState {
-            stage: "waiting-for-browser".to_string(),
-            auth_url: auth_url_string.clone(),
-            redirect_uri: redirect_uri.clone(),
-            started_at,
-            account_email: None,
-            error: None,
-        })
-    });
-
-    let db_arc_thread = db_arc.clone();
-    let app_for_thread = app.clone();
-    std::thread::spawn(move || {
-        struct AppFocusGuard {
-            app: AppHandle,
-        }
-
-        impl Drop for AppFocusGuard {
-            fn drop(&mut self) {
-                focus_primary_app_window(&self.app);
-            }
-        }
-
-        let _focus_guard = AppFocusGuard {
-            app: app_for_thread.clone(),
-        };
-
-        update_microsoft_365_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "pending".to_string();
-                current
-            })
-        });
-
-        let (mut stream, _) = match listener.accept() {
-            Ok(parts) => parts,
-            Err(error) => {
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Microsoft 365 OAuth callback listener failed: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let mut buffer = [0u8; 4096];
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(error) => {
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Failed to read Microsoft 365 OAuth callback: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
-        let request_line = request.lines().next().unwrap_or("");
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-        let callback_url = match reqwest::Url::parse(&format!("http://127.0.0.1{path}")) {
-            Ok(url) => url,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not parse the Microsoft 365 sign-in callback.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Failed to parse Microsoft 365 OAuth callback URL: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let query_pairs = callback_url
-            .query_pairs()
-            .into_owned()
-            .collect::<HashMap<_, _>>();
-        if let Some(error) = query_pairs.get("error") {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "Microsoft returned an authorization error. GreenCube did not connect the account.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!("Microsoft 365 authorization error: {error}"));
-                    current
-                })
-            });
-            return;
-        }
-
-        if query_pairs.get("state").map(String::as_str) != Some(state.as_str()) {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "GreenCube rejected the callback because the OAuth state did not match.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some("Microsoft 365 OAuth state mismatch".to_string());
-                    current
-                })
-            });
-            return;
-        }
-
-        let Some(code) = query_pairs.get("code").cloned() else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "Microsoft did not return an authorization code to GreenCube.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error =
-                        Some("Microsoft 365 OAuth callback did not include a code".to_string());
-                    current
-                })
-            });
-            return;
-        };
-
-        let client = match crate::browser::make_http_client(12) {
-            Ok(client) => client,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not create the HTTP client needed to finish sign-in.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(error);
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
+    let sign_in = oauth::BrowserSignIn {
+        account: &oauth::MICROSOFT_365,
+        company: "Microsoft",
+        connects: "account",
+        callback: "Microsoft 365 OAuth callback",
+        // "localhost", not "127.0.0.1". Microsoft rejects a loopback redirect by IP
+        // with "the provided value for the input parameter 'redirect_uri' is not
+        // valid" (seen signing in, 2026-09-20), because Entra only waives the port
+        // match for a redirect registered as http://localhost. Google is the
+        // opposite and documents 127.0.0.1, so the two flows differ here on
+        // purpose. The app registration needs http://localhost/oauth2callback under
+        // "Mobile and desktop applications"; the port is then ignored.
+        redirect_host: "localhost",
+        redirect_port: 0,
+        authorize_url: format!("{authority}/authorize"),
+        client_id: client_id.clone(),
+        params: vec![
+            ("response_mode", "query".to_string()),
+            ("scope", scopes.clone()),
+            ("prompt", "select_account".to_string()),
+            ("state", state.clone()),
+            ("code_challenge", oauth::pkce_challenge(&code_verifier)),
+            ("code_challenge_method", "S256".to_string()),
+        ],
+        state,
+        save: persist_optional_setting,
+    };
+    let (form_client_id, form_secret) = (client_id.clone(), client_secret.clone().filter(|secret| !secret.is_empty()));
+    let token_request = move |client: &reqwest::blocking::Client, code: &str, redirect_uri: &str| {
         let mut form = vec![
-            ("client_id", client_id.as_str()),
-            ("code", code.as_str()),
+            ("client_id", form_client_id.as_str()),
+            ("code", code),
             ("code_verifier", code_verifier.as_str()),
             ("grant_type", "authorization_code"),
-            ("redirect_uri", redirect_uri_for_thread.as_str()),
+            ("redirect_uri", redirect_uri),
             ("scope", scopes.as_str()),
         ];
-        if let Some(secret) = client_secret.as_deref().filter(|value| !value.is_empty()) {
-            form.push(("client_secret", secret));
-        }
-
-        let response = match client
-            .post(format!(
-                "{}/token",
-                microsoft_365_authority_base(Some(&tenant_id))
-            ))
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .form(&form)
-            .send()
-        {
-            Ok(response) => response,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not exchange the Microsoft 365 authorization code for tokens.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error =
-                            Some(format!("Microsoft 365 token exchange failed: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let status = response.status();
-        let body = match response.text() {
-            Ok(body) => body,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not read the Microsoft 365 token response.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Failed to read Microsoft 365 token response: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        if !status.is_success() {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "Microsoft rejected the token exchange. GreenCube did not save any credentials.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(format!(
-                        "Microsoft 365 token exchange failed ({}): {}",
-                        status.as_u16(),
-                        extract_google_api_error_summary(&body)
-                    ));
-                    current
-                })
-            });
-            return;
-        }
-
-        let value: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(value) => value,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube could not parse the Microsoft 365 token response.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!(
-                            "Failed to parse Microsoft 365 token response: {error}"
-                        ));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-
-        let access_token = value["access_token"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let refresh_token = value["refresh_token"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        let refresh_token = resolve_refresh_token(existing_refresh_token.clone(), refresh_token);
-        let expires_at = value["expires_in"]
-            .as_i64()
-            .map(|seconds| current_unix_seconds() + seconds.max(60) - 30);
-
-        let Some(access_token) = access_token else {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "Microsoft did not return an access token to GreenCube.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(
-                        "Microsoft 365 token response did not include an access token".to_string(),
-                    );
-                    current
-                })
-            });
-            return;
-        };
-
+        form.extend(form_secret.as_deref().map(|secret| ("client_secret", secret)));
+        client.post(format!("{authority}/token")).form(&form)
+    };
+    begin_browser_sign_in(db_arc, app, sign_in, token_request, move |tokens, access_token| {
+        let expires_at = token_expires_at(tokens);
         let account_email = fetch_microsoft_365_account_email(&access_token);
-        let connected_at = current_unix_seconds();
-        let db = match db_arc_thread.lock() {
-            Ok(db) => db,
-            Err(error) => {
-                write_provider_oauth_browser_response(
-                    &mut stream,
-                    "Microsoft 365",
-                    false,
-                    "GreenCube connected to Microsoft 365 but could not save the credentials locally.",
-                );
-                update_microsoft_365_oauth_flow_state(|flow| {
-                    flow.map(|mut current| {
-                        current.stage = "error".to_string();
-                        current.error = Some(format!("DB lock error: {error}"));
-                        current
-                    })
-                });
-                return;
-            }
-        };
-        if let Err(error) =
-            persist_optional_setting(&db, MICROSOFT_365_TENANT_ID_SETTING, Some(&tenant_id))
-                .and_then(|_| {
-                    persist_optional_setting(&db, MICROSOFT_365_CLIENT_ID_SETTING, Some(&client_id))
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_CLIENT_SECRET_SETTING,
-                        client_secret.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_ACCESS_TOKEN_SETTING,
-                        Some(&access_token),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_REFRESH_TOKEN_SETTING,
-                        refresh_token.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING,
-                        expires_at.map(|value| value.to_string()).as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_ACCOUNT_EMAIL_SETTING,
-                        account_email.as_deref(),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_CONNECTED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-                .and_then(|_| {
-                    persist_optional_setting(
-                        &db,
-                        MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING,
-                        Some(&connected_at.to_string()),
-                    )
-                })
-        {
-            write_provider_oauth_browser_response(
-                &mut stream,
-                "Microsoft 365",
-                false,
-                "GreenCube finished Microsoft 365 sign-in but failed while storing the credentials.",
-            );
-            update_microsoft_365_oauth_flow_state(|flow| {
-                flow.map(|mut current| {
-                    current.stage = "error".to_string();
-                    current.error = Some(error);
-                    current
-                })
-            });
-            return;
+        let connected_at = Some(current_unix_seconds().to_string());
+        oauth::SignedIn {
+            connected_to: account_email.clone().unwrap_or_else(|| "Microsoft 365".to_string()),
+            shown: vec![("account_email", account_email.clone())],
+            settings: vec![
+                (MICROSOFT_365_TENANT_ID_SETTING, Some(tenant_id)),
+                (MICROSOFT_365_CLIENT_ID_SETTING, Some(client_id)),
+                (MICROSOFT_365_CLIENT_SECRET_SETTING, client_secret),
+                (MICROSOFT_365_ACCESS_TOKEN_SETTING, Some(access_token)),
+                (MICROSOFT_365_REFRESH_TOKEN_SETTING, resolve_refresh_token(saved_refresh_token, oauth::text(&tokens["refresh_token"]))),
+                (MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING, expires_at),
+                (MICROSOFT_365_ACCOUNT_EMAIL_SETTING, account_email),
+                (MICROSOFT_365_CONNECTED_AT_SETTING, connected_at.clone()),
+                (MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING, connected_at),
+            ],
         }
-
-        let success_detail = if let Some(email) = account_email.as_deref() {
-            format!("GreenCube connected successfully to {email}.")
-        } else {
-            "GreenCube connected successfully to Microsoft 365.".to_string()
-        };
-        write_provider_oauth_browser_response(&mut stream, "Microsoft 365", true, &success_detail);
-        update_microsoft_365_oauth_flow_state(|flow| {
-            flow.map(|mut current| {
-                current.stage = "completed".to_string();
-                current.account_email = account_email.clone();
-                current.error = None;
-                current
-            })
-        });
-    });
-
-    Ok(Microsoft365OAuthStartResult {
-        auth_url: auth_url_string,
-        redirect_uri,
-        expires_in_seconds: 300,
-        browser_opened,
-        browser_open_error,
     })
 }
 
 fn refresh_microsoft_365_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_microsoft_365_credentials(db_arc)?;
-    let tenant_id = credentials
-        .tenant_id
-        .clone()
-        .unwrap_or_else(|| "common".to_string());
-    let client_id = credentials
-        .client_id
-        .ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
-    let refresh_token = credentials
-        .refresh_token
-        .clone()
-        .ok_or_else(|| "Microsoft 365 refresh token is not configured".to_string())?;
-    let client = crate::browser::make_http_client(12)?;
+    let credentials = from_saved(db_arc, load_microsoft_365_credentials_from_db)?;
+    let authority = microsoft_365_authority_base(credentials.tenant_id.as_deref());
+    let client_id = credentials.client_id.ok_or_else(|| "Microsoft 365 client ID is not configured".to_string())?;
+    let refresh_token =
+        credentials.refresh_token.ok_or_else(|| "Microsoft 365 refresh token is not configured".to_string())?;
+    let client_secret = trim_optional_nonempty_string(credentials.client_secret.as_deref());
     let scopes = microsoft_365_scopes().join(" ");
-
     let mut form = vec![
         ("client_id", client_id.as_str()),
         ("refresh_token", refresh_token.as_str()),
         ("grant_type", "refresh_token"),
         ("scope", scopes.as_str()),
     ];
-    if let Some(secret) = credentials
-        .client_secret
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        form.push(("client_secret", secret));
-    }
-
-    let response = client
-        .post(format!(
-            "{}/token",
-            microsoft_365_authority_base(Some(&tenant_id))
-        ))
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .form(&form)
-        .send()
-        .map_err(|e| format!("Microsoft 365 token refresh failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Microsoft 365 token response: {e}"))?;
-
-    if !status.is_success() {
-        return Err(format!(
-            "Microsoft 365 token refresh failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Microsoft 365 token response: {e}"))?;
-    let access_token = value["access_token"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Microsoft 365 token response did not include an access token".to_string())?
-        .to_string();
-    let next_refresh_token = value["refresh_token"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    let next_refresh_token =
-        resolve_refresh_token(credentials.refresh_token.clone(), next_refresh_token);
-    let expires_in = value["expires_in"].as_i64().unwrap_or(3600).max(60);
-    let expires_at = current_unix_seconds() + expires_in - 30;
+    form.extend(client_secret.as_deref().map(|secret| ("client_secret", secret)));
+    let request = crate::browser::make_http_client(12)?.post(format!("{authority}/token")).form(&form);
+    let value = oauth::json_reply(request, "Microsoft 365 token refresh", "Microsoft 365 token response")?;
+    let access_token = oauth::text(&value["access_token"])
+        .ok_or_else(|| "Microsoft 365 token response did not include an access token".to_string())?;
+    let next_refresh_token = resolve_refresh_token(Some(refresh_token), oauth::text(&value["refresh_token"]));
     let refreshed_at = current_unix_seconds();
-    let account_email = credentials
-        .account_email
-        .clone()
-        .or_else(|| fetch_microsoft_365_account_email(&access_token));
-
+    let expires_at = refreshed_at + value["expires_in"].as_i64().unwrap_or(3600).max(60) - 30;
+    let refreshed_at = refreshed_at.to_string();
+    let account_email = credentials.account_email.or_else(|| fetch_microsoft_365_account_email(&access_token));
     let db = db_arc.lock().map_err(|e| format!("DB lock error: {e}"))?;
     persist_optional_setting(&db, MICROSOFT_365_ACCESS_TOKEN_SETTING, Some(&access_token))?;
-    persist_optional_setting(
-        &db,
-        MICROSOFT_365_REFRESH_TOKEN_SETTING,
-        next_refresh_token.as_deref(),
-    )?;
-    persist_optional_setting(
-        &db,
-        MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING,
-        Some(&expires_at.to_string()),
-    )?;
-    persist_optional_setting(
-        &db,
-        MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING,
-        Some(&refreshed_at.to_string()),
-    )?;
-    persist_optional_setting(
-        &db,
-        MICROSOFT_365_ACCOUNT_EMAIL_SETTING,
-        account_email.as_deref(),
-    )?;
+    persist_optional_setting(&db, MICROSOFT_365_REFRESH_TOKEN_SETTING, next_refresh_token.as_deref())?;
+    persist_optional_setting(&db, MICROSOFT_365_ACCESS_TOKEN_EXPIRES_AT_SETTING, Some(&expires_at.to_string()))?;
+    persist_optional_setting(&db, MICROSOFT_365_LAST_TOKEN_REFRESHED_AT_SETTING, Some(&refreshed_at))?;
+    persist_optional_setting(&db, MICROSOFT_365_ACCOUNT_EMAIL_SETTING, account_email.as_deref())?;
     if credentials.connected_at.is_none() {
-        persist_optional_setting(
-            &db,
-            MICROSOFT_365_CONNECTED_AT_SETTING,
-            Some(&refreshed_at.to_string()),
-        )?;
+        persist_optional_setting(&db, MICROSOFT_365_CONNECTED_AT_SETTING, Some(&refreshed_at))?;
     }
-
     Ok(access_token)
 }
 
 fn ensure_microsoft_365_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = load_microsoft_365_credentials(db_arc)?;
-    let now = current_unix_seconds();
-
-    if let Some(access_token) = credentials.access_token {
-        let still_valid = credentials
-            .access_token_expires_at
-            .map(|expires_at| expires_at > now + 30)
-            .unwrap_or(true);
-        if still_valid {
-            return Ok(access_token);
-        }
-    }
-
-    if credentials.refresh_token.is_some() {
-        return refresh_microsoft_365_access_token(db_arc);
-    }
-
-    Err("Microsoft 365 access token is not configured".to_string())
+    let saved = from_saved(db_arc, load_microsoft_365_credentials_from_db)?;
+    let soon = current_unix_seconds() + 30;
+    oauth::token_or_refresh(
+        saved.access_token.filter(|_| saved.access_token_expires_at.is_none_or(|expires_at| expires_at > soon)),
+        saved.refresh_token.is_some(),
+        || refresh_microsoft_365_access_token(db_arc),
+        "Microsoft 365 access token is not configured",
+    )
 }
 
 fn send_microsoft_365_mail_internal(
@@ -29208,33 +24173,13 @@ fn send_microsoft_365_mail_internal(
         "saveToSentItems": true,
     });
 
-    let response = client
+    let call = client
         .post("https://graph.microsoft.com/v1.0/me/sendMail")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(payload.to_string())
-        .send()
-        .map_err(|e| format!("Outlook mail send failed: {e}"))?;
-
-    let status = response.status();
-    let body_text = response
-        .text()
-        .map_err(|e| format!("Failed to read Outlook mail response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Outlook mail send failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body_text)
-        ));
-    }
+        .body(payload.to_string());
+    oauth::text_reply(call, "Outlook mail send", "Outlook mail response")?;
 
     let recipient_count = to.len() + cc.len() + bcc.len();
     Ok(GmailSendResult {
@@ -29396,78 +24341,26 @@ fn list_microsoft_365_calendar_events_internal(
         )
         .append_pair("$orderby", "start/dateTime");
 
-    let response = client
+    let call = client
         .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .map_err(|e| format!("Microsoft 365 calendar lookup failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Microsoft 365 calendar response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Microsoft 365 calendar lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Microsoft 365 calendar response: {e}"))?;
+        .bearer_auth(&access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let value = oauth::json_reply(call, "Microsoft 365 calendar lookup", "Microsoft 365 calendar response")?;
     let items = value["value"].as_array().cloned().unwrap_or_default();
     let mut events = Vec::with_capacity(items.len());
 
     for item in items {
-        let start = item["start"]["dateTime"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or_default()
-            .to_string();
-        let end = item["end"]["dateTime"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or_default()
-            .to_string();
-        let location = item["location"]["displayName"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        let start = oauth::text(&item["start"]["dateTime"]).unwrap_or_default();
+        let end = oauth::text(&item["end"]["dateTime"]).unwrap_or_default();
+        let location = oauth::text(&item["location"]["displayName"]);
 
         events.push(GoogleCalendarListEvent {
-            id: item["id"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or_default()
-                .to_string(),
-            status: item["showAs"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("busy")
-                .to_string(),
-            summary: item["subject"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("(untitled event)")
-                .to_string(),
-            description: trim_optional_nonempty_string(item["bodyPreview"].as_str()),
+            id: oauth::text(&item["id"]).unwrap_or_default(),
+            status: oauth::text(&item["showAs"]).unwrap_or_else(|| "busy".to_string()),
+            summary: oauth::text(&item["subject"]).unwrap_or_else(|| "(untitled event)".to_string()),
+            description: oauth::text(&item["bodyPreview"]),
             location,
-            html_link: trim_optional_nonempty_string(item["webLink"].as_str()),
+            html_link: oauth::text(&item["webLink"]),
             start,
             end,
             all_day: item["isAllDay"].as_bool().unwrap_or(false),
@@ -29729,43 +24622,16 @@ fn create_microsoft_365_calendar_event_internal(
         "isAllDay": all_day,
     });
 
-    let response = client
+    let call = client
         .post("https://graph.microsoft.com/v1.0/me/calendar/events")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(payload.to_string())
-        .send()
-        .map_err(|e| format!("Microsoft 365 calendar event creation failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Microsoft 365 calendar response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Microsoft 365 calendar event creation failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Microsoft 365 calendar response: {e}"))?;
-    let id = value["id"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Microsoft 365 calendar response did not include an event id".to_string())?
-        .to_string();
-    let html_link = trim_optional_nonempty_string(value["webLink"].as_str());
+        .body(payload.to_string());
+    let value = oauth::json_reply(call, "Microsoft 365 calendar event creation", "Microsoft 365 calendar response")?;
+    let id = oauth::text(&value["id"])
+        .ok_or_else(|| "Microsoft 365 calendar response did not include an event id".to_string())?;
+    let html_link = oauth::text(&value["webLink"]);
 
     Ok(GoogleCalendarEventResult {
         id,
@@ -30864,11 +25730,11 @@ fn select_workspace_calendar_provider(
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Result<WorkspaceCalendarProvider, String> {
     let google_status = build_google_workspace_status_from_credentials(
-        &load_google_workspace_credentials(db_arc)
+        &from_saved(db_arc, load_google_workspace_credentials_from_db)
             .map_err(|_| "Google Calendar is not configured yet.".to_string())?,
     );
     let microsoft_status = build_microsoft_365_status_from_credentials(
-        &load_microsoft_365_credentials(db_arc)
+        &from_saved(db_arc, load_microsoft_365_credentials_from_db)
             .map_err(|_| "Microsoft 365 Calendar is not configured yet.".to_string())?,
     );
     let apple_status = {
@@ -30949,11 +25815,11 @@ fn select_workspace_mail_provider(
         build_apple_icloud_status_from_db(&db)
     };
     let google_status = build_google_workspace_status_from_credentials(
-        &load_google_workspace_credentials(db_arc)
+        &from_saved(db_arc, load_google_workspace_credentials_from_db)
             .map_err(|_| "Gmail is not configured yet.".to_string())?,
     );
     let microsoft_status = build_microsoft_365_status_from_credentials(
-        &load_microsoft_365_credentials(db_arc)
+        &from_saved(db_arc, load_microsoft_365_credentials_from_db)
             .map_err(|_| "Microsoft 365 mail is not configured yet.".to_string())?,
     );
 
@@ -31028,109 +25894,98 @@ fn select_workspace_mail_provider_from_statuses(
     Err("Neither Apple Mail, Gmail, nor Microsoft 365 mail is configured yet.".to_string())
 }
 
+/// Something a connected account is asked in chat to send or create: drafted here, done only once
+/// it is confirmed. `draft` says what is missing when it can't be drafted.
+fn propose_action(
+    app: &AppHandle,
+    operator_permissions: &Arc<Mutex<HashSet<String>>>,
+    prompt: &str,
+    asked: fn(&str) -> bool,
+    draft: impl FnOnce() -> Result<PendingAgentAction, String>,
+) -> Option<String> {
+    if !connector_actions_active() || !asked(prompt) {
+        return None;
+    }
+    let action = ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
+        .and_then(|()| draft());
+    Some(action.map_or_else(|missing| missing, |action| queue_pending_agent_action(app, action)))
+}
+
+/// Something a connected account is asked in chat to show. `answer` says so when it can't.
+fn read_connected(
+    prompt: &str,
+    asked: fn(&str) -> bool,
+    answer: impl FnOnce() -> Result<String, String>,
+) -> Option<String> {
+    (connector_actions_active() && asked(prompt)).then(|| answer().unwrap_or_else(|problem| problem))
+}
+
+fn connected_and(db_arc: &Arc<Mutex<db::Db>>, ready: impl FnOnce(&db::Db) -> bool) -> bool {
+    db_arc.lock().ok().is_some_and(|db| ready(&db))
+}
+
+/// "a, b and 3 more"
+fn listed(shown: &[String], total: usize, between: &str) -> String {
+    let more = match total.saturating_sub(shown.len()) {
+        0 => String::new(),
+        remaining => format!(" and {remaining} more"),
+    };
+    format!("{}{more}", shown.join(between))
+}
+
+fn plural_s(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
 fn execute_calendar_create_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_calendar_create_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let provider = match select_workspace_calendar_provider(prompt, db_arc) {
-        Ok(provider) => provider,
-        Err(error) => return Some(error),
-    };
-
-    let (request, human_when) = match build_calendar_event_request_from_prompt(prompt) {
-        Ok(request) => request,
-        Err(error) => return Some(error),
-    };
-
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::CalendarCreate {
-            provider,
-            request,
-            human_when,
-        },
-    ))
+    propose_action(app, operator_permissions, prompt, looks_like_calendar_create_request, || {
+        let provider = select_workspace_calendar_provider(prompt, db_arc)?;
+        let (request, human_when) = build_calendar_event_request_from_prompt(prompt)?;
+        Ok(PendingAgentAction::CalendarCreate { provider, request, human_when })
+    })
 }
 
 fn execute_calendar_read_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_calendar_read_request(prompt) {
-        return None;
-    }
-
-    let provider = match select_workspace_calendar_provider(prompt, db_arc) {
-        Ok(provider) => provider,
-        Err(error) => return Some(error),
-    };
-
-    let window = build_calendar_query_window(prompt);
-    let request = GoogleCalendarEventListRequest {
-        calendar_id: None,
-        max_results: Some(window.max_results),
-        time_min_rfc3339: Some(window.time_min_rfc3339.clone()),
-        time_max_rfc3339: Some(window.time_max_rfc3339.clone()),
-    };
-    let result = match provider {
-        WorkspaceCalendarProvider::Google => list_google_calendar_events_internal(db_arc, &request),
-        WorkspaceCalendarProvider::Microsoft365 => {
-            list_microsoft_365_calendar_events_internal(db_arc, &request)
+    read_connected(prompt, looks_like_calendar_read_request, || {
+        let provider = select_workspace_calendar_provider(prompt, db_arc)?;
+        let window = build_calendar_query_window(prompt);
+        let request = GoogleCalendarEventListRequest {
+            calendar_id: None,
+            max_results: Some(window.max_results),
+            time_min_rfc3339: Some(window.time_min_rfc3339.clone()),
+            time_max_rfc3339: Some(window.time_max_rfc3339.clone()),
+        };
+        let events = match provider {
+            WorkspaceCalendarProvider::Google => list_google_calendar_events_internal(db_arc, &request),
+            WorkspaceCalendarProvider::Microsoft365 => {
+                list_microsoft_365_calendar_events_internal(db_arc, &request)
+            }
+            WorkspaceCalendarProvider::AppleICloud => {
+                list_apple_calendar_events_internal(db_arc, &request)
+            }
         }
-        WorkspaceCalendarProvider::AppleICloud => {
-            list_apple_calendar_events_internal(db_arc, &request)
+        .map_err(|error| format!("I couldn't read your calendar right now: {error}"))?
+        .events;
+        if events.is_empty() {
+            return Err(format!("Your calendar looks clear for {}.", window.label));
         }
-    };
-    let result = match result {
-        Ok(result) => result,
-        Err(error) => return Some(format!("I couldn't read your calendar right now: {error}")),
-    };
-
-    if result.events.is_empty() {
-        return Some(format!("Your calendar looks clear for {}.", window.label));
-    }
-
-    let shown = result
-        .events
-        .iter()
-        .take(5)
-        .map(format_google_calendar_event_brief)
-        .collect::<Vec<_>>();
-    let remaining = result.events.len().saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(format!(
-        "You have {} event{} for {}: {}{}.",
-        result.events.len(),
-        if result.events.len() == 1 { "" } else { "s" },
-        window.label,
-        shown.join("; "),
-        suffix
-    ))
+        let shown: Vec<_> = events.iter().take(5).map(format_google_calendar_event_brief).collect();
+        Ok(format!(
+            "You have {} event{} for {}: {}.",
+            events.len(),
+            plural_s(events.len()),
+            window.label,
+            listed(&shown, events.len(), "; ")
+        ))
+    })
 }
 
 fn looks_like_restaurant_outreach_request(prompt: &str) -> bool {
@@ -31204,7 +26059,7 @@ fn clean_outreach_location_candidate(candidate: &str) -> Option<String> {
 
 fn extract_restaurant_outreach_location(prompt: &str) -> Option<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
-    let lower = lowercase_keeping_offsets(&normalized);
+    let lower = crate::text_safe::lower(&normalized);
     for separator in [" near ", " in ", " around "] {
         if let Some(index) = lower.find(separator) {
             let tail = normalized[index + separator.len()..].trim();
@@ -31958,55 +26813,59 @@ fn extract_slack_channel_reference(prompt: &str) -> Option<String> {
     }
 }
 
+const TITLE_LABELS: &[&str] = &[" titled ", " title:", " title ", " titulo:", " título:", " titulo ", " título ", " called ", " named "];
+const CONTENT_LABELS: &[&str] = &[
+    " with content ", " content:", " content ", " contenido:", " contenido ", " body:", " cuerpo:",
+    " message:", " mensaje:",
+];
+
+/// How a request for a connected service names one of its fields: after a label ("title: ..."), else after
+/// a looser word ("... called X with body Y"), else in quotes.
+struct AskedField {
+    labels: &'static [&'static str],
+    /// What ends the text after a label.
+    ends: &'static [&'static str],
+    words: &'static [&'static str],
+    /// What ends the text after a looser word.
+    word_ends: &'static [&'static str],
+    or_quoted: bool,
+    clean: fn(&str) -> &str,
+}
+
+impl AskedField {
+    fn read(&self, prompt: &str) -> Option<String> {
+        if let Some(value) = extract_labeled_action_field(prompt, self.labels, self.ends) {
+            return Some(value);
+        }
+        let lower = crate::text_safe::lower(prompt);
+        let after_a_word = self.words.iter().find_map(|word| {
+            let tail = prompt[lower.find(word)? + word.len()..].trim();
+            let tail_lower = crate::text_safe::lower(tail);
+            let end = self.word_ends.iter().filter_map(|word| tail_lower.find(word)).min().unwrap_or(tail.len());
+            Some((self.clean)(tail[..end].trim())).filter(|value| !value.is_empty())
+        });
+        let in_quotes = || {
+            let parts: Vec<&str> = prompt.split('"').collect();
+            (self.or_quoted && parts.len() >= 3).then(|| parts[1].trim()).filter(|value| !value.is_empty())
+        };
+        after_a_word.or_else(in_quotes).map(str::to_string)
+    }
+}
+
+fn unquoted(text: &str) -> &str {
+    text.trim_matches('"').trim_matches('\'').trim()
+}
+
 fn extract_slack_message_body(prompt: &str) -> Option<String> {
-    if let Some(body) = extract_labeled_action_field(
-        prompt,
-        &[
-            " message:",
-            " mensaje:",
-            " text:",
-            " texto:",
-            " body:",
-            " cuerpo:",
-            " content:",
-            " contenido:",
-        ],
-        &[],
-    ) {
-        return Some(body);
+    AskedField {
+        labels: &[" message:", " mensaje:", " text:", " texto:", " body:", " cuerpo:", " content:", " contenido:"],
+        ends: &[],
+        words: &[" saying ", " saying:", " with message ", " con mensaje ", " that says ", " text ", " texto "],
+        word_ends: &[],
+        or_quoted: true,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [
-        " saying ",
-        " saying:",
-        " with message ",
-        " con mensaje ",
-        " that says ",
-        " text ",
-        " texto ",
-    ] {
-        if let Some(index) = lower.find(marker) {
-            let body = prompt[index + marker.len()..]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !body.is_empty() {
-                return Some(body.to_string());
-            }
-        }
-    }
-
-    let quote_parts = prompt.split('"').collect::<Vec<_>>();
-    if quote_parts.len() >= 3 {
-        let candidate = quote_parts[1].trim();
-        if !candidate.is_empty() {
-            return Some(candidate.to_string());
-        }
-    }
-
-    None
+    .read(prompt)
 }
 
 fn looks_like_github_repo_list_request(prompt: &str) -> bool {
@@ -32073,106 +26932,34 @@ fn extract_github_repo_slug(prompt: &str) -> Option<String> {
 }
 
 fn extract_github_issue_title(prompt: &str) -> Option<String> {
-    if let Some(title) = extract_labeled_action_field(
-        prompt,
-        &[
-            " titled ",
-            " title:",
-            " title ",
-            " titulo:",
-            " título:",
-            " titulo ",
-            " título ",
-            " called ",
+    AskedField {
+        labels: &[" titled ", " title:", " title ", " titulo:", " título:", " titulo ", " título ", " called "],
+        ends: &[
+            " body:", " cuerpo:", " message:", " mensaje:", " content:", " contenido:", " saying ",
+            " with body ", " description ", " descripcion:", " descripción:",
         ],
-        &[
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-            " content:",
-            " contenido:",
-            " saying ",
-            " with body ",
-            " description ",
-            " descripcion:",
-            " descripción:",
-        ],
-    ) {
-        return Some(title);
+        words: &[" titled ", " title ", " called "],
+        word_ends: &[" body ", " saying ", " with body ", " description "],
+        or_quoted: true,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" titled ", " title ", " called "] {
-        if let Some(start) = lower.find(marker) {
-            let tail = prompt[start + marker.len()..].trim();
-            let stop_markers = [" body ", " saying ", " with body ", " description "];
-            let stop = stop_markers
-                .iter()
-                .filter_map(|needle| tail.to_lowercase().find(needle))
-                .min()
-                .unwrap_or(tail.len());
-            let title = tail[..stop]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !title.is_empty() {
-                return Some(title.to_string());
-            }
-        }
-    }
-
-    let quote_parts = prompt.split('"').collect::<Vec<_>>();
-    if quote_parts.len() >= 3 {
-        let candidate = quote_parts[1].trim();
-        if !candidate.is_empty() {
-            return Some(candidate.to_string());
-        }
-    }
-
-    None
+    .read(prompt)
 }
 
 fn extract_github_issue_body(prompt: &str) -> Option<String> {
-    if let Some(body) = extract_labeled_action_field(
-        prompt,
-        &[
-            " with body ",
-            " body:",
-            " body ",
-            " cuerpo:",
-            " cuerpo ",
-            " description:",
-            " description ",
-            " descripcion:",
-            " descripción:",
-            " descripcion ",
-            " descripción ",
-            " message:",
-            " mensaje:",
-            " content:",
-            " contenido:",
+    AskedField {
+        labels: &[
+            " with body ", " body:", " body ", " cuerpo:", " cuerpo ", " description:", " description ",
+            " descripcion:", " descripción:", " descripcion ", " descripción ", " message:", " mensaje:",
+            " content:", " contenido:",
         ],
-        &[],
-    ) {
-        return Some(body);
+        ends: &[],
+        words: &[" with body ", " body ", " saying ", " description "],
+        word_ends: &[],
+        or_quoted: false,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" with body ", " body ", " saying ", " description "] {
-        if let Some(start) = lower.find(marker) {
-            let body = prompt[start + marker.len()..]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !body.is_empty() {
-                return Some(body.to_string());
-            }
-        }
-    }
-    None
+    .read(prompt)
 }
 
 fn looks_like_notion_search_request(prompt: &str) -> bool {
@@ -32195,7 +26982,7 @@ fn looks_like_notion_page_create_request(prompt: &str) -> bool {
 }
 
 fn extract_notion_search_query(prompt: &str) -> Option<String> {
-    let lower = lowercase_keeping_offsets(&prompt);
+    let lower = crate::text_safe::lower(&prompt);
     for marker in [
         "search notion for ",
         "find in notion ",
@@ -32219,107 +27006,30 @@ fn extract_notion_search_query(prompt: &str) -> Option<String> {
 }
 
 fn extract_notion_page_title(prompt: &str) -> Option<String> {
-    if let Some(title) = extract_labeled_action_field(
-        prompt,
-        &[
-            " titled ",
-            " title:",
-            " title ",
-            " titulo:",
-            " título:",
-            " titulo ",
-            " título ",
-            " called ",
-            " named ",
+    AskedField {
+        labels: TITLE_LABELS,
+        ends: &[
+            " with content ", " content:", " content ", " contenido:", " contenido ", " body:", " cuerpo:",
+            " message:", " mensaje:", " saying ", " in notion ",
         ],
-        &[
-            " with content ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-            " saying ",
-            " in notion ",
-        ],
-    ) {
-        return Some(title);
+        words: &[" titled ", " title ", " called ", " named "],
+        word_ends: &[" with content ", " content ", " body ", " saying ", " in notion "],
+        or_quoted: true,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" titled ", " title ", " called ", " named "] {
-        if let Some(start) = lower.find(marker) {
-            let tail = prompt[start + marker.len()..].trim();
-            let stop_markers = [
-                " with content ",
-                " content ",
-                " body ",
-                " saying ",
-                " in notion ",
-            ];
-            let stop = stop_markers
-                .iter()
-                .filter_map(|needle| tail.to_lowercase().find(needle))
-                .min()
-                .unwrap_or(tail.len());
-            let title = tail[..stop]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !title.is_empty() {
-                return Some(title.to_string());
-            }
-        }
-    }
-
-    let quote_parts = prompt.split('"').collect::<Vec<_>>();
-    if quote_parts.len() >= 3 {
-        let candidate = quote_parts[1].trim();
-        if !candidate.is_empty() {
-            return Some(candidate.to_string());
-        }
-    }
-
-    None
+    .read(prompt)
 }
 
 fn extract_notion_page_markdown(prompt: &str) -> Option<String> {
-    if let Some(body) = extract_labeled_action_field(
-        prompt,
-        &[
-            " with content ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-        ],
-        &[],
-    ) {
-        return Some(body);
+    AskedField {
+        labels: CONTENT_LABELS,
+        ends: &[],
+        words: &[" with content ", " content ", " body ", " saying "],
+        word_ends: &[],
+        or_quoted: false,
+        clean: unquoted,
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" with content ", " content ", " body ", " saying "] {
-        if let Some(start) = lower.find(marker) {
-            let body = prompt[start + marker.len()..]
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .trim();
-            if !body.is_empty() {
-                return Some(body.to_string());
-            }
-        }
-    }
-    None
+    .read(prompt)
 }
 
 fn extract_notion_parent_page_id(prompt: &str) -> Option<String> {
@@ -32368,7 +27078,7 @@ fn looks_like_dropbox_file_list_request(prompt: &str) -> bool {
 
 fn extract_dropbox_search_query(prompt: &str) -> Option<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
-    let lower = lowercase_keeping_offsets(&normalized);
+    let lower = crate::text_safe::lower(&normalized);
     for marker in [
         "search dropbox for ",
         "find in dropbox ",
@@ -32409,95 +27119,34 @@ fn looks_like_dropbox_upload_request(prompt: &str) -> bool {
 }
 
 fn extract_dropbox_upload_title(prompt: &str) -> Option<String> {
-    if let Some(title) = extract_labeled_action_field(
-        prompt,
-        &[
-            " titled ",
-            " title:",
-            " title ",
-            " titulo:",
-            " título:",
-            " titulo ",
-            " título ",
-            " called ",
-            " named ",
+    AskedField {
+        labels: TITLE_LABELS,
+        ends: &[
+            " with content ", " content:", " content ", " contenido:", " contenido ", " body:", " cuerpo:",
+            " message:", " mensaje:", " to /",
         ],
-        &[
-            " with content ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-            " to /",
-        ],
-    ) {
-        return Some(title);
+        words: &[" titled ", " called ", " named "],
+        word_ends: &[" with content "],
+        or_quoted: false,
+        clean: |text| text.trim_matches(|ch| matches!(ch, '"' | '\'' | '.' | ',' | '!' | '?')),
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    for marker in [" titled ", " called ", " named "] {
-        if let Some(index) = lower.find(marker) {
-            let tail = prompt[index + marker.len()..].trim();
-            let end = tail
-                .to_lowercase()
-                .find(" with content ")
-                .unwrap_or(tail.len());
-            let candidate = tail[..end]
-                .trim()
-                .trim_matches(|ch: char| matches!(ch, '"' | '\'' | '.' | ',' | '!' | '?'));
-            if !candidate.is_empty() {
-                return Some(candidate.to_string());
-            }
-        }
-    }
-    None
+    .read(prompt)
 }
 
 fn extract_dropbox_upload_content(prompt: &str) -> Option<String> {
-    if let Some(content) = extract_labeled_action_field(
-        prompt,
-        &[
-            " with content ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-            " body:",
-            " cuerpo:",
-            " message:",
-            " mensaje:",
-        ],
-        &[" to /"],
-    ) {
-        return Some(content);
+    AskedField {
+        labels: CONTENT_LABELS,
+        ends: &[" to /"],
+        words: &[" with content ", " saying "],
+        word_ends: &[],
+        or_quoted: false,
+        clean: |text| text.trim_matches(['"', '\'']),
     }
-
-    let lower = lowercase_keeping_offsets(&prompt);
-    if let Some(index) = lower.find(" with content ") {
-        let content = prompt[index + " with content ".len()..]
-            .trim()
-            .trim_matches(|ch: char| matches!(ch, '"' | '\''));
-        if !content.is_empty() {
-            return Some(content.to_string());
-        }
-    }
-    if let Some(index) = lower.find(" saying ") {
-        let content = prompt[index + " saying ".len()..]
-            .trim()
-            .trim_matches(|ch: char| matches!(ch, '"' | '\''));
-        if !content.is_empty() {
-            return Some(content.to_string());
-        }
-    }
-    None
+    .read(prompt)
 }
 
 fn extract_dropbox_upload_path(prompt: &str) -> Option<String> {
-    let lower = lowercase_keeping_offsets(&prompt);
+    let lower = crate::text_safe::lower(&prompt);
     if let Some(index) = lower.find(" to /") {
         let tail = prompt[index + 4..].trim();
         let path = tail
@@ -32547,54 +27196,16 @@ fn looks_like_direct_gmail_send_request(prompt: &str) -> bool {
 }
 
 fn extract_email_subject_and_body_from_prompt(prompt: &str) -> Option<(String, String)> {
-    let subject = extract_labeled_action_field(
-        prompt,
-        &[
-            " subject:",
-            " subject ",
-            " asunto:",
-            " asunto ",
-            " title:",
-            " title ",
-            " titulo:",
-            " título:",
-            " titulo ",
-            " título ",
-        ],
-        &[
-            " body:",
-            " body ",
-            " cuerpo:",
-            " cuerpo ",
-            " message:",
-            " message ",
-            " mensaje:",
-            " mensaje ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-        ],
-    )?;
-    let body = extract_labeled_action_field(
-        prompt,
-        &[
-            " body:",
-            " body ",
-            " cuerpo:",
-            " cuerpo ",
-            " message:",
-            " message ",
-            " mensaje:",
-            " mensaje ",
-            " content:",
-            " content ",
-            " contenido:",
-            " contenido ",
-        ],
-        &[],
-    )?;
-
+    const SUBJECT: &[&str] = &[
+        " subject:", " subject ", " asunto:", " asunto ", " title:", " title ", " titulo:", " título:",
+        " titulo ", " título ",
+    ];
+    const BODY: &[&str] = &[
+        " body:", " body ", " cuerpo:", " cuerpo ", " message:", " message ", " mensaje:", " mensaje ",
+        " content:", " content ", " contenido:", " contenido ",
+    ];
+    let subject = extract_labeled_action_field(prompt, SUBJECT, BODY)?;
+    let body = extract_labeled_action_field(prompt, BODY, &[])?;
     Some((subject, body))
 }
 
@@ -33405,110 +28016,56 @@ fn execute_direct_gmail_prompt_action(
     context_size: u32,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_direct_gmail_send_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let provider = match select_workspace_mail_provider(prompt, db_arc) {
-        Ok(provider) => provider,
-        Err(error) => return Some(error),
-    };
-
-    let recipients = extract_email_candidates_from_text(prompt);
-    if recipients.is_empty() {
-        return Some("I need at least one recipient email address to send that Gmail.".to_string());
-    }
-
-    let memories = load_resume_context_memories(db_arc, current_memories);
-    let (subject, body) = match draft_email_subject_and_body_from_prompt(
-        prompt,
-        &memories,
-        backend,
-        model,
-        context_size,
-        app,
-    ) {
-        Ok(result) => result,
-        Err(error) => return Some(error),
-    };
-    if looks_like_pdf_document_request(prompt) {
-        emit_chat_activity(app, "pdf", "Building PDF attachment");
-    }
-    let attachments = build_pdf_email_attachments_from_prompt(prompt, &memories);
-    emit_chat_activity(app, "action", "Preparing confirmation");
-
-    let request = GmailSendRequest {
-        to: recipients.clone(),
-        cc: None,
-        bcc: None,
-        subject,
-        body,
-        attachments,
-    };
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::Mail { provider, request },
-    ))
+    propose_action(app, operator_permissions, prompt, looks_like_direct_gmail_send_request, || {
+        let provider = select_workspace_mail_provider(prompt, db_arc)?;
+        let to = extract_email_candidates_from_text(prompt);
+        if to.is_empty() {
+            return Err("I need at least one recipient email address to send that Gmail.".to_string());
+        }
+        let memories = load_resume_context_memories(db_arc, current_memories);
+        let (subject, body) = draft_email_subject_and_body_from_prompt(
+            prompt,
+            &memories,
+            backend,
+            model,
+            context_size,
+            app,
+        )?;
+        if looks_like_pdf_document_request(prompt) {
+            emit_chat_activity(app, "pdf", "Building PDF attachment");
+        }
+        let attachments = build_pdf_email_attachments_from_prompt(prompt, &memories);
+        emit_chat_activity(app, "action", "Preparing confirmation");
+        let request = GmailSendRequest { to, cc: None, bcc: None, subject, body, attachments };
+        Ok(PendingAgentAction::Mail { provider, request })
+    })
 }
 
 fn execute_slack_channel_list_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_slack_channel_list_request(prompt) {
-        return None;
-    }
-
-    let result = match list_slack_conversations_internal(db_arc) {
-        Ok(result) => result,
-        Err(error) => return Some(format!("I couldn't read Slack channels right now: {error}")),
-    };
-    if result.conversations.is_empty() {
-        return Some(
-            "I connected to Slack, but I can't see any workspace channels yet.".to_string(),
-        );
-    }
-
-    let shown = result
-        .conversations
-        .iter()
-        .take(8)
-        .map(|conversation| {
-            if conversation.is_private {
-                format!("#{} (private)", conversation.name)
-            } else {
-                format!("#{}", conversation.name)
-            }
-        })
-        .collect::<Vec<_>>();
-    let remaining = result.count.saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(format!(
-        "I can currently see {} Slack channel{}: {}{}.",
-        result.count,
-        if result.count == 1 { "" } else { "s" },
-        shown.join(", "),
-        suffix
-    ))
+    read_connected(prompt, looks_like_slack_channel_list_request, || {
+        let result = list_slack_conversations_internal(db_arc)
+            .map_err(|error| format!("I couldn't read Slack channels right now: {error}"))?;
+        if result.conversations.is_empty() {
+            return Err("I connected to Slack, but I can't see any workspace channels yet.".to_string());
+        }
+        let shown: Vec<_> = result
+            .conversations
+            .iter()
+            .take(8)
+            .map(|channel| {
+                format!("#{}{}", channel.name, if channel.is_private { " (private)" } else { "" })
+            })
+            .collect();
+        Ok(format!(
+            "I can currently see {} Slack channel{}: {}.",
+            result.count,
+            plural_s(result.count),
+            listed(&shown, result.count, ", ")
+        ))
+    })
 }
 
 fn execute_direct_slack_prompt_action(
@@ -33517,154 +28074,65 @@ fn execute_direct_slack_prompt_action(
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_direct_slack_send_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let channel = match extract_slack_channel_reference(prompt) {
-        Some(channel) => channel,
-        None => {
-            return Some(
-                "I need a Slack channel like #general before I can send that message.".to_string(),
-            )
+    propose_action(app, operator_permissions, prompt, looks_like_direct_slack_send_request, || {
+        let channel = extract_slack_channel_reference(prompt)
+            .ok_or("I need a Slack channel like #general before I can send that message.")?;
+        let text = extract_slack_message_body(prompt)
+            .ok_or("I need the Slack message text too, for example: send a Slack message to #general saying hello.")?;
+        if !connected_and(db_arc, |db| build_slack_status_from_db(db).message_ready) {
+            return Err("Slack is not ready yet. Open Settings > Admin > Integrations and connect the Slack workspace first.".to_string());
         }
-    };
-    let text = match extract_slack_message_body(prompt) {
-        Some(text) => text,
-        None => {
-            return Some(
-                "I need the Slack message text too, for example: send a Slack message to #general saying hello."
-                    .to_string(),
-            )
-        }
-    };
-
-    let slack_ready = db_arc
-        .lock()
-        .ok()
-        .map(|db| build_slack_status_from_db(&db).message_ready)
-        .unwrap_or(false);
-    if !slack_ready {
-        return Some(
-            "Slack is not ready yet. Open Settings > Admin > Integrations and connect the Slack workspace first."
-                .to_string(),
-        );
-    }
-
-    let request = SlackMessageRequest { channel, text };
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::SlackMessage { request },
-    ))
+        Ok(PendingAgentAction::SlackMessage { request: SlackMessageRequest { channel, text } })
+    })
 }
 
 fn execute_github_repo_list_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_github_repo_list_request(prompt) {
-        return None;
-    }
-
-    let result = match list_github_repositories_internal(db_arc) {
-        Ok(result) => result,
-        Err(error) => {
-            return Some(format!(
-                "I couldn't read GitHub repositories right now: {error}"
-            ))
+    read_connected(prompt, looks_like_github_repo_list_request, || {
+        let result = list_github_repositories_internal(db_arc)
+            .map_err(|error| format!("I couldn't read GitHub repositories right now: {error}"))?;
+        if result.repos.is_empty() {
+            return Err("Your connected GitHub account does not expose any repositories here.".to_string());
         }
-    };
-    if result.repos.is_empty() {
-        return Some(
-            "Your connected GitHub account does not expose any repositories here.".to_string(),
-        );
-    }
-
-    let shown = result
-        .repos
-        .iter()
-        .take(8)
-        .map(|repo| {
-            if repo.private {
-                format!("{} (private)", repo.full_name)
-            } else {
-                repo.full_name.clone()
-            }
-        })
-        .collect::<Vec<_>>();
-    let remaining = result.count.saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(format!(
-        "I can currently access {} GitHub repositor{}: {}{}.",
-        result.count,
-        if result.count == 1 { "y" } else { "ies" },
-        shown.join(", "),
-        suffix
-    ))
+        let shown: Vec<_> = result
+            .repos
+            .iter()
+            .take(8)
+            .map(|repo| format!("{}{}", repo.full_name, if repo.private { " (private)" } else { "" }))
+            .collect();
+        Ok(format!(
+            "I can currently access {} GitHub repositor{}: {}.",
+            result.count,
+            if result.count == 1 { "y" } else { "ies" },
+            listed(&shown, result.count, ", ")
+        ))
+    })
 }
 
 fn execute_notion_search_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_notion_search_request(prompt) {
-        return None;
-    }
-
-    let query = extract_notion_search_query(prompt).unwrap_or_else(|| prompt.trim().to_string());
-    let result = match search_notion_pages_internal(db_arc, &query) {
-        Ok(result) => result,
-        Err(error) => return Some(format!("I couldn't search Notion right now: {error}")),
-    };
-    if result.results.is_empty() {
-        return Some(format!(
-            "I searched Notion for \"{query}\", but I couldn't find any matching pages."
-        ));
-    }
-
-    let shown = result
-        .results
-        .iter()
-        .take(5)
-        .map(|item| format!("{} ({})", item.title, item.url))
-        .collect::<Vec<_>>();
-    let remaining = result.count.saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(format!(
-        "I found {} Notion page{} for \"{query}\": {}{}.",
-        result.count,
-        if result.count == 1 { "" } else { "s" },
-        shown.join(", "),
-        suffix
-    ))
+    read_connected(prompt, looks_like_notion_search_request, || {
+        let query = extract_notion_search_query(prompt).unwrap_or_else(|| prompt.trim().to_string());
+        let result = search_notion_pages_internal(db_arc, &query)
+            .map_err(|error| format!("I couldn't search Notion right now: {error}"))?;
+        if result.results.is_empty() {
+            return Err(format!(
+                "I searched Notion for \"{query}\", but I couldn't find any matching pages."
+            ));
+        }
+        let shown: Vec<_> =
+            result.results.iter().take(5).map(|item| format!("{} ({})", item.title, item.url)).collect();
+        Ok(format!(
+            "I found {} Notion page{} for \"{query}\": {}.",
+            result.count,
+            plural_s(result.count),
+            listed(&shown, result.count, ", ")
+        ))
+    })
 }
 
 fn execute_notion_page_create_prompt_action(
@@ -33673,110 +28141,48 @@ fn execute_notion_page_create_prompt_action(
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_notion_page_create_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let title = match extract_notion_page_title(prompt) {
-        Some(title) => title,
-        None => {
-            return Some(
-                "I need the Notion page title too, for example: create a Notion page titled Weekly Plan with content Finish the roadmap."
-                    .to_string(),
-            )
+    propose_action(app, operator_permissions, prompt, looks_like_notion_page_create_request, || {
+        let request = NotionPageCreateRequest {
+            title: extract_notion_page_title(prompt)
+                .ok_or("I need the Notion page title too, for example: create a Notion page titled Weekly Plan with content Finish the roadmap.")?,
+            markdown: extract_notion_page_markdown(prompt),
+            parent_page_id: extract_notion_parent_page_id(prompt),
+        };
+        if !connected_and(db_arc, |db| build_notion_status_from_db(db).page_create_ready) {
+            return Err("Notion is not connected yet for page creation.".to_string());
         }
-    };
-    let request = NotionPageCreateRequest {
-        title: title.clone(),
-        markdown: extract_notion_page_markdown(prompt),
-        parent_page_id: extract_notion_parent_page_id(prompt),
-    };
-
-    let notion_ready = db_arc
-        .lock()
-        .ok()
-        .map(|db| build_notion_status_from_db(&db).page_create_ready)
-        .unwrap_or(false);
-    if !notion_ready {
-        return Some("Notion is not connected yet for page creation.".to_string());
-    }
-
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::NotionPageCreate { request },
-    ))
+        Ok(PendingAgentAction::NotionPageCreate { request })
+    })
 }
 
 fn execute_dropbox_file_list_prompt_action(
     prompt: &str,
     db_arc: &Arc<Mutex<db::Db>>,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_dropbox_file_list_request(prompt) {
-        return None;
-    }
-
-    let query = extract_dropbox_search_query(prompt);
-    let result = match list_dropbox_files_internal(db_arc, query.as_deref()) {
-        Ok(result) => result,
-        Err(error) => return Some(format!("I couldn't read Dropbox files right now: {error}")),
-    };
-    if result.files.is_empty() {
-        return Some(match query {
-            Some(query) => format!(
-                "I searched Dropbox for \"{query}\", but I couldn't find any matching files."
-            ),
-            None => {
-                "I connected to Dropbox, but I couldn't see any files in the root view.".to_string()
-            }
-        });
-    }
-
-    let shown = result
-        .files
-        .iter()
-        .take(6)
-        .map(|item| {
-            item.path_display
-                .clone()
-                .unwrap_or_else(|| item.name.clone())
+    read_connected(prompt, looks_like_dropbox_file_list_request, || {
+        let query = extract_dropbox_search_query(prompt);
+        let result = list_dropbox_files_internal(db_arc, query.as_deref())
+            .map_err(|error| format!("I couldn't read Dropbox files right now: {error}"))?;
+        if result.files.is_empty() {
+            return Err(match query {
+                Some(query) => format!(
+                    "I searched Dropbox for \"{query}\", but I couldn't find any matching files."
+                ),
+                None => "I connected to Dropbox, but I couldn't see any files in the root view.".to_string(),
+            });
+        }
+        let shown: Vec<_> = result
+            .files
+            .iter()
+            .take(6)
+            .map(|item| item.path_display.clone().unwrap_or_else(|| item.name.clone()))
+            .collect();
+        let (count, s) = (result.count, plural_s(result.count));
+        let files = listed(&shown, count, ", ");
+        Ok(match query {
+            Some(query) => format!("I found {count} Dropbox item{s} for \"{query}\": {files}."),
+            None => format!("I can currently see {count} Dropbox item{s}: {files}."),
         })
-        .collect::<Vec<_>>();
-    let remaining = result.count.saturating_sub(shown.len());
-    let suffix = if remaining > 0 {
-        format!(" and {remaining} more")
-    } else {
-        String::new()
-    };
-
-    Some(match query {
-        Some(query) => format!(
-            "I found {} Dropbox item{} for \"{query}\": {}{}.",
-            result.count,
-            if result.count == 1 { "" } else { "s" },
-            shown.join(", "),
-            suffix
-        ),
-        None => format!(
-            "I can currently see {} Dropbox item{}: {}{}.",
-            result.count,
-            if result.count == 1 { "" } else { "s" },
-            shown.join(", "),
-            suffix
-        ),
     })
 }
 
@@ -33786,57 +28192,19 @@ fn execute_dropbox_upload_prompt_action(
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_dropbox_upload_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let title = match extract_dropbox_upload_title(prompt) {
-        Some(title) => title,
-        None => {
-            return Some(
-                "I need the Dropbox file title too, for example: create a Dropbox note titled Weekly Plan with content Finish docs."
-                    .to_string(),
-            )
+    propose_action(app, operator_permissions, prompt, looks_like_dropbox_upload_request, || {
+        let request = DropboxTextUploadRequest {
+            title: extract_dropbox_upload_title(prompt)
+                .ok_or("I need the Dropbox file title too, for example: create a Dropbox note titled Weekly Plan with content Finish docs.")?,
+            content: extract_dropbox_upload_content(prompt)
+                .ok_or("I need the Dropbox file content too, for example: create a Dropbox note titled Weekly Plan with content Finish docs.")?,
+            path: extract_dropbox_upload_path(prompt),
+        };
+        if !connected_and(db_arc, |db| build_dropbox_status_from_db(db).upload_ready) {
+            return Err("Dropbox is not connected yet for uploads.".to_string());
         }
-    };
-    let content = match extract_dropbox_upload_content(prompt) {
-        Some(content) => content,
-        None => {
-            return Some(
-                "I need the Dropbox file content too, for example: create a Dropbox note titled Weekly Plan with content Finish docs."
-                    .to_string(),
-            )
-        }
-    };
-    let request = DropboxTextUploadRequest {
-        title,
-        content,
-        path: extract_dropbox_upload_path(prompt),
-    };
-
-    let dropbox_ready = db_arc
-        .lock()
-        .ok()
-        .map(|db| build_dropbox_status_from_db(&db).upload_ready)
-        .unwrap_or(false);
-    if !dropbox_ready {
-        return Some("Dropbox is not connected yet for uploads.".to_string());
-    }
-
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::DropboxTextUpload { request },
-    ))
+        Ok(PendingAgentAction::DropboxTextUpload { request })
+    })
 }
 
 fn execute_github_issue_prompt_action(
@@ -33845,57 +28213,19 @@ fn execute_github_issue_prompt_action(
     operator_permissions: &Arc<Mutex<HashSet<String>>>,
     app: &AppHandle,
 ) -> Option<String> {
-    if !connector_actions_active() {
-        return None;
-    }
-
-    if !looks_like_github_issue_create_request(prompt) {
-        return None;
-    }
-
-    if let Err(error) =
-        ensure_operator_permission_from_set(operator_permissions, OPERATOR_OUTBOUND_ACTIONS)
-    {
-        return Some(error);
-    }
-
-    let repo = match extract_github_repo_slug(prompt) {
-        Some(repo) => repo,
-        None => {
-            return Some(
-                "I need the GitHub repo in owner/repo form before I can create an issue."
-                    .to_string(),
-            )
+    propose_action(app, operator_permissions, prompt, looks_like_github_issue_create_request, || {
+        let request = GitHubIssueCreateRequest {
+            repo: extract_github_repo_slug(prompt)
+                .ok_or("I need the GitHub repo in owner/repo form before I can create an issue.")?,
+            title: extract_github_issue_title(prompt)
+                .ok_or("I need the GitHub issue title too, for example: create a GitHub issue in owner/repo titled Fix login bug.")?,
+            body: extract_github_issue_body(prompt),
+        };
+        if !connected_and(db_arc, |db| build_github_status_from_db(db).issue_ready) {
+            return Err("GitHub is not connected yet for issue creation.".to_string());
         }
-    };
-    let title = match extract_github_issue_title(prompt) {
-        Some(title) => title,
-        None => {
-            return Some(
-                "I need the GitHub issue title too, for example: create a GitHub issue in owner/repo titled Fix login bug."
-                    .to_string(),
-            )
-        }
-    };
-    let request = GitHubIssueCreateRequest {
-        repo: repo.clone(),
-        title,
-        body: extract_github_issue_body(prompt),
-    };
-
-    let github_ready = db_arc
-        .lock()
-        .ok()
-        .map(|db| build_github_status_from_db(&db).issue_ready)
-        .unwrap_or(false);
-    if !github_ready {
-        return Some("GitHub is not connected yet for issue creation.".to_string());
-    }
-
-    Some(queue_pending_agent_action(
-        app,
-        PendingAgentAction::GitHubIssue { request },
-    ))
+        Ok(PendingAgentAction::GitHubIssue { request })
+    })
 }
 
 fn execute_restaurant_outreach_request(
@@ -34022,66 +28352,6 @@ fn execute_restaurant_outreach_request(
     ))
 }
 
-#[allow(dead_code)]
-fn configured_brave_search_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_BRAVE_SEARCH_API_KEY", "BRAVE_SEARCH_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_tavily_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_TAVILY_API_KEY", "TAVILY_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_exa_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_EXA_API_KEY", "EXA_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_firecrawl_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_firecrawl_base_url() -> String {
-    configured_nonempty_env(&["GREENCUBE_FIRECRAWL_BASE_URL", "FIRECRAWL_BASE_URL"])
-        .unwrap_or_else(|| "https://api.firecrawl.dev/v2".to_string())
-}
-
-#[allow(dead_code)]
-fn configured_cohere_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_COHERE_API_KEY", "COHERE_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_cohere_rerank_model() -> String {
-    configured_nonempty_env(&["GREENCUBE_COHERE_RERANK_MODEL", "COHERE_RERANK_MODEL"])
-        .unwrap_or_else(|| "rerank-v4.0-fast".to_string())
-}
-
-#[allow(dead_code)]
-fn configured_news_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NEWS_API_KEY", "NEWS_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_twelve_data_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_TWELVE_DATA_API_KEY", "TWELVEDATA_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_polygon_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_POLYGON_API_KEY", "POLYGON_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_open_exchange_rates_app_id() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_OPEN_EXCHANGE_RATES_APP_ID",
-        "OPEN_EXCHANGE_RATES_APP_ID",
-    ])
-}
-
 fn configured_foursquare_api_key() -> Option<String> {
     configured_nonempty_env(&[
         "GREENCUBE_FOURSQUARE_API_KEY",
@@ -34089,1377 +28359,6 @@ fn configured_foursquare_api_key() -> Option<String> {
         "FOURSQUARE_API_KEY",
         "FSQ_API_KEY",
     ])
-}
-
-#[allow(dead_code)]
-fn configured_sportmonks_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SPORTMONKS_API_KEY", "SPORTMONKS_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_odds_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_THE_ODDS_API_KEY", "THE_ODDS_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_browserless_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_BROWSERLESS_TOKEN", "BROWSERLESS_TOKEN"])
-}
-
-#[allow(dead_code)]
-fn configured_browserless_base_url() -> String {
-    configured_nonempty_env(&["GREENCUBE_BROWSERLESS_BASE_URL", "BROWSERLESS_BASE_URL"])
-        .unwrap_or_else(|| "https://production-sfo.browserless.io/content".to_string())
-}
-
-#[allow(dead_code)]
-fn configured_amadeus_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_AMADEUS_CLIENT_ID", "AMADEUS_CLIENT_ID"])
-}
-
-#[allow(dead_code)]
-fn configured_amadeus_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_AMADEUS_CLIENT_SECRET", "AMADEUS_CLIENT_SECRET"])
-}
-
-#[allow(dead_code)]
-fn configured_amadeus_credentials() -> Option<(String, String)> {
-    Some((
-        configured_amadeus_client_id()?,
-        configured_amadeus_client_secret()?,
-    ))
-}
-
-#[allow(dead_code)]
-fn parse_firecrawl_results(
-    value: &serde_json::Value,
-    limit: usize,
-) -> Vec<OperatorBrowserWebSearchItem> {
-    value["data"]["web"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let title = item["title"]
-                        .as_str()
-                        .or_else(|| item["metadata"]["title"].as_str())
-                        .unwrap_or("")
-                        .trim();
-                    let url = item["url"]
-                        .as_str()
-                        .or_else(|| item["metadata"]["sourceURL"].as_str())
-                        .or_else(|| item["metadata"]["url"].as_str())
-                        .unwrap_or("")
-                        .trim();
-                    let snippet = item["description"]
-                        .as_str()
-                        .or_else(|| item["markdown"].as_str())
-                        .unwrap_or("")
-                        .trim();
-                    if title.is_empty() || url.is_empty() {
-                        return None;
-                    }
-                    Some(OperatorBrowserWebSearchItem {
-                        title: crate::browser::truncate_chars(title.to_string(), 180),
-                        url: url.to_string(),
-                        snippet: crate::browser::truncate_chars(snippet.to_string(), 280),
-                    })
-                })
-                .take(limit.clamp(1, 10))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn provider_failure_reason(provider: &str, status: reqwest::StatusCode, body: &str) -> String {
-    let body_hint = truncate_chars(&normalize_auto_web_lookup_text(body), 180);
-    let reason = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        "monthly or rate-limit quota reached"
-    } else if status == reqwest::StatusCode::PAYMENT_REQUIRED {
-        "billing or monthly spend cap reached"
-    } else if status == reqwest::StatusCode::FORBIDDEN {
-        "subscription is not allowed to use this endpoint"
-    } else if status == reqwest::StatusCode::UNAUTHORIZED {
-        "API key was rejected"
-    } else {
-        "provider returned an unsuccessful response"
-    };
-
-    if body_hint.is_empty() {
-        format!("{provider} unavailable: {reason} (HTTP {status})")
-    } else {
-        format!("{provider} unavailable: {reason} (HTTP {status}; {body_hint})")
-    }
-}
-
-fn firecrawl_failure_reason(status: reqwest::StatusCode, body: &str) -> String {
-    provider_failure_reason("Firecrawl", status, body)
-}
-
-#[allow(dead_code)]
-fn run_firecrawl_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let Some(api_key) = configured_firecrawl_api_key() else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Firecrawl",
-                query,
-                format!(
-                    "{}/search",
-                    configured_firecrawl_base_url().trim_end_matches('/')
-                ),
-                String::new(),
-                false,
-                0,
-                "Firecrawl API key not configured",
-            )],
-        };
-    };
-
-    let client = match crate::browser::make_http_client(8) {
-        Ok(client) => client,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Firecrawl",
-                    query,
-                    format!(
-                        "{}/search",
-                        configured_firecrawl_base_url().trim_end_matches('/')
-                    ),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to create HTTP client: {error}"),
-                )],
-            };
-        }
-    };
-
-    let max = limit.clamp(1, 10);
-    let request_url = format!(
-        "{}/search",
-        configured_firecrawl_base_url().trim_end_matches('/')
-    );
-    let payload = match serde_json::to_string(&serde_json::json!({
-        "query": query,
-        "limit": max,
-        "sources": ["web"],
-        "ignoreInvalidURLs": true,
-        "timeout": 30_000,
-    })) {
-        Ok(payload) => payload,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Firecrawl",
-                    query,
-                    request_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to serialize provider request: {error}"),
-                )],
-            };
-        }
-    };
-
-    log::info!("[search] trying Firecrawl");
-    let response = match client
-        .post(&request_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .bearer_auth(api_key)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(payload)
-        .send()
-    {
-        Ok(response) => response,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Firecrawl",
-                    query,
-                    request_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Provider request failed: {error}"),
-                )],
-            };
-        }
-    };
-
-    let final_url = response.url().to_string();
-    let status = response.status();
-    let body = match response.text() {
-        Ok(body) => body,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Firecrawl",
-                    query,
-                    request_url,
-                    final_url,
-                    false,
-                    0,
-                    format!("Failed to read provider response: {error}"),
-                )],
-            };
-        }
-    };
-
-    if !status.is_success() {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Firecrawl",
-                query,
-                request_url,
-                final_url,
-                false,
-                0,
-                firecrawl_failure_reason(status, &body),
-            )],
-        };
-    }
-
-    let value: serde_json::Value = match serde_json::from_str(&body) {
-        Ok(value) => value,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Firecrawl",
-                    query,
-                    request_url,
-                    final_url,
-                    false,
-                    0,
-                    format!("Provider returned invalid JSON: {error}"),
-                )],
-            };
-        }
-    };
-
-    let results = parse_firecrawl_results(&value, max);
-    let result_count = results.len();
-    log::info!("[search] Firecrawl -> {} result(s)", result_count);
-    if results.is_empty() {
-        ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Firecrawl",
-                query,
-                request_url,
-                final_url,
-                false,
-                0,
-                "Provider returned no structured search results",
-            )],
-        }
-    } else {
-        ProviderSearchRun {
-            outcome: Some(ProviderSearchOutcome {
-                provider_name: "Firecrawl",
-                search_url: request_url.clone(),
-                final_url: final_url.clone(),
-                results,
-            }),
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Firecrawl",
-                query,
-                request_url,
-                final_url,
-                true,
-                result_count,
-                "Provider returned structured search results",
-            )],
-        }
-    }
-}
-
-#[allow(dead_code)]
-fn parse_tavily_results(
-    value: &serde_json::Value,
-    limit: usize,
-) -> Vec<OperatorBrowserWebSearchItem> {
-    value["results"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let title = item["title"].as_str()?.trim();
-                    let url = item["url"].as_str()?.trim();
-                    let snippet = item["content"]
-                        .as_str()
-                        .or_else(|| item["raw_content"].as_str())
-                        .unwrap_or("")
-                        .trim();
-                    if title.is_empty() || url.is_empty() {
-                        return None;
-                    }
-                    Some(OperatorBrowserWebSearchItem {
-                        title: crate::browser::truncate_chars(title.to_string(), 180),
-                        url: url.to_string(),
-                        snippet: crate::browser::truncate_chars(snippet.to_string(), 280),
-                    })
-                })
-                .take(limit.clamp(1, 10))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-#[allow(dead_code)]
-fn run_tavily_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let Some(api_key) = configured_tavily_api_key() else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Tavily",
-                query,
-                "https://api.tavily.com/search".to_string(),
-                String::new(),
-                false,
-                0,
-                "Tavily API key not configured",
-            )],
-        };
-    };
-
-    let client = match crate::browser::make_http_client(5) {
-        Ok(client) => client,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Tavily",
-                    query,
-                    "https://api.tavily.com/search".to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to create HTTP client: {error}"),
-                )],
-            };
-        }
-    };
-
-    let max = limit.clamp(1, 10);
-    let request_url = "https://api.tavily.com/search".to_string();
-    let payload = match serde_json::to_string(&serde_json::json!({
-        "api_key": api_key,
-        "query": query,
-        "max_results": max,
-        "search_depth": "advanced",
-        "include_answer": false,
-        "include_raw_content": false,
-        "topic": "general",
-    })) {
-        Ok(payload) => payload,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Tavily",
-                    query,
-                    request_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to serialize provider request: {error}"),
-                )],
-            };
-        }
-    };
-    log::info!("[search] trying Tavily");
-    let response = match client
-        .post(&request_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(payload)
-        .send()
-    {
-        Ok(response) => response,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Tavily",
-                    query,
-                    request_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Provider request failed: {error}"),
-                )],
-            };
-        }
-    };
-
-    let final_url = response.url().to_string();
-    let body = match response.text() {
-        Ok(body) => body,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Tavily",
-                    query,
-                    request_url,
-                    final_url,
-                    false,
-                    0,
-                    format!("Failed to read provider response: {error}"),
-                )],
-            };
-        }
-    };
-
-    let value: serde_json::Value = match serde_json::from_str(&body) {
-        Ok(value) => value,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Tavily",
-                    query,
-                    request_url,
-                    final_url,
-                    false,
-                    0,
-                    format!("Provider returned invalid JSON: {error}"),
-                )],
-            };
-        }
-    };
-
-    let results = parse_tavily_results(&value, max);
-    let result_count = results.len();
-    log::info!("[search] Tavily -> {} result(s)", result_count);
-    if results.is_empty() {
-        ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Tavily",
-                query,
-                request_url,
-                final_url,
-                false,
-                0,
-                "Provider returned no structured search results",
-            )],
-        }
-    } else {
-        ProviderSearchRun {
-            outcome: Some(ProviderSearchOutcome {
-                provider_name: "Tavily",
-                search_url: request_url.clone(),
-                final_url: final_url.clone(),
-                results,
-            }),
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Tavily",
-                query,
-                request_url,
-                final_url,
-                true,
-                result_count,
-                "Provider returned structured search results",
-            )],
-        }
-    }
-}
-
-#[allow(dead_code)]
-fn parse_exa_results(value: &serde_json::Value, limit: usize) -> Vec<OperatorBrowserWebSearchItem> {
-    value["results"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let title = item["title"].as_str()?.trim();
-                    let url = item["url"].as_str()?.trim();
-                    let snippet = item["text"]
-                        .as_str()
-                        .or_else(|| item["highlight"].as_str())
-                        .unwrap_or("")
-                        .trim();
-                    if title.is_empty() || url.is_empty() {
-                        return None;
-                    }
-                    Some(OperatorBrowserWebSearchItem {
-                        title: crate::browser::truncate_chars(title.to_string(), 180),
-                        url: url.to_string(),
-                        snippet: crate::browser::truncate_chars(snippet.to_string(), 280),
-                    })
-                })
-                .take(limit.clamp(1, 10))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-#[allow(dead_code)]
-fn run_exa_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let Some(api_key) = configured_exa_api_key() else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Exa",
-                query,
-                "https://api.exa.ai/search".to_string(),
-                String::new(),
-                false,
-                0,
-                "Exa API key not configured",
-            )],
-        };
-    };
-
-    let client = match crate::browser::make_http_client(5) {
-        Ok(client) => client,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Exa",
-                    query,
-                    "https://api.exa.ai/search".to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to create HTTP client: {error}"),
-                )],
-            };
-        }
-    };
-
-    let max = limit.clamp(1, 10);
-    let request_url = "https://api.exa.ai/search".to_string();
-    let payload = match serde_json::to_string(&serde_json::json!({
-        "query": query,
-        "numResults": max,
-        "type": "auto",
-        "contents": {
-            "text": {
-                "maxCharacters": 400
-            }
-        }
-    })) {
-        Ok(payload) => payload,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Exa",
-                    query,
-                    request_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to serialize provider request: {error}"),
-                )],
-            };
-        }
-    };
-    log::info!("[search] trying Exa");
-    let response = match client
-        .post(&request_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header("x-api-key", api_key)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(payload)
-        .send()
-    {
-        Ok(response) => response,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Exa",
-                    query,
-                    request_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Provider request failed: {error}"),
-                )],
-            };
-        }
-    };
-
-    let final_url = response.url().to_string();
-    let body = match response.text() {
-        Ok(body) => body,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Exa",
-                    query,
-                    request_url,
-                    final_url,
-                    false,
-                    0,
-                    format!("Failed to read provider response: {error}"),
-                )],
-            };
-        }
-    };
-
-    let value: serde_json::Value = match serde_json::from_str(&body) {
-        Ok(value) => value,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Exa",
-                    query,
-                    request_url,
-                    final_url,
-                    false,
-                    0,
-                    format!("Provider returned invalid JSON: {error}"),
-                )],
-            };
-        }
-    };
-
-    let results = parse_exa_results(&value, max);
-    let result_count = results.len();
-    log::info!("[search] Exa -> {} result(s)", result_count);
-    if results.is_empty() {
-        ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Exa",
-                query,
-                request_url,
-                final_url,
-                false,
-                0,
-                "Provider returned no structured search results",
-            )],
-        }
-    } else {
-        ProviderSearchRun {
-            outcome: Some(ProviderSearchOutcome {
-                provider_name: "Exa",
-                search_url: request_url.clone(),
-                final_url: final_url.clone(),
-                results,
-            }),
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Exa",
-                query,
-                request_url,
-                final_url,
-                true,
-                result_count,
-                "Provider returned structured search results",
-            )],
-        }
-    }
-}
-
-#[allow(dead_code)]
-fn parse_brave_api_results(
-    value: &serde_json::Value,
-    limit: usize,
-) -> Vec<OperatorBrowserWebSearchItem> {
-    value["web"]["results"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let title = item["title"].as_str()?.trim();
-                    let url = item["url"].as_str()?.trim();
-                    let snippet = item["description"].as_str().unwrap_or("").trim();
-                    if title.is_empty() || url.is_empty() {
-                        return None;
-                    }
-                    Some(OperatorBrowserWebSearchItem {
-                        title: crate::browser::truncate_chars(title.to_string(), 180),
-                        url: url.to_string(),
-                        snippet: crate::browser::truncate_chars(snippet.to_string(), 280),
-                    })
-                })
-                .take(limit.clamp(1, 10))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-#[allow(dead_code)]
-fn brave_api_failure_reason(status: reqwest::StatusCode, body: &str) -> String {
-    let body_hint = truncate_chars(&normalize_auto_web_lookup_text(body), 180);
-    let reason = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        "monthly or rate-limit quota reached"
-    } else if status == reqwest::StatusCode::PAYMENT_REQUIRED {
-        "billing or monthly spend cap reached"
-    } else if status == reqwest::StatusCode::FORBIDDEN {
-        "subscription is not allowed to use this Brave endpoint"
-    } else if status == reqwest::StatusCode::UNAUTHORIZED {
-        "API key was rejected"
-    } else {
-        "provider returned an unsuccessful response"
-    };
-
-    if body_hint.is_empty() {
-        format!("Brave API unavailable: {reason} (HTTP {status})")
-    } else {
-        format!("Brave API unavailable: {reason} (HTTP {status}; {body_hint})")
-    }
-}
-
-#[allow(dead_code)]
-fn run_brave_api_search(query: &str, limit: usize) -> ProviderSearchRun {
-    let Some(api_key) = configured_brave_search_api_key() else {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Brave API",
-                query,
-                "https://api.search.brave.com/res/v1/web/search".to_string(),
-                String::new(),
-                false,
-                0,
-                "Brave Search API key not configured",
-            )],
-        };
-    };
-
-    let client = match crate::browser::make_http_client(5) {
-        Ok(client) => client,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Brave API",
-                    query,
-                    "https://api.search.brave.com/res/v1/web/search".to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    format!("Failed to create HTTP client: {error}"),
-                )],
-            };
-        }
-    };
-
-    let max = limit.clamp(1, 10);
-    let mut url = match reqwest::Url::parse("https://api.search.brave.com/res/v1/web/search") {
-        Ok(url) => url,
-        Err(_) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Brave API",
-                    query,
-                    "https://api.search.brave.com/res/v1/web/search".to_string(),
-                    String::new(),
-                    false,
-                    0,
-                    "Failed to construct Brave API URL",
-                )],
-            };
-        }
-    };
-    url.query_pairs_mut()
-        .append_pair("q", query)
-        .append_pair("count", &max.to_string())
-        .append_pair("search_lang", "en")
-        .append_pair("country", "US")
-        .append_pair("safesearch", "off");
-    let search_url = url.to_string();
-
-    log::info!("[search] trying Brave API");
-    let response = match client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header("X-Subscription-Token", api_key)
-        .send()
-    {
-        Ok(response) => response,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Brave API",
-                    query,
-                    search_url,
-                    String::new(),
-                    false,
-                    0,
-                    format!("Provider request failed: {error}"),
-                )],
-            };
-        }
-    };
-
-    let final_url = response.url().to_string();
-    let status = response.status();
-    let body = match response.text() {
-        Ok(body) => body,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Brave API",
-                    query,
-                    search_url,
-                    final_url,
-                    false,
-                    0,
-                    format!("Failed to read provider response: {error}"),
-                )],
-            };
-        }
-    };
-
-    if !status.is_success() {
-        return ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Brave API",
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                brave_api_failure_reason(status, &body),
-            )],
-        };
-    }
-
-    let value: serde_json::Value = match serde_json::from_str(&body) {
-        Ok(value) => value,
-        Err(error) => {
-            return ProviderSearchRun {
-                outcome: None,
-                trace_steps: vec![make_operator_web_search_trace_step(
-                    "search",
-                    "Brave API",
-                    query,
-                    search_url,
-                    final_url,
-                    false,
-                    0,
-                    format!("Provider returned invalid JSON: {error}"),
-                )],
-            };
-        }
-    };
-
-    let results = parse_brave_api_results(&value, max);
-    let result_count = results.len();
-    log::info!("[search] Brave API -> {} result(s)", result_count);
-    if results.is_empty() {
-        ProviderSearchRun {
-            outcome: None,
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Brave API",
-                query,
-                search_url,
-                final_url,
-                false,
-                0,
-                "Provider returned no structured search results",
-            )],
-        }
-    } else {
-        ProviderSearchRun {
-            outcome: Some(ProviderSearchOutcome {
-                provider_name: "Brave API",
-                search_url: search_url.clone(),
-                final_url: final_url.clone(),
-                results,
-            }),
-            trace_steps: vec![make_operator_web_search_trace_step(
-                "search",
-                "Brave API",
-                query,
-                search_url,
-                final_url,
-                true,
-                result_count,
-                "Provider returned structured search results",
-            )],
-        }
-    }
-}
-
-/// You.com's keyless search: "No API key, no account, no credit card. 100 Web
-/// Search API queries/day" for each connection (you.com/pricing, 2026-10-12),
-/// the default of AnythingLLM. It answered from a cloud server every scraped
-/// search page refused, in about a second, with dated results. When the day's
-/// queries are used up it fails like any page and the others answer.
-fn run_youcom_keyless_search(query: &str, limit: usize) -> ProviderSearchRun {
-    const PROVIDER: &str = "You.com";
-    let max = limit.clamp(1, 10);
-    let mut url = reqwest::Url::parse("https://api.you.com/v1/agents/search").expect("a fixed address");
-    url.query_pairs_mut().append_pair("query", query).append_pair("count", &max.to_string());
-    let search_url = url.to_string();
-    let failed = |final_url: String, note: String| ProviderSearchRun {
-        outcome: None,
-        trace_steps: vec![make_operator_web_search_trace_step(
-            "search", PROVIDER, query, search_url.clone(), final_url, false, 0, note,
-        )],
-    };
-    // About a second as a rule; one answer took 6 s (2026-10-12).
-    let client = match crate::browser::make_http_client(8) {
-        Ok(client) => client,
-        Err(error) => return failed(String::new(), format!("Failed to create HTTP client: {error}")),
-    };
-    log::info!("[search] trying You.com");
-    let response = match client
-        .get(url)
-        .header(reqwest::header::USER_AGENT, crate::browser::USER_AGENT_BROWSER)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-    {
-        Ok(response) => response,
-        Err(error) => return failed(String::new(), format!("Provider request failed: {error}")),
-    };
-    let final_url = response.url().to_string();
-    let status = response.status();
-    if !status.is_success() {
-        return failed(final_url, format!("Provider returned HTTP {}", status.as_u16()));
-    }
-    let value: serde_json::Value = match response.text().ok().and_then(|body| serde_json::from_str(&body).ok()) {
-        Some(value) => value,
-        None => return failed(final_url, "Provider returned no readable JSON".to_string()),
-    };
-    let results = parse_youcom_results(&value, max);
-    log::info!("[search] You.com -> {} result(s)", results.len());
-    if results.is_empty() {
-        return failed(final_url, "Provider returned no structured search results".to_string());
-    }
-    let count = results.len();
-    ProviderSearchRun {
-        outcome: Some(ProviderSearchOutcome {
-            provider_name: PROVIDER,
-            search_url: search_url.clone(),
-            final_url: final_url.clone(),
-            results,
-        }),
-        trace_steps: vec![make_operator_web_search_trace_step(
-            "search",
-            PROVIDER,
-            query,
-            search_url,
-            final_url,
-            true,
-            count,
-            "Provider returned structured search results",
-        )],
-    }
-}
-
-/// You.com's results as search items: web results, then news. Pure, for
-/// tests.
-fn parse_youcom_results(value: &serde_json::Value, max: usize) -> Vec<OperatorBrowserWebSearchItem> {
-    let section = |name: &str| value["results"][name].as_array().cloned().unwrap_or_default();
-    let mut seen = HashSet::new();
-    section("web")
-        .into_iter()
-        .chain(section("news"))
-        .filter_map(|item| {
-            let url = item["url"].as_str()?.trim().to_string();
-            let title = item["title"].as_str()?.trim().to_string();
-            if url.is_empty() || title.is_empty() || !seen.insert(url.clone()) {
-                return None;
-            }
-            let mut said: Vec<String> = item["snippets"]
-                .as_array()
-                .map(|snippets| snippets.iter().filter_map(|s| s.as_str()).map(|s| s.trim().to_string()).collect())
-                .unwrap_or_default();
-            if let Some(description) = item["description"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
-                if !said.iter().any(|s| s.contains(description)) {
-                    said.insert(0, description.to_string());
-                }
-            }
-            // Not "page_age": it is when You.com last saw the page, not when the
-            // text was written. A Reuters topic page's old summary ("the
-            // frontrunner for the Republican nomination in the 2024 election")
-            // came dated today, and the answer said "Reuters on October 12,
-            // 2026, stated…" (2026-10-12).
-            let snippet = truncate_chars(&said.join(" "), 400);
-            Some(OperatorBrowserWebSearchItem { title, url, snippet })
-        })
-        .take(max)
-        .collect()
-}
-
-#[allow(dead_code)]
-fn should_use_brave_answers_for_prompt(prompt: &str) -> bool {
-    let lower = crate::text_safe::lower(&normalize_auto_web_lookup_text(prompt));
-    if lower.is_empty() || looks_like_compound_live_lookup(&lower) {
-        return false;
-    }
-
-    if looks_like_next_fixture_lookup(&lower)
-        || looks_like_upcoming_event_lookup(&lower)
-        || looks_like_roster_lookup(&lower)
-        || looks_like_current_event_outcome_lookup(&lower)
-        || looks_like_broad_current_events_lookup(&lower)
-        || looks_like_price_lookup(&lower)
-        || looks_like_news_lookup(&lower)
-        || looks_like_places_lookup(&lower)
-        || looks_like_flight_lookup(&lower)
-        || looks_like_odds_lookup(&lower)
-        || looks_like_book_lookup(&lower)
-        || looks_like_research_lookup(&lower)
-    {
-        return false;
-    }
-
-    if [
-        "list ",
-        "last ",
-        "latest ",
-        "news",
-        "schedule",
-        "tour",
-        "concert",
-        "show",
-        "restaurant",
-        "near me",
-        "compare",
-        "sources",
-        "citations",
-    ]
-    .iter()
-    .any(|term| lower.contains(term))
-    {
-        return false;
-    }
-
-    let is_simple_question = [
-        "who ",
-        "who is ",
-        "who was ",
-        "who wrote ",
-        "what ",
-        "what is ",
-        "where ",
-        "where is ",
-        "when ",
-        "when did ",
-    ]
-    .iter()
-    .any(|prefix| lower.starts_with(prefix));
-
-    matches!(
-        classify_auto_web_lookup_topic(&lower),
-        AutoWebLookupTopic::Generic | AutoWebLookupTopic::PublicFigureCurrent
-    ) && (is_simple_question
-        || looks_like_general_factual_lookup(&lower)
-        || reads_like_a_question(&lower))
-}
-
-#[allow(dead_code)]
-fn strip_brave_answer_special_tags(content: &str) -> String {
-    let mut cleaned = String::with_capacity(content.len());
-    let mut rest = content;
-    loop {
-        let Some(start) = rest.find('<') else {
-            cleaned.push_str(rest);
-            break;
-        };
-        cleaned.push_str(&rest[..start]);
-        let tag_rest = &rest[start..];
-        let Some(end) = tag_rest.find('>') else {
-            cleaned.push_str(tag_rest);
-            break;
-        };
-        let tag_name = tag_rest[1..end]
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim_matches('/');
-        if matches!(tag_name, "citation" | "enum_item" | "usage") {
-            let close_tag = format!("</{tag_name}>");
-            if let Some(close_index) = tag_rest.find(&close_tag) {
-                rest = &tag_rest[close_index + close_tag.len()..];
-            } else {
-                rest = &tag_rest[end + 1..];
-            }
-        } else {
-            cleaned.push_str(&tag_rest[..=end]);
-            rest = &tag_rest[end + 1..];
-        }
-    }
-
-    compact_auto_web_lookup_answer(&sanitize_auto_web_lookup_answer(&cleaned))
-}
-
-#[allow(dead_code)]
-fn try_brave_answers_direct_answer(prompt: &str) -> Option<String> {
-    if !should_use_brave_answers_for_prompt(prompt) {
-        return None;
-    }
-
-    let Some(api_key) = configured_brave_search_api_key() else {
-        return None;
-    };
-
-    let client = crate::browser::make_http_client(12).ok()?;
-    let endpoint = "https://api.search.brave.com/res/v1/chat/completions";
-    log::info!("[answer] trying Brave Answers");
-    let payload = serde_json::json!({
-        "model": "brave",
-        "stream": false,
-        "messages": [
-            {
-                "role": "user",
-                "content": format!(
-                    "Answer this factual question directly and concisely. If the live web does not verify the answer, say that it could not be verified. Question: {}",
-                    prompt.trim()
-                )
-            }
-        ],
-        "country": "US",
-        "language": "en",
-        "enable_research": false
-    });
-
-    let response = client
-        .post(endpoint)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .header("x-subscription-token", api_key)
-        .body(payload.to_string())
-        .send()
-        .ok()?;
-
-    let status = response.status();
-    let body = response.text().ok()?;
-    if !status.is_success() {
-        log::info!("[answer] {}", brave_api_failure_reason(status, &body));
-        return None;
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let content = value["choices"][0]["message"]["content"].as_str()?;
-    let answer = strip_brave_answer_special_tags(content);
-    if answer.is_empty()
-        || looks_like_failed_auto_web_lookup_answer(&answer)
-        || !answer_contains_concrete_fact(prompt, &answer)
-    {
-        return None;
-    }
-
-    Some(answer)
-}
-
-#[allow(dead_code)]
-fn run_searxng_search(query: &str, limit: usize) -> Vec<OperatorBrowserWebSearchItem> {
-    let client = match crate::browser::make_http_client(6) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    let max = limit.clamp(1, 10);
-
-    for instance in SEARXNG_INSTANCES {
-        let base = match reqwest::Url::parse(instance) {
-            Ok(u) => u,
-            Err(_) => continue,
-        };
-        let mut url = match base.join("/search") {
-            Ok(u) => u,
-            Err(_) => continue,
-        };
-        url.query_pairs_mut()
-            .append_pair("q", query)
-            .append_pair("format", "json")
-            .append_pair("categories", "general")
-            .append_pair("language", "en-US");
-
-        log::info!("[searxng] trying {instance}");
-        let body = match client
-            .get(url.as_str())
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
-            .send()
-            .and_then(|r| r.text())
-        {
-            Ok(b) => b,
-            Err(e) => {
-                log::info!("[searxng] {instance} failed: {e}");
-                continue;
-            }
-        };
-
-        let data: serde_json::Value = match serde_json::from_str(&body) {
-            Ok(v) => v,
-            Err(_) => {
-                log::info!("[searxng] {instance} returned non-JSON");
-                continue;
-            }
-        };
-
-        let Some(arr) = data["results"].as_array() else {
-            continue;
-        };
-
-        let results: Vec<OperatorBrowserWebSearchItem> = arr
-            .iter()
-            .filter_map(|r| {
-                let url = r["url"].as_str()?.trim().to_string();
-                let title = r["title"].as_str().unwrap_or("").trim().to_string();
-                let snippet = r["content"].as_str().unwrap_or("").trim().to_string();
-                if url.is_empty() || title.is_empty() {
-                    return None;
-                }
-                Some(OperatorBrowserWebSearchItem {
-                    title: crate::browser::truncate_chars(title, 180),
-                    url,
-                    snippet: crate::browser::truncate_chars(snippet, 280),
-                })
-            })
-            .take(max)
-            .collect();
-
-        log::info!("[searxng] {instance} → {} results", results.len());
-        if !results.is_empty() {
-            return results;
-        }
-    }
-
-    Vec::new()
-}
-
-/// Diagnostic only. Marginalia's former no-key endpoint now returns 401 and
-/// its public endpoint advertises a non-commercial content license, so it is
-/// not part of the automatic product search chain.
-#[allow(dead_code)]
-fn run_marginalia_search(query: &str, limit: usize) -> Vec<OperatorBrowserWebSearchItem> {
-    let client = match crate::browser::make_http_client(6) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    let max = limit.clamp(1, 10);
-    let encoded: String = query
-        .chars()
-        .flat_map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '~' {
-                vec![c]
-            } else if c == ' ' {
-                vec!['+']
-            } else {
-                format!("%{:02X}", c as u32).chars().collect()
-            }
-        })
-        .collect();
-    let url = format!("https://api.marginalia.nu/api/search/{encoded}");
-    let body = match client
-        .get(&url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .and_then(|r| r.text())
-    {
-        Ok(b) => b,
-        Err(e) => {
-            log::info!("[marginalia] failed: {e}");
-            return Vec::new();
-        }
-    };
-    let data: serde_json::Value = match serde_json::from_str(&body) {
-        Ok(v) => v,
-        Err(_) => {
-            log::info!("[marginalia] non-JSON response");
-            return Vec::new();
-        }
-    };
-    let Some(arr) = data["results"].as_array() else {
-        return Vec::new();
-    };
-    arr.iter()
-        .filter_map(|r| {
-            let url = r["url"].as_str()?.trim().to_string();
-            let title = r["title"].as_str().unwrap_or("").trim().to_string();
-            let snippet = r["description"].as_str().unwrap_or("").trim().to_string();
-            if url.is_empty() || title.is_empty() {
-                return None;
-            }
-            Some(OperatorBrowserWebSearchItem {
-                title: crate::browser::truncate_chars(title, 180),
-                url,
-                snippet: crate::browser::truncate_chars(snippet, 280),
-            })
-        })
-        .take(max)
-        .collect()
 }
 
 /// Fetch a short weather summary from wttr.in (open, no key required).
@@ -35829,66 +28728,6 @@ fn format_currency_price(value: f64, currency: &str) -> String {
     }
 }
 
-const LIVE_SEARCH_CORRECTION_VOCAB: &[&str] = &[
-    "current",
-    "price",
-    "latest",
-    "today",
-    "right",
-    "weather",
-    "forecast",
-    "temperature",
-    "news",
-    "headline",
-    "headlines",
-    "stock",
-    "share",
-    "market",
-    "exchange",
-    "rate",
-    "convert",
-    "result",
-    "results",
-    "outcome",
-    "schedule",
-    "standings",
-    "fixture",
-    "fixtures",
-    "roster",
-    "squad",
-    "lineup",
-    "launch",
-    "mission",
-    "president",
-    "minister",
-    "governor",
-    "bitcoin",
-    "ethereum",
-    "solana",
-    "dogecoin",
-    "cardano",
-    "silver",
-    "gold",
-    "platinum",
-    "palladium",
-    "copper",
-    "crude",
-    "brent",
-    "natural",
-    "apple",
-    "microsoft",
-    "alphabet",
-    "amazon",
-    "tesla",
-    "meta",
-    "nvidia",
-    "netflix",
-    "palantir",
-    "intel",
-    "nasdaq",
-    "composite",
-];
-
 fn limited_levenshtein_distance(a: &str, b: &str, max_distance: usize) -> Option<usize> {
     let a_chars = a.chars().collect::<Vec<_>>();
     let b_chars = b.chars().collect::<Vec<_>>();
@@ -35917,94 +28756,8 @@ fn limited_levenshtein_distance(a: &str, b: &str, max_distance: usize) -> Option
     (distance <= max_distance).then_some(distance)
 }
 
-/// Names in the correction list: companies, coins, metals, indexes. A typo is
-/// corrected to one only in a question about prices or shares: "tell me about
-/// sivers semiconductors" became "silver semiconductors", two letters away,
-/// and the answer was read from bullion dealers' pages (2026-10-12), while
-/// "nvdias stock price" still needs "nvidia".
-const LIVE_SEARCH_CORRECTION_NAMES: &[&str] = &[
-    "bitcoin", "ethereum", "solana", "dogecoin", "cardano", "silver", "gold", "platinum", "palladium", "copper",
-    "crude", "brent", "natural", "apple", "microsoft", "alphabet", "amazon", "tesla", "meta", "nvidia", "netflix",
-    "palantir", "intel", "nasdaq", "composite",
-];
-
-/// A question about prices or shares, from its own words only (the price
-/// checks read corrected words, so they cannot be asked here).
-fn asks_about_markets_plainly(query: &str) -> bool {
-    const MARKET_WORDS: &[&str] = &[
-        "price", "prices", "stock", "stocks", "share", "shares", "quote", "ticker", "trading", "worth", "cost",
-        "value", "market", "crypto", "coin", "rate", "precio", "precios", "cotiza", "cotizacion", "accion",
-        "acciones", "vale", "bolsa",
-    ];
-    let lower = without_accents(&query.to_lowercase());
-    split_query_tokens_lower(&lower).iter().any(|token| MARKET_WORDS.contains(&token.as_str()))
-        || asks_for_earnings_outlook(query)
-}
-
-fn find_live_search_token_correction(token: &str, names_allowed: bool) -> Option<&'static str> {
-    if token.len() < 4 || token.chars().any(|ch| !ch.is_ascii_lowercase()) {
-        return None;
-    }
-    if LIVE_SEARCH_CORRECTION_VOCAB.contains(&token) {
-        return None;
-    }
-
-    let max_distance = if token.len() >= 6 { 2 } else { 1 };
-    let token_prefix_len = token.len().min(2);
-    let token_prefix = &token[..token_prefix_len];
-    let mut best: Option<(&'static str, usize)> = None;
-
-    for candidate in LIVE_SEARCH_CORRECTION_VOCAB {
-        if !names_allowed && LIVE_SEARCH_CORRECTION_NAMES.contains(candidate) {
-            continue;
-        }
-        if candidate.len().abs_diff(token.len()) > max_distance {
-            continue;
-        }
-        if !candidate.starts_with(token_prefix) {
-            continue;
-        }
-        let Some(distance) = limited_levenshtein_distance(token, candidate, max_distance) else {
-            continue;
-        };
-        let replace = best
-            .as_ref()
-            .map(|(_, best_distance)| distance < *best_distance)
-            .unwrap_or(true);
-        if replace {
-            best = Some((candidate, distance));
-        }
-    }
-
-    best.map(|(candidate, _)| candidate)
-}
-
-fn build_corrected_live_search_query(query: &str) -> Option<String> {
-    let tokens = split_query_tokens_lower(query);
-    if tokens.is_empty() {
-        return None;
-    }
-
-    let names_allowed = asks_about_markets_plainly(query);
-    let mut changed = false;
-    let corrected = tokens
-        .into_iter()
-        .map(|token| {
-            if let Some(replacement) = find_live_search_token_correction(&token, names_allowed) {
-                changed = true;
-                replacement.to_string()
-            } else {
-                token
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    changed.then_some(corrected)
-}
-
 fn extract_crypto_price_target(query: &str) -> Option<(&'static str, &'static str)> {
-    let lower = build_corrected_live_search_query(query).unwrap_or_else(|| query.to_lowercase());
+    let lower = query.to_lowercase();
     let tokens = lower
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -36055,10 +28808,8 @@ enum MarketQuoteKind {
 }
 
 fn extract_market_quote_target(query: &str) -> Option<(String, String, MarketQuoteKind)> {
-    let corrected =
-        build_corrected_live_search_query(query).unwrap_or_else(|| query.to_lowercase());
     // Accents off, so "petróleo" finds "petroleo".
-    let lower = without_accents(&corrected.to_lowercase());
+    let lower = without_accents(&query.to_lowercase());
     let tokens = split_query_tokens_lower(&lower);
 
     for (needle, symbol, label, kind) in [
@@ -36317,14 +29068,7 @@ fn yahoo_chart_quote(symbol: &str) -> Option<(String, String, serde_json::Value)
             .append_pair("range", "1d");
         let requested_url = api_url.to_string();
         log::info!("[search] trying Yahoo Finance quote API ({host})");
-        let response = client
-            .get(api_url)
-            .header(reqwest::header::USER_AGENT, crate::browser::USER_AGENT_BROWSER)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-            .ok()?;
-        let final_url = response.url().to_string();
-        let data: serde_json::Value = serde_json::from_str(&response.text().ok()?).ok()?;
+        let Reply { data, answered: final_url, .. } = ask_with(&client, &requested_url, None)?;
         let meta = data["chart"]["result"].as_array()?.first()?["meta"].clone();
         meta["regularMarketPrice"].as_f64()?;
         Some((requested_url, final_url, meta))
@@ -36382,32 +29126,19 @@ fn try_yahoo_finance_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearc
     };
     let page_url = format!("https://finance.yahoo.com/quote/{symbol}");
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: match kind {
-                MarketQuoteKind::Index => format!("{label} quote"),
-                MarketQuoteKind::Equity => format!("{short_name} stock price"),
-                MarketQuoteKind::Commodity => format!("{label} price"),
-            },
-            url: page_url,
-            snippet,
-        }],
-        note: format!("Fetched current market quote for {label} via Yahoo Finance chart API"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Yahoo Finance API",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current market quote for {label}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: match kind {
+            MarketQuoteKind::Index => format!("{label} quote"),
+            MarketQuoteKind::Equity => format!("{short_name} stock price"),
+            MarketQuoteKind::Commodity => format!("{label} price"),
+        },
+        url: page_url,
+        snippet,
+    };
+    let fetched = format!("Fetched current market quote for {label}");
+    let mut found = fetched_result(query, "Yahoo Finance API", requested_url, final_url, vec![item], fetched);
+    found.note = format!("Fetched current market quote for {label} via Yahoo Finance chart API");
+    Some(found)
 }
 
 /// A question about what is expected of a listed company: its next results,
@@ -36692,70 +29423,6 @@ fn try_earnings_outlook_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
     })
 }
 
-fn normalize_currency_aliases(query: &str) -> String {
-    // Accents off, so "dólares" is "dolares"; the longest names first, so
-    // "canadian dollar" is not read as "canadian" and "dollar", which turned
-    // a question about Canadian dollars into one about US dollars
-    // (2026-10-11).
-    let mut normalized = format!(" {} ", without_accents(&query.to_lowercase()));
-    let mut aliases = [
-        ("united states dollar", " usd "),
-        ("us dollars", " usd "),
-        ("us dollar", " usd "),
-        ("dollars", " usd "),
-        ("dollar", " usd "),
-        ("euros", " eur "),
-        ("euro", " eur "),
-        ("british pounds", " gbp "),
-        ("british pound", " gbp "),
-        ("pounds sterling", " gbp "),
-        ("pound sterling", " gbp "),
-        ("pounds", " gbp "),
-        ("pound", " gbp "),
-        ("japanese yen", " jpy "),
-        ("yen", " jpy "),
-        ("canadian dollars", " cad "),
-        ("canadian dollar", " cad "),
-        ("australian dollars", " aud "),
-        ("australian dollar", " aud "),
-        ("swiss francs", " chf "),
-        ("swiss franc", " chf "),
-        ("chinese yuan", " cny "),
-        ("yuan", " cny "),
-        ("renminbi", " cny "),
-        ("indian rupees", " inr "),
-        ("indian rupee", " inr "),
-        ("rupees", " inr "),
-        ("rupee", " inr "),
-        ("mexican pesos", " mxn "),
-        ("mexican peso", " mxn "),
-        // In Spanish: "¿A cuánto está el dólar en euros?" was not read as a
-        // currency question at all (2026-10-11).
-        ("dolares estadounidenses", " usd "),
-        ("dolares canadienses", " cad "),
-        ("dolar canadiense", " cad "),
-        ("dolares australianos", " aud "),
-        ("dolar australiano", " aud "),
-        ("dolares", " usd "),
-        ("dolar", " usd "),
-        ("libras esterlinas", " gbp "),
-        ("libra esterlina", " gbp "),
-        ("libras", " gbp "),
-        ("yenes", " jpy "),
-        ("francos suizos", " chf "),
-        ("franco suizo", " chf "),
-        ("yuanes", " cny "),
-        ("rupias", " inr "),
-        ("pesos mexicanos", " mxn "),
-        ("peso mexicano", " mxn "),
-    ];
-    aliases.sort_by_key(|(alias, _)| std::cmp::Reverse(alias.len()));
-    for (alias, code) in aliases {
-        normalized = normalized.replace(alias, code);
-    }
-    normalized
-}
-
 fn extract_price_quote_currency(query: &str) -> String {
     if query.contains('€') {
         return "EUR".to_string();
@@ -36767,52 +29434,7 @@ fn extract_price_quote_currency(query: &str) -> String {
         return "JPY".to_string();
     }
 
-    normalize_currency_aliases(query)
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .find(|token| is_currency_code(token))
-        .map(str::to_ascii_uppercase)
-        .unwrap_or_else(|| "USD".to_string())
-}
-
-fn is_currency_code(token: &str) -> bool {
-    matches!(
-        token,
-        "usd" | "eur" | "gbp" | "jpy" | "cad" | "aud" | "chf" | "cny" | "inr" | "mxn"
-    )
-}
-
-fn extract_exchange_rate_target(query: &str) -> Option<(String, String, f64)> {
-    let lower = crate::text_safe::lower(&query);
-    if !["exchange rate", "convert", " to ", " in ", " en ", "cambio", "convierte", "/"]
-        .iter()
-        .any(|joint| lower.contains(joint))
-    {
-        return None;
-    }
-
-    let normalized = normalize_currency_aliases(query);
-    let tokens = normalized
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.')
-        .filter(|token| !token.is_empty())
-        .map(|token| token.to_lowercase())
-        .collect::<Vec<_>>();
-
-    let mut codes = Vec::new();
-    for token in &tokens {
-        if is_currency_code(token) && !codes.contains(token) {
-            codes.push(token.clone());
-        }
-    }
-    if codes.len() < 2 {
-        return None;
-    }
-
-    let amount = tokens
-        .iter()
-        .find_map(|token| token.parse::<f64>().ok())
-        .unwrap_or(1.0);
-
-    Some((codes[0].to_uppercase(), codes[1].to_uppercase(), amount))
+    crate::currency::first_named(query).unwrap_or_else(|| "USD".to_string())
 }
 
 /// One fact from a backup source, in the shape every source hands over. The
@@ -36822,29 +29444,59 @@ fn extract_exchange_rate_target(query: &str) -> Option<(String, String, f64)> {
 /// thrown away (2026-10-05).
 fn single_fact_result(query: &str, source: &str, url: &str, title: String, snippet: String, note: String) -> OperatorBrowserWebSearchResult {
     log::info!("[search] answered by the backup source {source}");
+    let item = OperatorBrowserWebSearchItem { title, url: url.to_string(), snippet };
+    let mut found = fetched_result(query, source, url, url, vec![item], &note);
+    found.note = note;
+    found
+}
+
+/// What a data service gave: `fetched` says what it is, for the trace, and with the source for the note.
+fn fetched_result(
+    query: &str,
+    source: &str,
+    asked: impl Into<String>,
+    answered: impl Into<String>,
+    results: Vec<OperatorBrowserWebSearchItem>,
+    fetched: impl Into<String>,
+) -> OperatorBrowserWebSearchResult {
+    let (asked, answered, fetched, count) = (asked.into(), answered.into(), fetched.into(), results.len());
     OperatorBrowserWebSearchResult {
         query: query.to_string(),
-        search_url: url.to_string(),
-        final_url: url.to_string(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem { title, url: url.to_string(), snippet }],
-        trace: vec![make_operator_web_search_trace_step(
-            "search", source, query, url.to_string(), url.to_string(), true, 1, note.clone(),
-        )],
-        note,
+        search_url: asked.clone(),
+        final_url: answered.clone(),
+        result_count: count,
+        results,
+        note: format!("{fetched} via {source}"),
+        trace: vec![make_operator_web_search_trace_step("search", source, query, asked, answered, true, count, fetched)],
     }
 }
 
+const SERVICE_SECONDS: u64 = 3;
+
+/// A service's JSON, the address that answered, and whether its status says all is well.
+struct Reply {
+    ok: bool,
+    answered: String,
+    data: serde_json::Value,
+}
+
+fn ask_service(seconds: u64, address: &str, key: Option<(&str, &str)>) -> Option<Reply> {
+    ask_with(&crate::browser::make_http_client(seconds).ok()?, address, key)
+}
+
+/// For a lookup that asks more than once: one client keeps the connection open between requests.
+fn ask_with(client: &reqwest::blocking::Client, address: &str, key: Option<(&str, &str)>) -> Option<Reply> {
+    let mut request = wants_json(client.get(address));
+    if let Some((header, value)) = key {
+        request = request.header(header, value);
+    }
+    let response = request.send().ok()?;
+    let (ok, answered) = (response.status().is_success(), response.url().to_string());
+    Some(Reply { ok, answered, data: serde_json::from_str(&response.text().ok()?).ok()? })
+}
+
 fn fetch_json(url: &str) -> Option<serde_json::Value> {
-    let client = crate::browser::make_http_client(8).ok()?;
-    let response = client
-        .get(url)
-        .header(reqwest::header::USER_AGENT, crate::browser::USER_AGENT_BROWSER)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    response.status().is_success().then_some(())?;
-    serde_json::from_str(&response.text().ok()?).ok()
+    ask_service(8, url, None).filter(|reply| reply.ok).map(|reply| reply.data)
 }
 
 /// Crypto prices when CoinGecko is down or rate-limits us: Binance's public
@@ -36882,7 +29534,7 @@ fn try_binance_crypto_price_lookup(query: &str) -> Option<OperatorBrowserWebSear
 
 /// Exchange rates when Frankfurter is down: open.er-api.com, no key.
 fn try_open_er_api_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    let (from, to, amount) = extract_exchange_rate_target(query)?;
+    let (from, to, amount) = crate::currency::asked(query)?;
     let url = format!("https://open.er-api.com/v6/latest/{from}");
     let data = fetch_json(&url)?;
     let rate = data["rates"][to.as_str()].as_f64()?;
@@ -37062,8 +29714,7 @@ fn try_sports_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
 }
 
 fn try_frankfurter_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    let (from, to, amount) = extract_exchange_rate_target(query)?;
-    let client = crate::browser::make_http_client(8).ok()?;
+    let (from, to, amount) = crate::currency::asked(query)?;
     let mut api_url = reqwest::Url::parse("https://api.frankfurter.dev/v2/rate/").ok()?;
     api_url
         .path_segments_mut()
@@ -37074,18 +29725,7 @@ fn try_frankfurter_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWe
     let requested_url = api_url.to_string();
 
     log::info!("[search] trying Frankfurter exchange-rate API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(8, &requested_url, None)?;
     let rate = data["rate"].as_f64()?;
     let converted = rate * amount;
     let rate_date = data["date"].as_str().unwrap_or("").trim();
@@ -37097,28 +29737,13 @@ fn try_frankfurter_exchange_rate_lookup(query: &str) -> Option<OperatorBrowserWe
         format!("{left} {from} = {right} {to} at the {rate_date} reference rate.")
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{from}/{to} exchange rate"),
-            url: "https://frankfurter.dev/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched current exchange rate for {from}/{to} via Frankfurter API"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Frankfurter API",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current exchange rate for {from}/{to}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: format!("{from}/{to} exchange rate"),
+        url: "https://frankfurter.dev/".to_string(),
+        snippet,
+    };
+    let fetched = format!("Fetched current exchange rate for {from}/{to}");
+    Some(fetched_result(query, "Frankfurter API", requested_url, final_url, vec![item], fetched))
 }
 
 #[derive(Clone, Copy)]
@@ -37179,7 +29804,7 @@ fn clean_public_figure_subject(subject: &str) -> String {
 }
 
 fn extract_public_figure_target(query: &str) -> Option<(PublicFigureRole, String)> {
-    let lower = lowercase_keeping_offsets(&query);
+    let lower = crate::text_safe::lower(&query);
     // Spanish too: "¿Quién es el presidente actual de México?" matched none of
     // these, went to a web search, and a junk page's "López Obrador took
     // office in December 2026" became the answer (2026-10-06).
@@ -37417,32 +30042,14 @@ fn try_wikidata_public_figure_lookup(query: &str) -> Option<OperatorBrowserWebSe
     let snippet = format!("Current {} of {}: {}.", role.label(), subject, holder_name);
     let entity_url = format!("https://www.wikidata.org/wiki/{holder_id}");
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: format!("https://www.wikidata.org/wiki/{subject_id}"),
-        final_url: entity_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("Current {} of {}", role.label(), subject),
-            url: entity_url,
-            snippet,
-        }],
-        note: format!(
-            "Fetched current {} for {} via Wikidata",
-            role.label(),
-            subject
-        ),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Wikidata",
-            query,
-            format!("https://www.wikidata.org/wiki/{subject_id}"),
-            format!("https://www.wikidata.org/wiki/{holder_id}"),
-            true,
-            1,
-            format!("Fetched current {} for {}", role.label(), subject),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem {
+        title: format!("Current {} of {}", role.label(), subject),
+        url: entity_url.clone(),
+        snippet,
+    };
+    let fetched = format!("Fetched current {} for {}", role.label(), subject);
+    let subject_url = format!("https://www.wikidata.org/wiki/{subject_id}");
+    Some(fetched_result(query, "Wikidata", subject_url, entity_url, vec![item], fetched))
 }
 
 fn extract_news_topic(query: &str) -> Option<String> {
@@ -37561,28 +30168,12 @@ fn try_openlibrary_book_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
     }
 
     let subject = extract_book_lookup_subject(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut url = reqwest::Url::parse("https://openlibrary.org/search.json").ok()?;
-    url.query_pairs_mut()
-        .append_pair("title", &subject)
-        // Open Library does not always rank an exact title first. Request enough
-        // candidates to select the exact, canonical work locally.
-        .append_pair("limit", "25");
-    let requested_url = url.to_string();
+    // Open Library does not always rank an exact title first. Request enough
+    // candidates to select the exact, canonical work locally.
+    let requested_url = address_with("https://openlibrary.org/search.json", &[("title", &subject), ("limit", "25")])?;
 
     log::info!("[search] trying Open Library");
-    let response = client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(SERVICE_SECONDS, &requested_url, None)?;
     let doc = select_openlibrary_book_doc(data["docs"].as_array()?, &subject)?;
     let title = doc["title"].as_str()?.trim();
     if title.is_empty() {
@@ -37612,28 +30203,9 @@ fn try_openlibrary_book_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
         format!("{title} is listed on Open Library.")
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: title.to_string(),
-            url: result_url,
-            snippet,
-        }],
-        note: format!("Fetched book information for {subject} via Open Library"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Open Library",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched book information for {subject}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem { title: title.to_string(), url: result_url, snippet };
+    let fetched = format!("Fetched book information for {subject}");
+    Some(fetched_result(query, "Open Library", requested_url, final_url, vec![item], fetched))
 }
 
 fn looks_like_research_lookup(prompt: &str) -> bool {
@@ -37744,34 +30316,25 @@ fn paper_too_old_for(query: &str, year: i64) -> bool {
     asks_now && year > 0 && year < this_year - 1
 }
 
+fn top_paper(topic: &str, title: &str, year: i64, authors: &str) -> String {
+    let year_said = if year > 0 { format!(" ({year})") } else { String::new() };
+    let by = if year > 0 && !authors.is_empty() { format!(" by {authors}") } else { String::new() };
+    format!("Top paper on {topic}: \"{title}\"{year_said}{by}.")
+}
+
 fn try_semantic_scholar_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     if !looks_like_research_lookup(query) {
         return None;
     }
 
     let topic = extract_research_topic(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut url =
-        reqwest::Url::parse("https://api.semanticscholar.org/graph/v1/paper/search").ok()?;
-    url.query_pairs_mut()
-        .append_pair("query", &topic)
-        .append_pair("limit", "5")
-        .append_pair("fields", "title,year,abstract,url,authors,venue");
-    let requested_url = url.to_string();
+    let requested_url = address_with(
+        "https://api.semanticscholar.org/graph/v1/paper/search",
+        &[("query", &topic), ("limit", "5"), ("fields", "title,year,abstract,url,authors,venue")],
+    )?;
 
     log::info!("[search] trying Semantic Scholar");
-    let response = client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(SERVICE_SECONDS, &requested_url, None)?;
     let paper = data["data"].as_array()?.first()?;
     let title = paper["title"].as_str()?.trim();
     if title.is_empty() {
@@ -37786,36 +30349,11 @@ fn try_semantic_scholar_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
         .as_str()
         .unwrap_or("https://www.semanticscholar.org/")
         .to_string();
-    let snippet = if !authors.is_empty() && year > 0 {
-        format!("Top paper on {topic}: \"{title}\" ({year}) by {authors}.")
-    } else if year > 0 {
-        format!("Top paper on {topic}: \"{title}\" ({year}).")
-    } else {
-        format!("Top paper on {topic}: \"{title}\".")
-    };
+    let snippet = top_paper(&topic, title, year, &authors);
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: title.to_string(),
-            url,
-            snippet,
-        }],
-        note: format!("Fetched research papers for {topic} via Semantic Scholar"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Semantic Scholar",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched research papers for {topic}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem { title: title.to_string(), url, snippet };
+    let fetched = format!("Fetched research papers for {topic}");
+    Some(fetched_result(query, "Semantic Scholar", requested_url, final_url, vec![item], fetched))
 }
 
 fn try_crossref_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
@@ -37824,26 +30362,13 @@ fn try_crossref_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     }
 
     let topic = extract_research_topic(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut url = reqwest::Url::parse("https://api.crossref.org/works").ok()?;
-    url.query_pairs_mut()
-        .append_pair("query.bibliographic", &topic)
-        .append_pair("rows", "5");
-    let requested_url = url.to_string();
+    let requested_url = address_with(
+        "https://api.crossref.org/works",
+        &[("query.bibliographic", &topic), ("rows", "5")],
+    )?;
 
     log::info!("[search] trying Crossref");
-    let response = client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(SERVICE_SECONDS, &requested_url, None)?;
     let item = data["message"]["items"].as_array()?.first()?;
     let title = item["title"]
         .as_array()
@@ -37877,36 +30402,11 @@ fn try_crossref_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
                 format!("https://doi.org/{doi}")
             }
         });
-    let snippet = if !authors.is_empty() && year > 0 {
-        format!("Top paper on {topic}: \"{title}\" ({year}) by {authors}.")
-    } else if year > 0 {
-        format!("Top paper on {topic}: \"{title}\" ({year}).")
-    } else {
-        format!("Top paper on {topic}: \"{title}\".")
-    };
+    let snippet = top_paper(&topic, title, year, &authors);
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: title.to_string(),
-            url: item_url,
-            snippet,
-        }],
-        note: format!("Fetched research papers for {topic} via Crossref"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Crossref",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched research papers for {topic}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem { title: title.to_string(), url: item_url, snippet };
+    let fetched = format!("Fetched research papers for {topic}");
+    Some(fetched_result(query, "Crossref", requested_url, final_url, vec![item], fetched))
 }
 
 fn looks_like_pubmed_query(prompt: &str) -> bool {
@@ -37927,56 +30427,19 @@ fn try_pubmed_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     }
 
     let topic = extract_research_topic(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut search_url =
-        reqwest::Url::parse("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").ok()?;
-    search_url
-        .query_pairs_mut()
-        .append_pair("db", "pubmed")
-        .append_pair("retmode", "json")
-        .append_pair("retmax", "1")
-        .append_pair("term", &topic);
-    let requested_url = search_url.to_string();
-
+    let requested_url = address_with(
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
+        &[("db", "pubmed"), ("retmode", "json"), ("retmax", "1"), ("term", &topic)],
+    )?;
     log::info!("[search] trying PubMed");
-    let search_body = client
-        .get(search_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?
-        .text()
-        .ok()?;
-    let search_data: serde_json::Value = serde_json::from_str(&search_body).ok()?;
-    let id = search_data["esearchresult"]["idlist"]
-        .as_array()?
-        .first()?
-        .as_str()?
-        .to_string();
-
-    let mut summary_url =
-        reqwest::Url::parse("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi").ok()?;
-    summary_url
-        .query_pairs_mut()
-        .append_pair("db", "pubmed")
-        .append_pair("retmode", "json")
-        .append_pair("id", &id);
-    let final_url = summary_url.to_string();
-    let summary_body = client
-        .get(summary_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?
-        .text()
-        .ok()?;
-    let summary_data: serde_json::Value = serde_json::from_str(&summary_body).ok()?;
+    let client = crate::browser::make_http_client(SERVICE_SECONDS).ok()?;
+    let found = ask_with(&client, &requested_url, None)?.data;
+    let id = found["esearchresult"]["idlist"].as_array()?.first()?.as_str()?.to_string();
+    let final_url = address_with(
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+        &[("db", "pubmed"), ("retmode", "json"), ("id", &id)],
+    )?;
+    let summary_data = ask_with(&client, &final_url, None)?.data;
     let summary = &summary_data["result"][&id];
     let title = summary["title"].as_str()?.trim();
     if title.is_empty() {
@@ -37990,28 +30453,9 @@ fn try_pubmed_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
         format!("Top PubMed result on {topic}: \"{title}\" ({pubdate}).")
     };
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: title.to_string(),
-            url: article_url,
-            snippet,
-        }],
-        note: format!("Fetched research papers for {topic} via PubMed"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "PubMed",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched research papers for {topic}"),
-        )],
-    })
+    let item = OperatorBrowserWebSearchItem { title: title.to_string(), url: article_url, snippet };
+    let fetched = format!("Fetched research papers for {topic}");
+    Some(fetched_result(query, "PubMed", requested_url, final_url, vec![item], fetched))
 }
 
 fn looks_like_places_lookup(prompt: &str) -> bool {
@@ -38056,7 +30500,7 @@ fn looks_like_ranked_place_recommendation(prompt: &str) -> bool {
 
 fn extract_place_lookup_subject(query: &str) -> Option<(String, Option<String>)> {
     let normalized = normalize_auto_web_lookup_text(query);
-    let lower = lowercase_keeping_offsets(&normalized);
+    let lower = crate::text_safe::lower(&normalized);
     for separator in [" near ", " in "] {
         if let Some(index) = lower.find(separator) {
             let before = normalized[..index].trim();
@@ -38273,518 +30717,6 @@ fn try_nominatim_places_lookup(query: &str) -> Option<OperatorBrowserWebSearchRe
     })
 }
 
-#[allow(dead_code)]
-fn try_foursquare_places_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    if !looks_like_places_lookup(query) {
-        return None;
-    }
-
-    let api_key = configured_foursquare_api_key()?;
-    let (subject, location) = extract_place_lookup_subject(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut url = reqwest::Url::parse("https://api.foursquare.com/v3/places/search").ok()?;
-    url.query_pairs_mut()
-        .append_pair("query", &subject)
-        .append_pair("limit", "5");
-    if let Some(location) = location.as_ref() {
-        url.query_pairs_mut().append_pair("near", location);
-    }
-    let requested_url = url.to_string();
-
-    log::info!("[search] trying Foursquare");
-    let response = client
-        .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header("Authorization", api_key)
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let results = data["results"].as_array()?;
-    if results.is_empty() {
-        return None;
-    }
-
-    let items = results
-        .iter()
-        .take(5)
-        .filter_map(|item| {
-            let name = item["name"].as_str()?.trim();
-            if name.is_empty() {
-                return None;
-            }
-            let address = item["location"]["formatted_address"]
-                .as_str()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let fsq_id = item["fsq_id"].as_str().unwrap_or("").trim();
-            let snippet = if address.is_empty() {
-                format!("Top match for {subject}: {name}.")
-            } else {
-                format!("Top match for {subject}: {name}, {address}.")
-            };
-            Some(OperatorBrowserWebSearchItem {
-                title: name.to_string(),
-                url: if fsq_id.is_empty() {
-                    "https://foursquare.com/".to_string()
-                } else {
-                    format!("https://foursquare.com/v/{fsq_id}")
-                },
-                snippet,
-            })
-        })
-        .collect::<Vec<_>>();
-    if items.is_empty() {
-        return None;
-    }
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: items.len(),
-        results: items,
-        note: format!("Fetched place results for {subject} via Foursquare"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Foursquare",
-            query,
-            requested_url,
-            final_url,
-            true,
-            5,
-            format!("Fetched place results for {subject}"),
-        )],
-    })
-}
-
-#[allow(dead_code)]
-fn try_google_places_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    if !looks_like_places_lookup(query) {
-        return None;
-    }
-
-    let (subject, location) = extract_place_lookup_subject(query)?;
-    let text_query = if let Some(location) = location.as_ref() {
-        format!("{subject} in {location}")
-    } else {
-        subject.clone()
-    };
-
-    log::info!("[search] trying Google Places");
-    let candidates = run_google_places_text_search(
-        &text_query,
-        google_places_included_type_for_query(&subject),
-        5,
-    )
-    .ok()?;
-    log::info!("[search] Google Places -> {} result(s)", candidates.len());
-    if candidates.is_empty() {
-        return None;
-    }
-
-    let items = candidates
-        .into_iter()
-        .map(|candidate| {
-            let snippet = match candidate.address.as_deref() {
-                Some(address) => format!("Top match for {subject}: {}, {address}.", candidate.name),
-                None => format!("Top match for {subject}: {}.", candidate.name),
-            };
-            OperatorBrowserWebSearchItem {
-                title: candidate.name,
-                url: candidate.source_url,
-                snippet,
-            }
-        })
-        .collect::<Vec<_>>();
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: "https://places.googleapis.com/v1/places:searchText".to_string(),
-        final_url: "https://places.googleapis.com/v1/places:searchText".to_string(),
-        result_count: items.len(),
-        results: items,
-        note: format!("Fetched place results for {subject} via Google Places"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Google Places",
-            query,
-            "https://places.googleapis.com/v1/places:searchText".to_string(),
-            "https://places.googleapis.com/v1/places:searchText".to_string(),
-            true,
-            5,
-            "Provider returned structured place search results",
-        )],
-    })
-}
-
-#[allow(dead_code)]
-fn polygon_supported_equity_symbol(symbol: &str, kind: MarketQuoteKind) -> Option<String> {
-    if !matches!(kind, MarketQuoteKind::Equity) {
-        return None;
-    }
-
-    let trimmed = symbol.trim();
-    if trimmed.is_empty()
-        || !trimmed
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '.')
-    {
-        return None;
-    }
-
-    Some(trimmed.to_uppercase())
-}
-
-#[allow(dead_code)]
-fn try_polygon_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    if !looks_like_price_lookup(query) {
-        return None;
-    }
-
-    let api_key = configured_polygon_api_key()?;
-    let (symbol, label, kind) = extract_market_quote_target(query)?;
-    let polygon_symbol = polygon_supported_equity_symbol(&symbol, kind)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://api.polygon.io/v3/snapshot").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("ticker", &polygon_symbol)
-        .append_pair("type", "stocks")
-        .append_pair("limit", "1")
-        .append_pair("apiKey", &api_key);
-    let requested_url = api_url.to_string();
-
-    log::info!("[search] trying Polygon snapshot API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let result = data["results"].as_array()?.first()?;
-    let price = result["session"]["price"]
-        .as_f64()
-        .or_else(|| result["session"]["close"].as_f64())
-        .or_else(|| result["last_trade"]["price"].as_f64())
-        .or_else(|| result["last_quote"]["ask_price"].as_f64())
-        .or_else(|| result["last_quote"]["bid_price"].as_f64())?;
-    let short_name = result["name"].as_str().unwrap_or(&label).trim();
-    let snippet = format!(
-        "{} current stock price: {}.",
-        if short_name.is_empty() {
-            &label
-        } else {
-            short_name
-        },
-        format_usd_price(price)
-    );
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!(
-                "{} stock price",
-                if short_name.is_empty() {
-                    &label
-                } else {
-                    short_name
-                }
-            ),
-            url: format!("https://polygon.io/stocks/{polygon_symbol}"),
-            snippet,
-        }],
-        note: format!("Fetched current market quote for {label} via Polygon"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Polygon",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current market quote for {label}"),
-        )],
-    })
-}
-
-#[allow(dead_code)]
-fn twelve_data_symbol_for_quote(symbol: &str, kind: MarketQuoteKind) -> Option<String> {
-    match kind {
-        MarketQuoteKind::Equity => {
-            let trimmed = symbol.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_uppercase())
-            }
-        }
-        MarketQuoteKind::Index => match symbol.trim() {
-            "^GSPC" => Some("SPX".to_string()),
-            "^IXIC" => Some("IXIC".to_string()),
-            "^DJI" => Some("DJI".to_string()),
-            _ => None,
-        },
-        MarketQuoteKind::Commodity => None,
-    }
-}
-
-#[allow(dead_code)]
-fn try_twelve_data_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    if !looks_like_price_lookup(query) {
-        return None;
-    }
-
-    let api_key = configured_twelve_data_api_key()?;
-    let (symbol, label, kind) = extract_market_quote_target(query)?;
-    let td_symbol = twelve_data_symbol_for_quote(&symbol, kind)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://api.twelvedata.com/price").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("symbol", &td_symbol)
-        .append_pair("apikey", &api_key);
-    let requested_url = api_url.to_string();
-
-    log::info!("[search] trying Twelve Data price API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let price = data["price"]
-        .as_str()
-        .and_then(|value| value.parse::<f64>().ok())
-        .or_else(|| data["price"].as_f64())?;
-    let formatted = format_usd_price(price);
-    let snippet = match kind {
-        MarketQuoteKind::Index => format!("{label} current level: {formatted}."),
-        MarketQuoteKind::Equity => format!("{label} current stock price: {formatted}."),
-        MarketQuoteKind::Commodity => format!("{label} current price: {formatted}."),
-    };
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: match kind {
-                MarketQuoteKind::Index => format!("{label} quote"),
-                MarketQuoteKind::Equity => format!("{label} stock price"),
-                MarketQuoteKind::Commodity => format!("{label} price"),
-            },
-            url: "https://twelvedata.com/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched current market quote for {label} via Twelve Data"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Twelve Data",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current market quote for {label}"),
-        )],
-    })
-}
-
-#[allow(dead_code)]
-fn try_open_exchange_rates_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    let app_id = configured_open_exchange_rates_app_id()?;
-    let (from, to, amount) = extract_exchange_rate_target(query)?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://openexchangerates.org/api/latest.json").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("app_id", &app_id)
-        .append_pair("symbols", &format!("{from},{to}"));
-    let requested_url = api_url.to_string();
-
-    log::info!("[search] trying Open Exchange Rates API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let base = data["base"].as_str().unwrap_or("USD").trim().to_uppercase();
-    let rates = &data["rates"];
-    let from_rate = if from == base {
-        1.0
-    } else {
-        rates[from.as_str()].as_f64()?
-    };
-    let to_rate = if to == base {
-        1.0
-    } else {
-        rates[to.as_str()].as_f64()?
-    };
-    let amount_in_base = if from == base {
-        amount
-    } else {
-        amount / from_rate
-    };
-    let converted = if to == base {
-        amount_in_base
-    } else {
-        amount_in_base * to_rate
-    };
-    let left = format_decimal_with_grouping(amount, if amount.fract() == 0.0 { 0 } else { 2 });
-    let right = format_decimal_with_grouping(converted, if converted >= 1.0 { 2 } else { 4 });
-    let snippet = format!("{left} {from} = {right} {to} right now.");
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{from}/{to} exchange rate"),
-            url: "https://openexchangerates.org/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched current exchange rate for {from}/{to} via Open Exchange Rates"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Open Exchange Rates",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current exchange rate for {from}/{to}"),
-        )],
-    })
-}
-
-#[allow(dead_code)]
-fn try_newsapi_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    if !looks_like_news_lookup(query) {
-        return None;
-    }
-
-    let api_key = configured_news_api_key()?;
-    let topic = extract_news_topic(query).unwrap_or_else(|| "world".to_string());
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://newsapi.org/v2/everything").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("q", &topic)
-        .append_pair("language", "en")
-        .append_pair("sortBy", "publishedAt")
-        .append_pair("pageSize", "5");
-    let requested_url = api_url.to_string();
-
-    log::info!("[search] trying NewsAPI");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header("X-Api-Key", api_key)
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let articles = data["articles"].as_array()?;
-    let results = articles
-        .iter()
-        .take(5)
-        .filter_map(|article| {
-            let title = article["title"].as_str()?.trim();
-            let url = article["url"].as_str()?.trim();
-            if title.is_empty() || url.is_empty() {
-                return None;
-            }
-            let source = article["source"]["name"].as_str().unwrap_or("").trim();
-            let description = article["description"].as_str().unwrap_or("").trim();
-            let published = article["publishedAt"].as_str().unwrap_or("").trim();
-            let snippet = if !description.is_empty() {
-                crate::browser::truncate_chars(description.to_string(), 220)
-            } else if !source.is_empty() && !published.is_empty() {
-                format!("{source} — {published}")
-            } else if !source.is_empty() {
-                source.to_string()
-            } else {
-                published.to_string()
-            };
-            Some(OperatorBrowserWebSearchItem {
-                title: title.to_string(),
-                url: url.to_string(),
-                snippet,
-            })
-        })
-        .collect::<Vec<_>>();
-    if results.is_empty() {
-        return None;
-    }
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: results.len(),
-        results,
-        note: format!("Fetched latest news for {topic} via NewsAPI"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "NewsAPI",
-            query,
-            requested_url,
-            final_url,
-            true,
-            5,
-            format!("Fetched latest news for {topic}"),
-        )],
-    })
-}
-
 fn looks_like_odds_lookup(prompt: &str) -> bool {
     let lower = crate::text_safe::lower(&prompt);
     lower.contains(" odds")
@@ -38794,260 +30726,6 @@ fn looks_like_odds_lookup(prompt: &str) -> bool {
         || lower.contains("spread")
         || lower.contains("totals")
         || lower.contains("over under")
-}
-
-#[allow(dead_code)]
-fn detect_odds_sport(prompt: &str) -> &'static str {
-    let lower = crate::text_safe::lower(&prompt);
-    if lower.contains("nfl") {
-        "americanfootball_nfl"
-    } else if lower.contains("wnba") {
-        "basketball_wnba"
-    } else if lower.contains("nba") || lower.contains("basketball") {
-        "basketball_nba"
-    } else if lower.contains("mlb") || lower.contains("baseball") {
-        "baseball_mlb"
-    } else if lower.contains("nhl") || lower.contains("hockey") {
-        "icehockey_nhl"
-    } else if lower.contains("ufc") || lower.contains("mma") {
-        "mma_mixed_martial_arts"
-    } else if lower.contains("boxing") {
-        "boxing_boxing"
-    } else if lower.contains("premier league") || lower.contains("epl") {
-        "soccer_epl"
-    } else if lower.contains("la liga") {
-        "soccer_spain_la_liga"
-    } else if lower.contains("serie a") {
-        "soccer_italy_serie_a"
-    } else if lower.contains("bundesliga") {
-        "soccer_germany_bundesliga"
-    } else if lower.contains("champions league") {
-        "soccer_uefa_champs_league"
-    } else if lower.contains("mls") {
-        "soccer_usa_mls"
-    } else {
-        "upcoming"
-    }
-}
-
-#[allow(dead_code)]
-fn score_odds_event_for_query(query: &str, home_team: &str, away_team: &str) -> i32 {
-    let combined = format!("{} {}", home_team.to_lowercase(), away_team.to_lowercase());
-    extract_operator_web_search_keywords(query)
-        .into_iter()
-        .filter(|keyword| combined.contains(keyword))
-        .count() as i32
-}
-
-#[allow(dead_code)]
-fn try_the_odds_api_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    if !looks_like_odds_lookup(query) {
-        return None;
-    }
-
-    let api_key = configured_odds_api_key()?;
-    let sport_key = detect_odds_sport(query);
-    let client = crate::browser::search_client().ok()?;
-    let endpoint = format!("https://api.the-odds-api.com/v4/sports/{sport_key}/odds/");
-    let mut api_url = reqwest::Url::parse(&endpoint).ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("regions", "us")
-        .append_pair("markets", "h2h")
-        .append_pair("oddsFormat", "american")
-        .append_pair("dateFormat", "iso")
-        .append_pair("apiKey", &api_key);
-    let requested_url = api_url.to_string();
-
-    log::info!("[search] trying The Odds API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let events: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let event = events.as_array()?.iter().max_by_key(|item| {
-        let home = item["home_team"].as_str().unwrap_or("");
-        let away = item["away_team"].as_str().unwrap_or("");
-        score_odds_event_for_query(query, home, away)
-    })?;
-
-    let home_team = event["home_team"].as_str()?.trim();
-    let away_team = event["away_team"].as_str()?.trim();
-    if home_team.is_empty() || away_team.is_empty() {
-        return None;
-    }
-    let sport_title = event["sport_title"]
-        .as_str()
-        .unwrap_or(sport_key)
-        .trim()
-        .to_string();
-    let commence_time = event["commence_time"].as_str().unwrap_or("").trim();
-    let bookmakers = event["bookmakers"].as_array()?;
-    let bookmaker = bookmakers.first()?;
-    let bookmaker_title = bookmaker["title"].as_str().unwrap_or("bookmaker").trim();
-    let markets = bookmaker["markets"].as_array()?;
-    let market = markets
-        .iter()
-        .find(|item| item["key"].as_str().unwrap_or("") == "h2h")
-        .or_else(|| markets.first())?;
-    let outcomes = market["outcomes"]
-        .as_array()?
-        .iter()
-        .filter_map(|outcome| {
-            let name = outcome["name"].as_str()?.trim();
-            let price = outcome["price"].as_i64()?;
-            if name.is_empty() {
-                None
-            } else {
-                Some(format!("{name} {price:+}"))
-            }
-        })
-        .collect::<Vec<_>>();
-    let snippet = if outcomes.is_empty() {
-        if commence_time.is_empty() {
-            format!("Latest odds listing found for {away_team} at {home_team}.")
-        } else {
-            format!("Latest odds listing found for {away_team} at {home_team} ({commence_time}).")
-        }
-    } else if commence_time.is_empty() {
-        format!(
-            "Latest odds for {away_team} at {home_team}: {} ({bookmaker_title}).",
-            outcomes.join(", ")
-        )
-    } else {
-        format!(
-            "Latest odds for {away_team} at {home_team} ({commence_time}): {} ({bookmaker_title}).",
-            outcomes.join(", ")
-        )
-    };
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{away_team} at {home_team} odds"),
-            url: "https://the-odds-api.com/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched sports odds for {sport_title} via The Odds API"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "The Odds API",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched sports odds for {sport_title}"),
-        )],
-    })
-}
-
-#[allow(dead_code)]
-fn looks_like_sportmonks_livescore_lookup(prompt: &str) -> bool {
-    let lower = crate::text_safe::lower(&prompt);
-    let asks_score = lower.contains("score")
-        || lower.contains("scores")
-        || lower.contains("live score")
-        || lower.contains("livescore")
-        || lower.contains("result");
-    let looks_like_football = lower.contains("football")
-        || lower.contains("soccer")
-        || lower.contains("premier league")
-        || lower.contains("la liga")
-        || lower.contains("bundesliga")
-        || lower.contains("serie a")
-        || lower.contains("champions league");
-
-    asks_score && looks_like_football
-}
-
-#[allow(dead_code)]
-fn try_sportmonks_livescore_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    if !looks_like_sportmonks_livescore_lookup(query) {
-        return None;
-    }
-
-    let api_key = configured_sportmonks_api_key()?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url =
-        reqwest::Url::parse("https://api.sportmonks.com/v3/football/livescores").ok()?;
-    api_url.query_pairs_mut().append_pair("api_token", &api_key);
-    let requested_url = api_url.to_string();
-
-    log::info!("[search] trying Sportmonks livescores");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let fixtures = data["data"].as_array()?;
-    let keywords = extract_operator_web_search_keywords(query);
-    let fixture = fixtures.iter().max_by_key(|item| {
-        let name = item["name"].as_str().unwrap_or("").to_lowercase();
-        keywords
-            .iter()
-            .filter(|keyword| name.contains(keyword.as_str()))
-            .count() as i32
-    })?;
-    let name = fixture["name"].as_str()?.trim();
-    if name.is_empty() {
-        return None;
-    }
-    let result_info = fixture["result_info"].as_str().unwrap_or("").trim();
-    let starting_at = fixture["starting_at"].as_str().unwrap_or("").trim();
-    let snippet = if !result_info.is_empty() {
-        format!("{name}: {result_info}")
-    } else if !starting_at.is_empty() {
-        format!("{name} is listed for {starting_at}.")
-    } else {
-        format!("Current football fixture found: {name}.")
-    };
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: name.to_string(),
-            url: "https://docs.sportmonks.com/football/".to_string(),
-            snippet,
-        }],
-        note: "Fetched football live scores via Sportmonks".to_string(),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Sportmonks",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            "Fetched football live scores",
-        )],
-    })
 }
 
 fn looks_like_flight_lookup(prompt: &str) -> bool {
@@ -39185,146 +30863,6 @@ fn extract_flight_route_search(query: &str) -> Option<(String, String, String)> 
     Some((codes[0].clone(), codes[1].clone(), departure_date))
 }
 
-#[allow(dead_code)]
-fn fetch_amadeus_access_token() -> Option<String> {
-    let (client_id, client_secret) = configured_amadeus_credentials()?;
-    let client = crate::browser::search_client().ok()?;
-    let response = client
-        .post("https://test.api.amadeus.com/v1/security/oauth2/token")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .form(&[
-            ("grant_type", "client_credentials"),
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-        ])
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
-    data["access_token"].as_str().map(|value| value.to_string())
-}
-
-#[allow(dead_code)]
-fn shorten_iso_timestamp(value: &str) -> String {
-    value
-        .trim()
-        .trim_end_matches('Z')
-        .replace('T', " ")
-        .replace("+00:00", " UTC")
-}
-
-#[allow(dead_code)]
-fn try_amadeus_flight_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    if !looks_like_flight_lookup(query) {
-        return None;
-    }
-
-    let (origin, destination, departure_date) = extract_flight_route_search(query)?;
-    let access_token = fetch_amadeus_access_token()?;
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url =
-        reqwest::Url::parse("https://test.api.amadeus.com/v2/shopping/flight-offers").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("originLocationCode", &origin)
-        .append_pair("destinationLocationCode", &destination)
-        .append_pair("departureDate", &departure_date)
-        .append_pair("adults", "1")
-        .append_pair("max", "3");
-    let requested_url = api_url.to_string();
-
-    log::info!("[search] trying Amadeus flight offers API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .bearer_auth(access_token)
-        .send()
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let offer = data["data"].as_array()?.first()?;
-    let price = offer["price"]["total"].as_str().unwrap_or("").trim();
-    let currency = offer["price"]["currency"].as_str().unwrap_or("").trim();
-    let validating_carrier = offer["validatingAirlineCodes"]
-        .as_array()
-        .and_then(|items| items.first())
-        .and_then(|item| item.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let itinerary = offer["itineraries"].as_array()?.first()?;
-    let segments = itinerary["segments"].as_array()?;
-    let first_segment = segments.first()?;
-    let last_segment = segments.last()?;
-    let departure_at = first_segment["departure"]["at"]
-        .as_str()
-        .unwrap_or("")
-        .trim();
-    let arrival_at = last_segment["arrival"]["at"].as_str().unwrap_or("").trim();
-
-    let snippet = if !price.is_empty() && !currency.is_empty() {
-        format!(
-            "Cheapest flight found from {origin} to {destination} on {departure_date}: {price} {currency}. Departure {} and arrival {}{}.",
-            shorten_iso_timestamp(departure_at),
-            shorten_iso_timestamp(arrival_at),
-            if validating_carrier.is_empty() {
-                String::new()
-            } else {
-                format!(" via {validating_carrier}")
-            }
-        )
-    } else {
-        format!(
-            "Flight offer found from {origin} to {destination} on {departure_date}. Departure {} and arrival {}{}.",
-            shorten_iso_timestamp(departure_at),
-            shorten_iso_timestamp(arrival_at),
-            if validating_carrier.is_empty() {
-                String::new()
-            } else {
-                format!(" via {validating_carrier}")
-            }
-        )
-    };
-
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{origin} to {destination} flight offers"),
-            url: "https://developers.amadeus.com/".to_string(),
-            snippet,
-        }],
-        note: format!("Fetched flight offers for {origin} to {destination} via Amadeus"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "Amadeus",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched flight offers for {origin} to {destination}"),
-        )],
-    })
-}
-
 fn trim_generic_fact_subject(subject: &str) -> String {
     let mut cleaned = subject
         .trim()
@@ -39342,15 +30880,6 @@ fn trim_generic_fact_subject(subject: &str) -> String {
         cleaned = stripped.trim().to_string();
     }
     cleaned
-}
-
-fn display_generic_fact_subject(subject: &str) -> String {
-    let trimmed = trim_generic_fact_subject(subject);
-    if trimmed.chars().any(|ch| ch.is_uppercase()) {
-        trimmed
-    } else {
-        title_case_auto_web_lookup_name(&trimmed)
-    }
 }
 
 fn extract_capital_subject(prompt: &str) -> Option<String> {
@@ -39392,10 +30921,6 @@ fn extract_authorship_subject(prompt: &str) -> Option<String> {
     None
 }
 
-fn split_generic_fact_sentences(text: &str) -> Vec<String> {
-    split_sentences(&normalize_auto_web_lookup_text(text))
-}
-
 /// Sentences, each ending where the next one starts: the mark, a space, then a
 /// capital (or the end of the text). Every full stop used to end one, so
 /// "$229.57" came out "$229. 57" and "Apple Inc. current stock price:
@@ -39429,704 +30954,6 @@ fn split_sentences(text: &str) -> Vec<String> {
         sentences.push(tail.to_string());
     }
     sentences
-}
-
-fn clean_generic_fact_entity_phrase(value: &str) -> Option<String> {
-    let cleaned = value
-        .trim()
-        .trim_matches(|ch: char| matches!(ch, '"' | '\'' | ':' | ';' | ',' | '.' | '!' | '?'))
-        .trim_start_matches("- ")
-        .trim();
-    let lower = crate::text_safe::lower(&cleaned);
-    let metadata_only = cleaned
-        .split_whitespace()
-        .map(clean_fact_name_token)
-        .filter(|token| !token.is_empty())
-        .all(|token| {
-            let lower = crate::text_safe::lower(&token);
-            matches!(
-                lower.as_str(),
-                "updated"
-                    | "published"
-                    | "modified"
-                    | "reviewed"
-                    | "posted"
-                    | "article"
-                    | "guide"
-                    | "read"
-                    | "more"
-                    | "date"
-                    | "time"
-            ) || is_month_name_token(&lower)
-                || looks_like_numeric_or_ordinal_token(&lower)
-        });
-    if cleaned.is_empty()
-        || cleaned.len() > 80
-        || matches!(
-            lower.as_str(),
-            "what" | "who" | "when" | "where" | "why" | "how"
-        )
-        || lower.contains("updated on")
-        || lower.contains("published on")
-        || lower.contains("last updated")
-        || lower.contains("read more")
-        || lower.contains("guide")
-        || lower.contains("official")
-        || metadata_only
-        || cleaned.chars().any(|ch| ch.is_ascii_digit())
-    {
-        None
-    } else {
-        Some(cleaned.to_string())
-    }
-}
-
-fn is_month_name_token(token: &str) -> bool {
-    matches!(
-        token,
-        "january"
-            | "february"
-            | "march"
-            | "april"
-            | "may"
-            | "june"
-            | "july"
-            | "august"
-            | "september"
-            | "october"
-            | "november"
-            | "december"
-    )
-}
-
-fn looks_like_numeric_or_ordinal_token(token: &str) -> bool {
-    token.chars().all(|ch| ch.is_ascii_digit())
-        || ["st", "nd", "rd", "th"].iter().any(|suffix| {
-            token
-                .strip_suffix(suffix)
-                .map(|prefix| !prefix.is_empty() && prefix.chars().all(|ch| ch.is_ascii_digit()))
-                .unwrap_or(false)
-        })
-}
-
-fn looks_like_generic_fact_metadata_token(token: &str) -> bool {
-    matches!(
-        token,
-        "updated"
-            | "published"
-            | "modified"
-            | "reviewed"
-            | "posted"
-            | "last"
-            | "article"
-            | "guide"
-            | "read"
-            | "more"
-            | "date"
-            | "time"
-            | "on"
-            | "at"
-    ) || is_month_name_token(token)
-        || looks_like_numeric_or_ordinal_token(token)
-}
-
-fn is_titleish_place_token(token: &str) -> bool {
-    let mut chars = token.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_uppercase() {
-        return false;
-    }
-    chars.all(|ch| ch.is_alphabetic() || matches!(ch, '\'' | '-' | '.'))
-}
-
-fn is_place_connector_token(token: &str) -> bool {
-    matches!(
-        token.to_lowercase().as_str(),
-        "of" | "de" | "del" | "da" | "do" | "la" | "le" | "el" | "and" | "the"
-    )
-}
-
-fn clean_fact_name_token(token: &str) -> String {
-    token
-        .trim_matches(|ch: char| {
-            matches!(
-                ch,
-                '"' | '\'' | ',' | '.' | ';' | ':' | '!' | '?' | '(' | ')' | '[' | ']'
-            )
-        })
-        .to_string()
-}
-
-fn extract_leading_place_name(value: &str) -> Option<String> {
-    let mut tokens = Vec::new();
-    for raw in value.split_whitespace() {
-        let token = clean_fact_name_token(raw);
-        if token.is_empty() {
-            continue;
-        }
-        let lower = crate::text_safe::lower(&token);
-        if tokens.is_empty() {
-            if looks_like_generic_fact_metadata_token(&lower) {
-                continue;
-            }
-            if is_titleish_place_token(&token) {
-                tokens.push(token);
-            } else {
-                continue;
-            }
-        } else if is_titleish_place_token(&token) || is_place_connector_token(&token) {
-            tokens.push(token);
-            if tokens.len() >= 5 {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    clean_generic_fact_entity_phrase(&tokens.join(" "))
-}
-
-fn extract_trailing_place_name(value: &str) -> Option<String> {
-    let cleaned_tokens = value
-        .split_whitespace()
-        .map(clean_fact_name_token)
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-
-    let mut tokens = Vec::new();
-    for token in cleaned_tokens.iter().rev() {
-        if tokens.is_empty() {
-            if is_titleish_place_token(token) {
-                tokens.push(token.clone());
-            } else {
-                continue;
-            }
-        } else if is_titleish_place_token(token) || is_place_connector_token(token) {
-            tokens.push(token.clone());
-            if tokens.len() >= 5 {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    tokens.reverse();
-    clean_generic_fact_entity_phrase(&tokens.join(" "))
-}
-
-fn is_person_name_token(token: &str) -> bool {
-    let mut chars = token.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_uppercase() {
-        return false;
-    }
-    chars.all(|ch| ch.is_alphabetic() || matches!(ch, '\'' | '-' | '.'))
-}
-
-fn extract_leading_person_name(value: &str) -> Option<String> {
-    let mut tokens = Vec::new();
-    for token in value.split_whitespace() {
-        let trimmed = token.trim_matches(|ch: char| {
-            matches!(
-                ch,
-                '"' | '\'' | ',' | '.' | ';' | ':' | '!' | '?' | '(' | ')' | '[' | ']'
-            )
-        });
-        if trimmed.is_empty() {
-            continue;
-        }
-        let lower = crate::text_safe::lower(&trimmed);
-        if matches!(
-            lower.as_str(),
-            "what" | "who" | "when" | "where" | "why" | "how"
-        ) {
-            continue;
-        }
-        if is_person_name_token(trimmed) {
-            tokens.push(trimmed.to_string());
-            if tokens.len() >= 4 {
-                break;
-            }
-        } else if !tokens.is_empty() {
-            break;
-        }
-    }
-    if tokens.is_empty() {
-        None
-    } else {
-        Some(tokens.join(" "))
-    }
-}
-
-fn update_microsoft_365_oauth_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<Microsoft365OAuthFlowState>) -> Option<Microsoft365OAuthFlowState>,
-{
-    if let Ok(mut guard) = microsoft_365_oauth_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_microsoft_365_oauth_flow_status() -> Microsoft365OAuthFlowStatus {
-    let Ok(guard) = microsoft_365_oauth_flow().lock() else {
-        return Microsoft365OAuthFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            error: Some("Microsoft 365 OAuth flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        Microsoft365OAuthFlowStatus {
-            active: matches!(flow.stage.as_str(), "pending" | "waiting-for-browser"),
-            stage: flow.stage.clone(),
-            auth_url: Some(flow.auth_url.clone()),
-            redirect_uri: Some(flow.redirect_uri.clone()),
-            account_email: flow.account_email.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        Microsoft365OAuthFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
-fn update_notion_oauth_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<NotionOAuthFlowState>) -> Option<NotionOAuthFlowState>,
-{
-    if let Ok(mut guard) = notion_oauth_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_notion_oauth_flow_status() -> NotionOAuthFlowStatus {
-    let Ok(guard) = notion_oauth_flow().lock() else {
-        return NotionOAuthFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_name: None,
-            workspace_name: None,
-            error: Some("Notion OAuth flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        NotionOAuthFlowStatus {
-            active: matches!(flow.stage.as_str(), "pending" | "waiting-for-browser"),
-            stage: flow.stage.clone(),
-            auth_url: Some(flow.auth_url.clone()),
-            redirect_uri: Some(flow.redirect_uri.clone()),
-            account_name: flow.account_name.clone(),
-            workspace_name: flow.workspace_name.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        NotionOAuthFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_name: None,
-            workspace_name: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
-fn update_dropbox_oauth_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<DropboxOAuthFlowState>) -> Option<DropboxOAuthFlowState>,
-{
-    if let Ok(mut guard) = dropbox_oauth_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_dropbox_oauth_flow_status() -> DropboxOAuthFlowStatus {
-    let Ok(guard) = dropbox_oauth_flow().lock() else {
-        return DropboxOAuthFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            account_name: None,
-            error: Some("Dropbox OAuth flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        DropboxOAuthFlowStatus {
-            active: matches!(flow.stage.as_str(), "pending" | "waiting-for-browser"),
-            stage: flow.stage.clone(),
-            auth_url: Some(flow.auth_url.clone()),
-            redirect_uri: Some(flow.redirect_uri.clone()),
-            account_email: flow.account_email.clone(),
-            account_name: flow.account_name.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        DropboxOAuthFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            auth_url: None,
-            redirect_uri: None,
-            account_email: None,
-            account_name: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
-fn update_github_device_flow_state<F>(update: F)
-where
-    F: FnOnce(Option<GitHubDeviceFlowState>) -> Option<GitHubDeviceFlowState>,
-{
-    if let Ok(mut guard) = github_device_flow().lock() {
-        let next = update(guard.take());
-        *guard = next;
-    }
-}
-
-fn current_github_device_flow_status() -> GitHubDeviceFlowStatus {
-    let Ok(guard) = github_device_flow().lock() else {
-        return GitHubDeviceFlowStatus {
-            active: false,
-            stage: "error".to_string(),
-            verification_uri: None,
-            user_code: None,
-            auth_url: None,
-            account_login: None,
-            error: Some("GitHub device flow lock error".to_string()),
-            started_at: None,
-        };
-    };
-
-    if let Some(flow) = guard.as_ref() {
-        GitHubDeviceFlowStatus {
-            active: matches!(
-                flow.stage.as_str(),
-                "pending" | "waiting-for-browser" | "waiting-for-approval" | "polling"
-            ),
-            stage: flow.stage.clone(),
-            verification_uri: Some(flow.verification_uri.clone()),
-            user_code: Some(flow.user_code.clone()),
-            auth_url: Some(flow.auth_url.clone()),
-            account_login: flow.account_login.clone(),
-            error: flow.error.clone(),
-            started_at: Some(flow.started_at),
-        }
-    } else {
-        GitHubDeviceFlowStatus {
-            active: false,
-            stage: "idle".to_string(),
-            verification_uri: None,
-            user_code: None,
-            auth_url: None,
-            account_login: None,
-            error: None,
-            started_at: None,
-        }
-    }
-}
-
-fn extract_trailing_person_name(value: &str) -> Option<String> {
-    let cleaned_tokens = value
-        .split_whitespace()
-        .map(clean_fact_name_token)
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-
-    let mut tokens = Vec::new();
-    for token in cleaned_tokens.iter().rev() {
-        if tokens.is_empty() {
-            if is_person_name_token(token) {
-                tokens.push(token.clone());
-            } else {
-                continue;
-            }
-        } else if is_person_name_token(token) {
-            tokens.push(token.clone());
-            if tokens.len() >= 4 {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    tokens.reverse();
-    clean_generic_fact_entity_phrase(&tokens.join(" "))
-}
-
-fn person_name_candidate_has_metadata_noise(candidate: &str) -> bool {
-    let lower = crate::text_safe::lower(&candidate);
-    lower.contains("wikidata")
-        || lower.contains("wikipedia")
-        || lower.contains("encyclopedia")
-        || lower.starts_with("from ")
-        || lower.starts_with("official ")
-        || lower.starts_with("guide ")
-}
-
-fn extract_person_name_from_reference_title(title_sentence: &str) -> Option<String> {
-    let head = title_sentence
-        .split(" - ")
-        .next()
-        .unwrap_or(title_sentence)
-        .trim();
-    let candidate =
-        extract_trailing_person_name(head).or_else(|| extract_leading_person_name(head))?;
-    if person_name_candidate_has_metadata_noise(&candidate) {
-        None
-    } else {
-        Some(candidate)
-    }
-}
-
-fn extract_prominent_person_name_for_role(
-    sentence: &str,
-    excluded_subject: &str,
-) -> Option<String> {
-    let excluded_lower = crate::text_safe::lower(&excluded_subject);
-    let raw_tokens = sentence
-        .split_whitespace()
-        .map(clean_fact_name_token)
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-
-    for index in 0..raw_tokens.len() {
-        let mut name_tokens = Vec::new();
-        for token in raw_tokens.iter().skip(index).take(4) {
-            let lower = crate::text_safe::lower(&token);
-            if matches!(
-                lower.as_str(),
-                "what" | "who" | "when" | "where" | "why" | "how"
-            ) {
-                if name_tokens.is_empty() {
-                    break;
-                }
-                break;
-            }
-            if is_person_name_token(token) {
-                name_tokens.push(token.clone());
-            } else if !name_tokens.is_empty() {
-                break;
-            } else {
-                break;
-            }
-        }
-
-        if name_tokens.is_empty() {
-            continue;
-        }
-
-        let candidate = name_tokens.join(" ");
-        let candidate_lower = crate::text_safe::lower(&candidate);
-        if candidate_lower == excluded_lower
-            || excluded_lower.contains(&candidate_lower)
-            || person_name_candidate_has_metadata_noise(&candidate)
-        {
-            continue;
-        }
-        return Some(candidate);
-    }
-
-    None
-}
-
-fn extract_prominent_person_name(sentence: &str, excluded_subject: &str) -> Option<String> {
-    let excluded_lower = crate::text_safe::lower(&excluded_subject);
-    let raw_tokens = sentence
-        .split_whitespace()
-        .map(|token| {
-            token.trim_matches(|ch: char| {
-                matches!(
-                    ch,
-                    '"' | '\'' | ',' | '.' | ';' | ':' | '!' | '?' | '(' | ')' | '[' | ']'
-                )
-            })
-        })
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-
-    let lower_sentence = crate::text_safe::lower(&sentence);
-    for index in 0..raw_tokens.len() {
-        let mut name_tokens = Vec::new();
-        for token in raw_tokens.iter().skip(index).take(4) {
-            let lower = crate::text_safe::lower(&token);
-            if matches!(
-                lower.as_str(),
-                "what" | "who" | "when" | "where" | "why" | "how"
-            ) {
-                if name_tokens.is_empty() {
-                    break;
-                }
-                break;
-            }
-            if is_person_name_token(token) {
-                name_tokens.push((*token).to_string());
-            } else if !name_tokens.is_empty() {
-                break;
-            } else {
-                break;
-            }
-        }
-
-        if name_tokens.is_empty() {
-            continue;
-        }
-
-        let candidate = name_tokens.join(" ");
-        let candidate_lower = crate::text_safe::lower(&candidate);
-        if candidate_lower == excluded_lower || excluded_lower.contains(&candidate_lower) {
-            continue;
-        }
-
-        if lower_sentence.contains("author")
-            || lower_sentence.contains("wrote")
-            || lower_sentence.contains("written")
-            || lower_sentence.contains("novel")
-            || lower_sentence.contains("book")
-            || lower_sentence.contains("books")
-        {
-            return Some(candidate);
-        }
-    }
-
-    None
-}
-
-fn extract_capital_answer_from_text(prompt: &str, text: &str) -> Option<String> {
-    let subject = extract_capital_subject(prompt)?;
-    let subject_display = display_generic_fact_subject(&subject);
-    let subject_lower = crate::text_safe::lower(&subject);
-
-    for sentence in split_generic_fact_sentences(text) {
-        let lower = crate::text_safe::lower(&sentence);
-        if sentence.trim_end().ends_with('?')
-            || lower.starts_with("what ")
-            || lower.starts_with("what's ")
-        {
-            continue;
-        }
-
-        for phrase in [
-            format!(" serves as the capital city of {subject_lower}"),
-            format!(" is the capital city of {subject_lower}"),
-            format!(" is the capital of {subject_lower}"),
-            format!(" remains the capital of {subject_lower}"),
-        ] {
-            if let Some(pos) = lower.find(&phrase) {
-                let city = extract_trailing_place_name(&sentence[..pos])
-                    .or_else(|| clean_generic_fact_entity_phrase(&sentence[..pos]))?;
-                return Some(format!("The capital of {subject_display} is {city}."));
-            }
-        }
-
-        for phrase in [
-            format!("capital city of {subject_lower} is "),
-            format!("capital of {subject_lower} is "),
-        ] {
-            if let Some(pos) = lower.find(&phrase) {
-                let start = pos + phrase.len();
-                let city = extract_leading_place_name(&sentence[start..])
-                    .or_else(|| clean_generic_fact_entity_phrase(&sentence[start..]))?;
-                return Some(format!("The capital of {subject_display} is {city}."));
-            }
-        }
-    }
-
-    None
-}
-
-fn extract_authorship_answer_from_text(prompt: &str, text: &str) -> Option<String> {
-    let subject = extract_authorship_subject(prompt)?;
-    let subject_display = display_generic_fact_subject(&subject);
-    let subject_lower = crate::text_safe::lower(&subject);
-    let sentences = split_generic_fact_sentences(text);
-
-    for sentence in &sentences {
-        let lower = crate::text_safe::lower(&sentence);
-        if !lower.contains(&subject_lower) {
-            continue;
-        }
-
-        if let Some(pos) = lower.find(" by ") {
-            let author = extract_leading_person_name(&sentence[pos + 4..])?;
-            return Some(format!("{subject_display} was written by {author}."));
-        }
-
-        let wrote_phrase = format!(" wrote {subject_lower}");
-        if let Some(pos) = lower.find(&wrote_phrase) {
-            let author = extract_prominent_person_name(&sentence[..pos], &subject_display)?;
-            return Some(format!("{subject_display} was written by {author}."));
-        }
-
-        let author_phrase = format!("author of {subject_lower} is ");
-        if let Some(pos) = lower.find(&author_phrase) {
-            let start = pos + author_phrase.len();
-            let author = extract_leading_person_name(&sentence[start..])?;
-            return Some(format!("{subject_display} was written by {author}."));
-        }
-
-        if let Some(author) = extract_prominent_person_name(&sentence, &subject_display) {
-            return Some(format!("{subject_display} was written by {author}."));
-        }
-    }
-
-    if normalize_auto_web_lookup_text(text)
-        .to_lowercase()
-        .contains(&subject_lower)
-    {
-        for sentence in &sentences {
-            let lower = crate::text_safe::lower(&sentence);
-            if !(lower.contains("author")
-                || lower.contains("wrote")
-                || lower.contains("written")
-                || lower.contains("novel")
-                || lower.contains("book")
-                || lower.contains("books"))
-            {
-                continue;
-            }
-            if let Some(author) = extract_prominent_person_name(sentence, &subject_display) {
-                return Some(format!("{subject_display} was written by {author}."));
-            }
-        }
-    }
-
-    None
 }
 
 fn extract_about_subject(prompt: &str) -> Option<String> {
@@ -40224,259 +31051,6 @@ fn asks_for_a_summary(prompt: &str) -> bool {
     CUES.iter().any(|cue| lower.contains(cue))
 }
 
-fn sentence_looks_like_generic_fact_noise(lower: &str) -> bool {
-    lower.starts_with("updated on")
-        || lower.starts_with("published on")
-        || lower.starts_with("last updated")
-        || lower.contains("beginner's guide")
-        || lower.contains("help centre")
-        || lower.contains("help center")
-        || lower.contains("how many")
-        || lower.contains("how to use")
-        || lower.contains("in order")
-        || lower.contains("read more")
-        || lower.contains("click here")
-        || lower.contains("single entry point")
-        || lower.contains("website")
-}
-
-fn extract_about_subject_answer_from_text(prompt: &str, text: &str) -> Option<String> {
-    let subject = extract_about_subject(prompt)?;
-    let subject_lower = crate::text_safe::lower(&subject);
-    let subject_terms = subject_lower
-        .split_whitespace()
-        .filter(|term| term.len() >= 4)
-        .collect::<Vec<_>>();
-
-    for sentence in split_generic_fact_sentences(text) {
-        let trimmed = sentence.trim();
-        let lower = crate::text_safe::lower(&trimmed);
-        if trimmed.len() < 35
-            || trimmed.len() > 240
-            || trimmed.ends_with('?')
-            || sentence_looks_like_generic_fact_noise(&lower)
-        {
-            continue;
-        }
-
-        let subject_match_count = subject_terms
-            .iter()
-            .filter(|term| lower.contains(**term))
-            .count();
-        if (subject_terms.is_empty() && !lower.contains(&subject_lower))
-            || (!subject_terms.is_empty() && subject_match_count == 0)
-        {
-            continue;
-        }
-
-        return Some(compact_auto_web_lookup_answer(trimmed));
-    }
-
-    None
-}
-
-/// What an office-holder reader found has to look like a person's name: two
-/// or more capitalised words, not starting with an article or a title. "The
-/// current president of France is The." went out as an answer (2026-09-30).
-fn plausible_person_name(name: &str) -> bool {
-    const NOT_A_FIRST_NAME: &[&str] = &[
-        "the", "a", "an", "this", "that", "his", "her", "their", "our", "its", "new", "current",
-        "former", "president", "prime", "minister", "king", "queen", "ceo", "el", "la", "los",
-        "las", "le", "les", "der", "die", "das", "il", "lo", "o", "os", "un", "una",
-    ];
-    let words: Vec<&str> = name.split_whitespace().collect();
-    words.len() >= 2
-        && words.len() <= 5
-        && words.iter().all(|word| word.chars().next().is_some_and(|c| c.is_uppercase()))
-        && !NOT_A_FIRST_NAME.contains(&words[0].to_lowercase().trim_matches('.'))
-}
-
-fn extract_public_figure_answer_from_text(prompt: &str, text: &str) -> Option<String> {
-    let (role, subject) = extract_public_figure_target(prompt)?;
-    let role_label = role.label();
-    let role_lower = crate::text_safe::lower(&role_label);
-    let subject_display = display_generic_fact_subject(&subject);
-    let subject_lower = crate::text_safe::lower(&subject);
-    let lower_text = crate::text_safe::lower(&text);
-    let sentences = split_generic_fact_sentences(text);
-
-    if lower_text.contains(&role_lower) && lower_text.contains(&subject_lower) {
-        if let Some(title_sentence) = sentences.first() {
-            let title_lower = crate::text_safe::lower(&title_sentence);
-            if title_lower.contains("wikidata")
-                || title_lower.contains("wikipedia")
-                || title_lower.contains("britannica")
-            {
-                if let Some(holder) = extract_person_name_from_reference_title(title_sentence) {
-                    if plausible_person_name(&holder) {
-                        return Some(format!(
-                            "The current {role_label} of {subject_display} is {holder}."
-                        ));
-                    }
-                }
-            }
-        }
-    }
-
-    for sentence in sentences {
-        let trimmed = sentence.trim();
-        let lower = lowercase_keeping_offsets(&trimmed);
-        if trimmed.len() < 18
-            || trimmed.ends_with('?')
-            || sentence_looks_like_generic_fact_noise(&lower)
-        {
-            continue;
-        }
-
-        let leading_patterns = [
-            format!("the {role_lower} of {subject_lower} is "),
-            format!("{role_lower} of {subject_lower} is "),
-            format!("{subject_lower}'s {role_lower} is "),
-        ];
-        for phrase in &leading_patterns {
-            if let Some(pos) = lower.find(phrase) {
-                let start = pos + phrase.len();
-                let holder = extract_leading_person_name(&trimmed[start..]).or_else(|| {
-                    extract_prominent_person_name_for_role(&trimmed[start..], &subject_display)
-                })?;
-                if plausible_person_name(&holder) {
-                    return Some(format!(
-                        "The current {role_label} of {subject_display} is {holder}."
-                    ));
-                }
-            }
-        }
-
-        let trailing_patterns = [
-            format!(" is the {role_lower} of {subject_lower}"),
-            format!(" serves as the {role_lower} of {subject_lower}"),
-            format!(" is {subject_lower}'s {role_lower}"),
-            format!(" serves as {subject_lower}'s {role_lower}"),
-        ];
-        for phrase in &trailing_patterns {
-            if let Some(pos) = lower.find(phrase) {
-                let holder = extract_trailing_person_name(&trimmed[..pos]).or_else(|| {
-                    extract_prominent_person_name_for_role(&trimmed[..pos], &subject_display)
-                })?;
-                if plausible_person_name(&holder) {
-                    return Some(format!(
-                        "The current {role_label} of {subject_display} is {holder}."
-                    ));
-                }
-            }
-        }
-
-        if lower.contains(&role_lower) && lower.contains(&subject_lower) {
-            if let Some(holder) = extract_prominent_person_name_for_role(trimmed, &subject_display)
-            {
-                if plausible_person_name(&holder) {
-                    return Some(format!(
-                        "The current {role_label} of {subject_display} is {holder}."
-                    ));
-                }
-            }
-        }
-    }
-
-    None
-}
-
-fn extract_generic_sentence_answer_from_text(prompt: &str, text: &str) -> Option<String> {
-    let prompt_keywords = extract_operator_web_search_keywords(prompt);
-    for sentence in split_generic_fact_sentences(text) {
-        let trimmed = sentence.trim();
-        let lower = crate::text_safe::lower(&trimmed);
-        if trimmed.len() < 18
-            || trimmed.ends_with('?')
-            || sentence_looks_like_generic_fact_noise(&lower)
-        {
-            continue;
-        }
-
-        let keyword_hits = prompt_keywords
-            .iter()
-            .filter(|keyword| lower.contains(keyword.as_str()))
-            .count();
-        let required_hits = if prompt_keywords.len() >= 2 { 2 } else { 1 };
-        if keyword_hits < required_hits && !trimmed.chars().any(|ch| ch.is_ascii_digit()) {
-            continue;
-        }
-
-        return Some(compact_auto_web_lookup_answer(trimmed));
-    }
-    None
-}
-
-fn extract_direct_public_figure_answer_from_texts<I>(prompt: &str, texts: I) -> Option<String>
-where
-    I: IntoIterator<Item = String>,
-{
-    if !matches!(
-        classify_auto_web_lookup_topic(prompt),
-        AutoWebLookupTopic::PublicFigureCurrent
-    ) {
-        return None;
-    }
-
-    let candidates = texts.into_iter().collect::<Vec<_>>();
-    for text in &candidates {
-        if let Some(answer) = extract_public_figure_answer_from_text(prompt, text) {
-            return Some(answer);
-        }
-    }
-
-    None
-}
-
-fn extract_direct_generic_answer_from_texts<I>(prompt: &str, texts: I) -> Option<String>
-where
-    I: IntoIterator<Item = String>,
-{
-    if !matches!(
-        classify_auto_web_lookup_topic(prompt),
-        AutoWebLookupTopic::Generic
-    ) {
-        return None;
-    }
-
-    let candidates = texts.into_iter().collect::<Vec<_>>();
-    for text in &candidates {
-        if let Some(answer) = extract_capital_answer_from_text(prompt, text) {
-            return Some(answer);
-        }
-    }
-    for text in &candidates {
-        if let Some(answer) = extract_authorship_answer_from_text(prompt, text) {
-            return Some(answer);
-        }
-    }
-    for text in &candidates {
-        if let Some(answer) = extract_about_subject_answer_from_text(prompt, text) {
-            return Some(answer);
-        }
-    }
-    for text in &candidates {
-        if let Some(answer) = extract_generic_sentence_answer_from_text(prompt, text) {
-            return Some(answer);
-        }
-    }
-
-    None
-}
-
-fn extract_direct_fact_answer_from_texts<I>(prompt: &str, texts: I) -> Option<String>
-where
-    I: IntoIterator<Item = String>,
-{
-    match classify_auto_web_lookup_topic(prompt) {
-        AutoWebLookupTopic::Generic => extract_direct_generic_answer_from_texts(prompt, texts),
-        AutoWebLookupTopic::PublicFigureCurrent => {
-            extract_direct_public_figure_answer_from_texts(prompt, texts)
-        }
-        _ => None,
-    }
-}
-
 /// The top of a page rather than a sentence that answers: an encyclopedia
 /// header, an info box, a byline. "Who founded Nvidia?" was answered with
 /// "From Wikipedia, the free encyclopedia American multinational technology
@@ -40501,24 +31075,6 @@ fn reads_like_page_furniture(answer: &str) -> bool {
     fields >= 2
 }
 
-fn try_progressive_fact_answer_from_texts(prompt: &str, texts: &[String]) -> Option<String> {
-    if texts.is_empty() {
-        return None;
-    }
-
-    let answer = extract_direct_fact_answer_from_texts(prompt, texts.iter().cloned())?;
-    let evidence = texts.join("\n");
-    if !reads_like_page_furniture(&answer)
-        && answer_contains_concrete_fact(prompt, &answer)
-        && answer_covers_prompt_focus(prompt, &answer)
-        && answer_has_evidence_support(prompt, &answer, &evidence)
-    {
-        Some(answer)
-    } else {
-        None
-    }
-}
-
 fn try_coingecko_crypto_price_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
     if !kind_says(crate::embed_router::WebKind::Market) && !looks_like_price_lookup(query) {
         return None;
@@ -40527,56 +31083,23 @@ fn try_coingecko_crypto_price_lookup(query: &str) -> Option<OperatorBrowserWebSe
     let (coin_id, label) = extract_crypto_price_target(query)?;
     let quote_currency = extract_price_quote_currency(query);
     let quote_currency_key = quote_currency.to_ascii_lowercase();
-    let client = crate::browser::search_client().ok()?;
-    let mut api_url = reqwest::Url::parse("https://api.coingecko.com/api/v3/simple/price").ok()?;
-    api_url
-        .query_pairs_mut()
-        .append_pair("ids", coin_id)
-        .append_pair("vs_currencies", &quote_currency_key)
-        .append_pair("include_last_updated_at", "true");
-    let requested_url = api_url.to_string();
+    let requested_url = address_with(
+        "https://api.coingecko.com/api/v3/simple/price",
+        &[("ids", coin_id), ("vs_currencies", &quote_currency_key), ("include_last_updated_at", "true")],
+    )?;
 
     log::info!("[search] trying CoinGecko API");
-    let response = client
-        .get(api_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .ok()?;
-    let final_url = response.url().to_string();
-    let body = response.text().ok()?;
-    let data: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let Reply { data, answered: final_url, .. } = ask_service(SERVICE_SECONDS, &requested_url, None)?;
     let current_price = data[coin_id][quote_currency_key.as_str()].as_f64()?;
 
     let price = format_currency_price(current_price, &quote_currency);
     let coin_url = format!("https://www.coingecko.com/en/coins/{coin_id}");
     let snippet = format!("{label} current price: {price} {quote_currency} right now.");
 
-    Some(OperatorBrowserWebSearchResult {
-        query: query.to_string(),
-        search_url: requested_url.clone(),
-        final_url: final_url.clone(),
-        result_count: 1,
-        results: vec![OperatorBrowserWebSearchItem {
-            title: format!("{label} price in {quote_currency}"),
-            url: coin_url,
-            snippet,
-        }],
-        note: format!("Fetched current crypto price for {label} via CoinGecko API"),
-        trace: vec![make_operator_web_search_trace_step(
-            "search",
-            "CoinGecko API",
-            query,
-            requested_url,
-            final_url,
-            true,
-            1,
-            format!("Fetched current crypto price for {label}"),
-        )],
-    })
+    let title = format!("{label} price in {quote_currency}");
+    let item = OperatorBrowserWebSearchItem { title, url: coin_url, snippet };
+    let fetched = format!("Fetched current crypto price for {label}");
+    Some(fetched_result(query, "CoinGecko API", requested_url, final_url, vec![item], fetched))
 }
 
 /// The country this computer is set to (two letters, "ES"), for telling apart
@@ -40974,145 +31497,6 @@ fn open_meteo_weather_lookup(query: &str, chat_spanish: bool) -> Option<Operator
     })
 }
 
-#[allow(dead_code)]
-fn parse_cohere_rerank_results(
-    value: &serde_json::Value,
-    document_count: usize,
-) -> Vec<(usize, f64)> {
-    value["results"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let index = item["index"].as_u64()? as usize;
-                    let score = item["relevance_score"].as_f64()?;
-                    (index < document_count).then_some((index, score))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-#[allow(dead_code)]
-fn apply_rerank_order_to_search_items(
-    items: &[OperatorBrowserWebSearchItem],
-    ranked_indices: &[(usize, f64)],
-) -> Vec<OperatorBrowserWebSearchItem> {
-    let mut score_by_index = HashMap::new();
-    for (index, score) in ranked_indices {
-        score_by_index.insert(*index, *score);
-    }
-
-    let mut indexed = items
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(index, item)| {
-            (
-                index,
-                score_by_index
-                    .get(&index)
-                    .copied()
-                    .unwrap_or(f64::NEG_INFINITY),
-                item,
-            )
-        })
-        .collect::<Vec<_>>();
-
-    indexed.sort_by(|left, right| {
-        right
-            .1
-            .partial_cmp(&left.1)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| left.0.cmp(&right.0))
-    });
-
-    indexed.into_iter().map(|(_, _, item)| item).collect()
-}
-
-#[allow(dead_code)]
-fn try_rerank_search_items_with_cohere(
-    query: &str,
-    items: &[OperatorBrowserWebSearchItem],
-) -> Option<Vec<OperatorBrowserWebSearchItem>> {
-    if items.len() < 2 {
-        return None;
-    }
-
-    let api_key = configured_cohere_api_key()?;
-    let client = crate::browser::make_http_client(8).ok()?;
-    let documents = items
-        .iter()
-        .map(|item| {
-            format!(
-                "title: {}\nurl: {}\nsnippet: {}",
-                item.title, item.url, item.snippet
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let payload = serde_json::json!({
-        "model": configured_cohere_rerank_model(),
-        "query": query,
-        "documents": documents,
-        "top_n": items.len(),
-        "max_tokens_per_doc": 768
-    });
-    let payload = match serde_json::to_string(&payload) {
-        Ok(payload) => payload,
-        Err(error) => {
-            log::info!("[search] Cohere rerank request serialization failed: {error}");
-            return None;
-        }
-    };
-
-    log::info!("[search] trying Cohere rerank");
-    let value: serde_json::Value = match client
-        .post("https://api.cohere.com/v2/rerank")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .header("X-Client-Name", "GreenCube")
-        .bearer_auth(api_key)
-        .body(payload)
-        .send()
-    {
-        Ok(response) => match response.text() {
-            Ok(body) => match serde_json::from_str(&body) {
-                Ok(value) => value,
-                Err(error) => {
-                    log::info!("[search] Cohere rerank response parse failed: {error}");
-                    return None;
-                }
-            },
-            Err(error) => {
-                log::info!("[search] Cohere rerank response read failed: {error}");
-                return None;
-            }
-        },
-        Err(error) => {
-            log::info!("[search] Cohere rerank request failed: {error}");
-            return None;
-        }
-    };
-
-    let ranked_indices = parse_cohere_rerank_results(&value, items.len());
-    if ranked_indices.is_empty() {
-        log::info!("[search] Cohere rerank returned no ranking");
-        return None;
-    }
-
-    log::info!(
-        "[search] Cohere rerank -> {} ranked result(s)",
-        ranked_indices.len()
-    );
-    Some(apply_rerank_order_to_search_items(items, &ranked_indices))
-}
-
 thread_local! {
     /// The kind the embedding router gave the question being looked up, while
     /// `try_structured_public_lookup` runs: a source of that kind skips its
@@ -41155,6 +31539,11 @@ fn try_structured_public_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
     // email's words never reach a search (set only by the robot, never in the app).
     if std::env::var_os("GREENCUBE_ROBOT_LOG_QUERY").is_some() {
         log::info!("[search] robot query: {query}");
+    }
+    if crate::currency::is_only_a_conversion(query) {
+        if let Some(rate) = try_frankfurter_exchange_rate_lookup(query).or_else(|| try_open_er_api_exchange_rate_lookup(query)) {
+            return Some(rate);
+        }
     }
     // A question the words say is about the weather gets the weather data whatever the router's
     // kind: "quin temps farà demà a girona? plourà?" was read as Web and answered from pages about
@@ -41247,7 +31636,7 @@ const QUESTION_ONLY_WORDS: &[&str] = &[
     "era", "sobre", "mas", "muy", "sus", "ser", "hoy", "dia", "hace", "con", "sin", "entre",
 ];
 
-fn without_accents(text: &str) -> String {
+pub(crate) fn without_accents(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '\u{e1}' | '\u{e0}' | '\u{e4}' | '\u{e2}' => 'a',
@@ -41640,7 +32029,7 @@ fn run_operator_web_search_query_live(
     // that is asked first.
     let mut primary_providers: Vec<fn(&str, usize) -> ProviderSearchRun> =
         vec![run_youcom_keyless_search, run_yahoo_html_search];
-    if configured_brave_search_api_key().is_some() {
+    if from_env("BRAVE_SEARCH_API_KEY").is_some() {
         primary_providers.insert(0, run_brave_api_search);
     }
     // Wikipedia beside them on every general question, not only when all else
@@ -41893,8 +32282,7 @@ fn contains_four_digit_year(text: &str) -> bool {
 
 fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
-    let corrected = build_corrected_live_search_query(&normalized);
-    let search_seed = corrected.as_deref().unwrap_or(&normalized);
+    let search_seed = normalized.as_str();
     let lower = crate::text_safe::lower(&search_seed);
     let mut queries = Vec::new();
     let mut seen = HashSet::new();
@@ -42335,9 +32723,6 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
         );
     }
 
-    if let Some(corrected_query) = corrected {
-        push_unique_operator_web_search_query(&mut queries, &mut seen, corrected_query);
-    }
     push_unique_operator_web_search_query(&mut queries, &mut seen, normalized.clone());
 
     // "What is CRISPR? 2026" finds this year's news, not what CRISPR is: the
@@ -42349,13 +32734,6 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
         || looks_like_current_event_outcome_lookup(&normalized);
     if about_now && !contains_four_digit_year(&normalized) {
         if let Some(year) = current_year {
-            if let Some(corrected_query) = build_corrected_live_search_query(&normalized) {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{corrected_query} {year}"),
-                );
-            }
             push_unique_operator_web_search_query(
                 &mut queries,
                 &mut seen,
@@ -42689,7 +33067,7 @@ fn without_earlier_years_sentences(text: &str, this_year: i32) -> String {
 /// day's articles and live blogs (2026-10-12). The search the engine wrote
 /// when there is one, else the question; in the question's language.
 fn dated_news_query(prompt: &str, written: Option<&str>) -> Option<String> {
-    if !(looks_like_news_lookup(prompt) || asked_for_news(prompt)) {
+    if !is_about_news(prompt) {
         return None;
     }
     let (year, month, day) = current_operator_web_lookup_date()?;
@@ -42800,9 +33178,23 @@ fn prompt_focus_keywords(prompt: &str) -> Vec<String> {
 }
 
 fn answer_covers_prompt_focus(prompt: &str, answer: &str) -> bool {
+    prompt_focus_in(prompt, answer) == Focus::Covered
+}
+
+/// How much of what the question is about an answer names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    Covered,
+    /// Something of it. A right answer often says the rest in other words ("the CEO" for "who
+    /// runs"), so this is a doubt to check, not a reason to throw the answer away.
+    Partly,
+    Missing,
+}
+
+fn prompt_focus_in(prompt: &str, answer: &str) -> Focus {
     let focus_keywords = prompt_focus_keywords(prompt);
     if focus_keywords.len() <= 1 {
-        return true;
+        return Focus::Covered;
     }
 
     let answer_lower = crate::text_safe::lower(&answer);
@@ -42816,19 +33208,26 @@ fn answer_covers_prompt_focus(prompt: &str, answer: &str) -> bool {
             bare.chars().next().is_some_and(char::is_uppercase) && without_accents(&bare.to_lowercase()) == place
         })
     };
-    if places_asked_about(prompt).iter().any(|place| named_in_prompt(place) && !answer_plain.contains(place.as_str())) {
-        return false;
-    }
+    let place_not_said =
+        places_asked_about(prompt).iter().any(|place| named_in_prompt(place) && !answer_plain.contains(place.as_str()));
     let short_forms = short_forms_in(answer);
     let hits = focus_keywords
         .iter()
-        .filter(|keyword| answer_lower.contains(&focus_stem(keyword)) || names_its_short_form(keyword, &short_forms))
+        .filter(|keyword| {
+            answer_plain.contains(&focus_stem(&without_accents(keyword))) || names_its_short_form(keyword, &short_forms)
+        })
         .count();
 
     // At least half of what the question is about, up to two words, as for
     // search results (`search_result_is_off_topic`). Two of two threw away
     // "Jannik Sinner is world number one" for not saying "tennis".
-    hits >= focus_keywords.len().div_ceil(2).min(2)
+    if hits >= focus_keywords.len().div_ceil(2).min(2) && !place_not_said {
+        Focus::Covered
+    } else if hits > 0 {
+        Focus::Partly
+    } else {
+        Focus::Missing
+    }
 }
 
 /// The short forms a text writes a name in: "U.S." as "us", and the first
@@ -42903,8 +33302,7 @@ fn search_item_keyword_hit_counts(
     item: &OperatorBrowserWebSearchItem,
     prompt: &str,
 ) -> (usize, usize) {
-    let effective_prompt = build_corrected_live_search_query(prompt)
-        .unwrap_or_else(|| normalize_auto_web_lookup_text(prompt));
+    let effective_prompt = normalize_auto_web_lookup_text(prompt);
     let title_lower = crate::text_safe::lower(&item.title);
     let snippet_lower = crate::text_safe::lower(&item.snippet);
     let url_lower = crate::text_safe::lower(&item.url);
@@ -43008,7 +33406,7 @@ fn looks_like_price_lookup(prompt: &str) -> bool {
 
     let finance_subject_hint = extract_crypto_price_target(&normalized).is_some()
         || extract_market_quote_target(&normalized).is_some()
-        || extract_exchange_rate_target(&normalized).is_some()
+        || crate::currency::asked(&normalized).is_some()
         || [
             "stock",
             "share",
@@ -43322,6 +33720,10 @@ fn looks_like_pope_lookup(prompt: &str) -> bool {
 /// News asked for: the kind classifier says so, or the Spanish words do
 /// (Seed has no classifier). Not used by the word lists that decide the kind,
 /// which this reads.
+fn is_about_news(prompt: &str) -> bool {
+    looks_like_news_lookup(prompt) || asked_for_news(prompt)
+}
+
 fn asked_for_news(prompt: &str) -> bool {
     let lower = without_accents(&prompt.to_lowercase());
     crate::embed_router::web_kind(prompt) == Some(crate::embed_router::WebKind::News)
@@ -43600,8 +34002,7 @@ fn score_operator_web_search_item_for_prompt(
     item: &OperatorBrowserWebSearchItem,
     prompt: &str,
 ) -> i32 {
-    let effective_prompt = build_corrected_live_search_query(prompt)
-        .unwrap_or_else(|| normalize_auto_web_lookup_text(prompt));
+    let effective_prompt = normalize_auto_web_lookup_text(prompt);
     let title_lower = crate::text_safe::lower(&item.title);
     let snippet_lower = crate::text_safe::lower(&item.snippet);
     let url_lower = crate::text_safe::lower(&item.url);
@@ -44528,7 +34929,10 @@ fn asked_of_a_data_source(prompt: &str) -> bool {
     use crate::embed_router::WebKind;
     extract_public_http_urls(prompt).is_empty()
         && question_pieces(prompt).is_empty()
-        && (asks_for_earnings_outlook(prompt)
+        // An amount of one currency in another, whatever the router makes of it: written again as
+        // a search, the question lost its amount.
+        && (crate::currency::is_only_a_conversion(prompt)
+            || asks_for_earnings_outlook(prompt)
             || question_kind(prompt)
                 .is_some_and(|kind| matches!(kind, WebKind::Sports | WebKind::Market | WebKind::Weather | WebKind::Office)))
 }
@@ -45127,10 +35531,7 @@ fn build_live_search_model_fallback_notice(prompt: &str) -> String {
     } else {
         Unchecked::Other
     };
-    // The person's words decide, without the "search the web for" wrapper: a Catalan chain got the
-    // note in English (rerun, 20 Nov).
-    let own = prompt.trim_start_matches("search the web for ").replace("(follow-up:", " ").replace(';', " ");
-    crate::app_lang::live_fallback_note(crate::app_lang::of(&own), what)
+    crate::app_lang::live_fallback_note(language_asked_in(prompt), what)
 }
 
 /// Asked of the engine when a search found nothing, before it answers from
@@ -45213,6 +35614,29 @@ app or person.";
 /// tennis", and the reply became "I don't know it well enough to describe it"
 /// (2026-10-14).
 static SEARCH_FOUND_PAGES_FOR: Mutex<Option<String>> = Mutex::new(None);
+
+/// The whole reply after a search that verified nothing, where the engine would only guess.
+/// None: it may answer from what it knows, under the notice.
+fn reply_instead_of_a_guess(
+    backend: &LlamaBackend,
+    model: &LlamaModel,
+    model_path: &str,
+    prompt: &str,
+    context_size: u32,
+) -> Option<String> {
+    if live_lookup_requires_verified_answer(prompt) {
+        return Some(no_results_message_for_prompt(prompt));
+    }
+    // "I don't know it well enough to describe it" fits "who/what is X", not "cuando es la
+    // selectividad 2027" (fresh round-10 set, m21, 21 Nov): there, nothing was found.
+    engine_does_not_know_the_name(backend, model, model_path, prompt, context_size).then(|| {
+        if asks_who_someone_is(prompt) || asks_about_a_named_thing(prompt) {
+            unknown_name_reply(prompt)
+        } else {
+            no_results_message_for_prompt(prompt)
+        }
+    })
+}
 
 fn engine_does_not_know_the_name(
     backend: &LlamaBackend,
@@ -45707,8 +36131,7 @@ fn build_live_search_model_fallback_prompt(prompt: &str) -> String {
     // ("Bus schedules change frequently...", "The population of Valencia, Spain..."), read off
     // these English lines and the "search the web for" wrapper (robot, 19 Nov). Their own words
     // decide, without the wrapper.
-    let own = prompt.trim_start_matches("search the web for ").replace("(follow-up:", " ").replace(';', " ");
-    let language = crate::app_lang::name_of(crate::app_lang::of(&own));
+    let language = crate::app_lang::name_of(language_asked_in(prompt));
     format!(
         "{prompt}\n\n\
          [Live search fallback]\n\
@@ -46230,159 +36653,6 @@ fn looks_like_current_technical_lookup(prompt: &str) -> bool {
 // flag pattern as MEMORY_ENABLED / ONLINE_FEATURE_READY (RIGID_BASE.md). The
 // license key is its own credential, so NO API secret is shipped in the client.
 const LICENSE_ENFORCEMENT_ENABLED: bool = true;
-const LICENSE_KEY_SETTING: &str = "license_key";
-const LICENSE_INSTANCE_SETTING: &str = "license_instance_id";
-const LICENSE_ACTIVATED_AT_SETTING: &str = "license_activated_at";
-
-#[derive(serde::Serialize)]
-pub struct LicenseStatus {
-    /// Whether this build enforces licensing at all (the master flag). When
-    /// false the UI ignores `activated` and never shows the activation screen.
-    enforcement_enabled: bool,
-    /// Whether a license has been activated and cached on this device.
-    activated: bool,
-    /// Masked tail of the stored key for display ("••••AB12"); None if unset.
-    key_hint: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct LsActivateResponse {
-    activated: bool,
-    error: Option<String>,
-    instance: Option<LsInstance>,
-}
-
-#[derive(serde::Deserialize)]
-struct LsInstance {
-    id: String,
-}
-
-/// A human-friendly label for this activation in the Lemon Squeezy dashboard.
-fn license_instance_label() -> String {
-    let host = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "device".to_string());
-    format!("GreenCube · {host}")
-}
-
-fn mask_license_key(key: &str) -> String {
-    let n = key.chars().count();
-    let last4: String = key.chars().skip(n.saturating_sub(4)).collect();
-    format!("••••{last4}")
-}
-
-fn read_license_status(db: &Arc<Mutex<db::Db>>) -> LicenseStatus {
-    let (key, instance) = if let Ok(db) = db.lock() {
-        (
-            db.get_app_setting_value(LICENSE_KEY_SETTING).ok().flatten(),
-            db.get_app_setting_value(LICENSE_INSTANCE_SETTING)
-                .ok()
-                .flatten(),
-        )
-    } else {
-        (None, None)
-    };
-    LicenseStatus {
-        enforcement_enabled: LICENSE_ENFORCEMENT_ENABLED,
-        activated: key.is_some() && instance.is_some(),
-        key_hint: key.as_deref().map(mask_license_key),
-    }
-}
-
-/// Current license state for the UI gate.
-#[tauri::command]
-pub fn legacy_get_license_status(state: State<AppState>) -> LicenseStatus {
-    read_license_status(&state.db)
-}
-
-/// Activate a Lemon Squeezy license key once (online), then cache it locally so
-/// the app works fully offline afterward.
-#[tauri::command]
-pub fn legacy_activate_license(
-    key: String,
-    state: State<AppState>,
-) -> Result<LicenseStatus, String> {
-    let key = key.trim().to_string();
-    if key.is_empty() {
-        return Err("Please paste your license key first.".to_string());
-    }
-    let label = license_instance_label();
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("Could not start activation: {e}"))?;
-    let response = client
-        .post("https://api.lemonsqueezy.com/v1/licenses/activate")
-        .header("Accept", "application/json")
-        .form(&[
-            ("license_key", key.as_str()),
-            ("instance_name", label.as_str()),
-        ])
-        .send()
-        .map_err(|_| {
-            "Couldn't reach the activation server. Check your connection and try again.".to_string()
-        })?;
-    let body = response
-        .text()
-        .map_err(|_| "Couldn't read the activation server's response.".to_string())?;
-    let parsed: LsActivateResponse = serde_json::from_str(&body)
-        .map_err(|_| "Got an unexpected response from the activation server.".to_string())?;
-    if !parsed.activated {
-        return Err(parsed.error.unwrap_or_else(|| {
-            "That key couldn't be activated. Double-check it, or email support@greencube.app."
-                .to_string()
-        }));
-    }
-    let instance_id = parsed.instance.map(|i| i.id).unwrap_or_default();
-    let activated_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis().to_string())
-        .unwrap_or_default();
-    if let Ok(db) = state.db.lock() {
-        let _ = db.set_app_setting_value(LICENSE_KEY_SETTING, Some(&key));
-        let _ = db.set_app_setting_value(LICENSE_INSTANCE_SETTING, Some(&instance_id));
-        let _ = db.set_app_setting_value(LICENSE_ACTIVATED_AT_SETTING, Some(&activated_at));
-    }
-    Ok(read_license_status(&state.db))
-}
-
-/// Release this device's activation (e.g. to move machines): best-effort online
-/// deactivate, then always clear the cached license locally.
-#[tauri::command]
-pub fn legacy_deactivate_license(state: State<AppState>) -> Result<LicenseStatus, String> {
-    let (key, instance) = if let Ok(db) = state.db.lock() {
-        (
-            db.get_app_setting_value(LICENSE_KEY_SETTING).ok().flatten(),
-            db.get_app_setting_value(LICENSE_INSTANCE_SETTING)
-                .ok()
-                .flatten(),
-        )
-    } else {
-        (None, None)
-    };
-    if let (Some(key), Some(instance_id)) = (key, instance) {
-        if let Ok(client) = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .build()
-        {
-            let _ = client
-                .post("https://api.lemonsqueezy.com/v1/licenses/deactivate")
-                .header("Accept", "application/json")
-                .form(&[
-                    ("license_key", key.as_str()),
-                    ("instance_id", instance_id.as_str()),
-                ])
-                .send();
-        }
-    }
-    if let Ok(db) = state.db.lock() {
-        let _ = db.set_app_setting_value(LICENSE_KEY_SETTING, None);
-        let _ = db.set_app_setting_value(LICENSE_INSTANCE_SETTING, None);
-        let _ = db.set_app_setting_value(LICENSE_ACTIVATED_AT_SETTING, None);
-    }
-    Ok(read_license_status(&state.db))
-}
-
 // ===== OAuth loopback (desktop "Continue with Google" via Supabase) =====
 // The webview can't receive an OAuth redirect, so Rust binds a localhost
 // loopback and captures the `code`. The frontend (supabase-js) builds the
@@ -46581,29 +36851,6 @@ pub fn get_account_gate(state: State<AppState>) -> AccountGate {
     }
 }
 
-/// The launch gate: should the app be blocked until the user signs in + is
-/// entitled? Reads the cached entitlement so it works fully offline.
-#[tauri::command]
-pub fn legacy_get_account_gate(state: State<AppState>) -> AccountGate {
-    let (email, entitled) = if let Ok(db) = state.db.lock() {
-        (
-            db.get_app_setting_value(ACCOUNT_EMAIL_SETTING)
-                .ok()
-                .flatten(),
-            db.get_app_setting_value(ACCOUNT_ENTITLED_SETTING)
-                .ok()
-                .flatten(),
-        )
-    } else {
-        (None, None)
-    };
-    AccountGate {
-        enforcement_enabled: LICENSE_ENFORCEMENT_ENABLED,
-        entitled: entitled.as_deref() == Some("1"),
-        email,
-    }
-}
-
 fn looks_like_auto_web_lookup_request(prompt: &str) -> bool {
     // The rules first: facts about the request that nothing below may overrule.
     if FROM_THE_CHAT.with(|asked| !asked.borrow().is_empty() && crate::routing::normalize(prompt).contains(asked.borrow().as_str())) {
@@ -46647,7 +36894,7 @@ fn looks_like_auto_web_lookup_request(prompt: &str) -> bool {
     // Isabel II "died in 1901", Mendizabal was "Mexican", Bohemian Rhapsody "19 weeks at number 1"
     // (round-1 set, m16, 20 Nov). Hector chose checked over fast (20 Nov): about 40-60 s instead
     // of 20 s. Explanations ("why", "how does", "what is photosynthesis") stay with the engine.
-    if asks_for_a_checkable_fact(prompt) {
+    if asks_for_a_checkable_fact(prompt) || crate::currency::is_only_a_conversion(prompt) {
         return true;
     }
     let router_answer = if ROUTER_BYPASSED.with(Cell::get) {
@@ -47445,7 +37692,7 @@ pub fn web_decision_for_measurement(prompt: &str, with_router: bool) -> bool {
     looks_like_auto_web_lookup_request(prompt)
 }
 
-fn normalize_auto_web_lookup_text(text: &str) -> String {
+pub(crate) fn normalize_auto_web_lookup_text(text: &str) -> String {
     text.replace(['\r', '\n', '\t'], " ")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -50074,7 +40321,7 @@ fn title_case_auto_web_lookup_name(value: &str) -> String {
 
 fn extract_next_fixture_subject(prompt: &str) -> Option<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
-    let lower = lowercase_keeping_offsets(&normalized);
+    let lower = crate::text_safe::lower(&normalized);
 
     if let Some(start) = lower.find("will ") {
         let after = &normalized[start + 5..];
@@ -51168,7 +41415,7 @@ fn extract_price_subject_label(prompt: &str) -> Option<String> {
         return Some(label);
     }
 
-    let lower = build_corrected_live_search_query(prompt).unwrap_or_else(|| prompt.to_lowercase());
+    let lower = prompt.to_lowercase();
     for (needle, label) in [
         ("bitcoin", "Bitcoin"),
         ("btc", "Bitcoin"),
@@ -51468,11 +41715,6 @@ fn extract_best_price_phrase_from_text_with_subject_terms(
     }
 
     best.filter(|(_, score)| *score >= 4)
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn extract_best_price_phrase_from_text(text: &str) -> Option<(String, i32)> {
-    extract_best_price_phrase_from_text_with_subject_terms(text, &[])
 }
 
 fn extract_direct_price_answer(
@@ -52134,7 +42376,7 @@ fn build_auto_web_lookup_context_from(
 ) -> Option<AutoWebLookupContextBundle> {
     let prompt = query;
     // The latest news is not a summary that only speaks of earlier years.
-    if looks_like_news_lookup(query) || asked_for_news(query) {
+    if is_about_news(query) {
         if let Some(year) = current_operator_web_lookup_year() {
             let before = search_result.results.len();
             search_result.results.retain(|item| !only_about_earlier_years(&format!("{} {}", item.title, item.snippet), year));
@@ -53319,21 +43561,7 @@ pub(crate) fn preload_model_on_startup(
                 // 2026-09-30). Still inside the preload, so a message sent at
                 // once simply waits for it, as it waited for the load.
                 if let Some(ls) = guard.as_ref() {
-                    let read_started = std::time::Instant::now();
                     prime_everyday_instructions(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
-                    // The first launch of a new install: the graphics driver prepares the
-                    // engine's work for the first time (instructions 23 s instead of 5), and
-                    // the spelling repair's own work came next, 23 s more inside the person's
-                    // first message (2026-11-05). An update in the same place does not pay
-                    // it. Done here, before anyone types, only when this read was that slow.
-                    if read_started.elapsed() > std::time::Duration::from_secs(12) {
-                        let warm_started = std::time::Instant::now();
-                        let _ = crate::spelling::repair_with(&ls.inner.backend, &ls.inner.model, &ls.path, "teh wether is nise todey", crate::spelling::Settings::default());
-                        log::info!("Spelling repair made ready for a first launch in {} ms", warm_started.elapsed().as_millis());
-                    }
-                    // Last, and not timed above: only the everyday read tells a first
-                    // launch. Timed with it, the card rules made a slower PC take every
-                    // launch for a first one (Qwen3.5 4B: 7.5-12 s + 7.9 s, review 21 Dec).
                     prime_card_rules(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
                 }
             }
@@ -54455,554 +44683,24 @@ pub fn list_app_integrations(state: State<AppState>) -> Result<Vec<AppIntegratio
         .collect::<HashSet<_>>();
 
     let db = state.db.lock().map_err(|e| format!("DB lock error: {e}"))?;
-    let google_status = build_google_workspace_status_from_db(&db);
-    let microsoft_365_status = build_microsoft_365_status_from_db(&db);
-    let github_status = build_github_status_from_db(&db);
-    let notion_status = build_notion_status_from_db(&db);
-    let dropbox_status = build_dropbox_status_from_db(&db);
-    let slack_status = build_slack_status_from_db(&db);
-    let apple_status = build_apple_icloud_status_from_db(&db);
-    let planned_integrations = build_planned_app_integrations(&db);
-    let obsidian_config = db
+    let accounts = Accounts::from_db(&db);
+    let planned = build_planned_app_integrations(&db);
+    let obsidian = db
         .get_obsidian_vault_config()
         .map_err(|e| format!("Failed to read Obsidian config: {e}"))?;
     drop(db);
 
-    let obsidian_auto_sync_active =
-        is_obsidian_sync_active(&state, obsidian_config.vault_path.as_deref());
-    let general_desktop_allowed =
-        operator_permission_effectively_allowed(&permissions, OPERATOR_GENERAL_DESKTOP);
-    let browser_allowed =
-        operator_permission_effectively_allowed(&permissions, OPERATOR_BROWSER_AUTOMATION);
-    let filesystem_allowed =
-        operator_permission_effectively_allowed(&permissions, OPERATOR_FILESYSTEM_ACCESS);
-    let outbound_allowed =
-        operator_permission_effectively_allowed(&permissions, OPERATOR_OUTBOUND_ACTIONS);
-    let uia_available = cfg!(target_os = "windows") && crate::hardware::find_uia_model().is_some();
-    let apple_account_connected = apple_status.signed_in;
-    let apple_supported_actions = if apple_status.native_macos_available {
-        vec![
-            "read recent iCloud Mail headers via IMAP after account connection".to_string(),
-            "read and create iCloud Calendar events via CalDAV".to_string(),
-            "read iCloud Contacts via CardDAV".to_string(),
-            "read and create iCloud Reminders via CalDAV".to_string(),
-            "native Apple Mail sending adapter present but not auto-approved".to_string(),
-        ]
-    } else {
-        vec![
-            "read recent iCloud Mail headers via IMAP".to_string(),
-            "read and create iCloud Calendar events via CalDAV".to_string(),
-            "read iCloud Contacts via CardDAV".to_string(),
-            "read and create iCloud Reminders via CalDAV".to_string(),
-        ]
+    let obsidian_syncs_itself = is_obsidian_sync_active(&state, obsidian.vault_path.as_deref());
+    let is_allowed = |permission| operator_permission_effectively_allowed(&permissions, permission);
+    let allowed = Allowed {
+        desktop: is_allowed(OPERATOR_GENERAL_DESKTOP),
+        browser: is_allowed(OPERATOR_BROWSER_AUTOMATION),
+        files: is_allowed(OPERATOR_FILESYSTEM_ACCESS),
+        outbound: is_allowed(OPERATOR_OUTBOUND_ACTIONS),
+        uia_model: cfg!(target_os = "windows") && crate::hardware::find_uia_model().is_some(),
     };
-
-    let mut integrations = vec![
-        AppIntegrationStatus {
-            id: "microsoft-365".to_string(),
-            title: "Microsoft 365".to_string(),
-            category: "workspace".to_string(),
-            status: if microsoft_365_status.mail_ready && microsoft_365_status.calendar_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "microsoft-sign-in".to_string(),
-            summary: "One Microsoft sign-in for Outlook mail and Calendar.".to_string(),
-            detail: if microsoft_365_status.signed_in {
-                "GreenCube can reuse the connected Microsoft 365 account for Outlook mail and calendar actions in the background."
-                    .to_string()
-            } else if microsoft_365_status.client_id_configured {
-                "Microsoft 365 sign-in is wired for this build, but no user account is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level Microsoft app configuration before users can sign in."
-                    .to_string()
-            },
-            connected_account: microsoft_365_status.account_email.clone(),
-            remembered_on_device: microsoft_365_status.remembered_on_device,
-            requires_owner_setup: !microsoft_365_status.client_id_configured,
-            owner_setup_complete: microsoft_365_status.client_id_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "send Outlook mail".to_string(),
-                "read calendar events".to_string(),
-                "create calendar events".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "slack".to_string(),
-            title: "Slack".to_string(),
-            category: "collaboration".to_string(),
-            status: if slack_status.message_ready && slack_status.connected_at.is_some() {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "workspace-bot-token".to_string(),
-            summary: "Remembered Slack workspace access for channels and messages.".to_string(),
-            detail: if let Some(workspace_name) = slack_status.workspace_name.as_deref() {
-                format!(
-                    "GreenCube can use the remembered Slack workspace {workspace_name} to browse visible channels and post messages in the background."
-                )
-            } else if slack_status.bot_token_configured {
-                "A Slack bot token is packaged for this build. Click Connect Slack workspace once to validate it; end users do not need to paste tokens."
-                    .to_string()
-            } else if slack_status.client_id_configured
-                || slack_status.client_secret_configured
-                || slack_status.signing_secret_configured
-            {
-                "Slack app metadata is packaged, but live channel actions need a bot token. Add slack_bot_token to the owner config before shipping."
-                    .to_string()
-            } else {
-                "Slack setup is owner-only: create a Slack app, install it to a workspace, grant channel list and message scopes, then package slack_bot_token."
-                    .to_string()
-            },
-            connected_account: slack_status.workspace_name.clone(),
-            remembered_on_device: slack_status.remembered_on_device,
-            requires_owner_setup: !slack_status.bot_token_configured,
-            owner_setup_complete: slack_status.bot_token_configured,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "list visible Slack channels".to_string(),
-                "send Slack messages".to_string(),
-                "post into installed workspace channels".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "github".to_string(),
-            title: "GitHub".to_string(),
-            category: "developer".to_string(),
-            status: if github_status.repo_ready && github_status.issue_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "github-device-flow".to_string(),
-            summary: "One GitHub sign-in for repositories and issue workflows.".to_string(),
-            detail: if let Some(login) = github_status.account_login.as_deref() {
-                format!(
-                    "GreenCube can reuse the connected GitHub account {login} for repository lookup and issue creation in the background."
-                )
-            } else if github_status.client_id_configured {
-                "GitHub sign-in is wired for this build, but no GitHub account is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level GitHub OAuth app client ID before users can sign in."
-                    .to_string()
-            },
-            connected_account: github_status.account_login.clone(),
-            remembered_on_device: github_status.remembered_on_device,
-            requires_owner_setup: !github_status.client_id_configured,
-            owner_setup_complete: github_status.client_id_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "list repositories".to_string(),
-                "create issues".to_string(),
-                "future pull request workflows".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "notion".to_string(),
-            title: "Notion".to_string(),
-            category: "knowledge".to_string(),
-            status: if notion_status.search_ready && notion_status.page_create_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "notion-sign-in".to_string(),
-            summary: "One Notion sign-in for docs search and page creation.".to_string(),
-            detail: if let Some(workspace_name) = notion_status.workspace_name.as_deref() {
-                format!(
-                    "GreenCube can reuse the connected Notion workspace {workspace_name} for page search and page creation in the background."
-                )
-            } else if notion_status.client_id_configured && notion_status.client_secret_configured {
-                "Notion sign-in is wired for this build, but no Notion workspace is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level Notion OAuth app configuration before users can sign in."
-                    .to_string()
-            },
-            connected_account: notion_status
-                .account_name
-                .clone()
-                .or_else(|| notion_status.workspace_name.clone()),
-            remembered_on_device: notion_status.remembered_on_device,
-            requires_owner_setup: !(notion_status.client_id_configured
-                && notion_status.client_secret_configured),
-            owner_setup_complete: notion_status.client_id_configured
-                && notion_status.client_secret_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "search Notion pages".to_string(),
-                "create Notion pages".to_string(),
-                "future markdown page updates".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "dropbox".to_string(),
-            title: "Dropbox".to_string(),
-            category: "files".to_string(),
-            status: if dropbox_status.file_list_ready && dropbox_status.upload_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "dropbox-sign-in".to_string(),
-            summary: "One Dropbox sign-in for cloud file browsing and text uploads.".to_string(),
-            detail: if let Some(account_name) = dropbox_status.account_name.as_deref() {
-                format!(
-                    "GreenCube can reuse the connected Dropbox account {account_name} for file listing and text uploads in the background."
-                )
-            } else if dropbox_status.client_id_configured && dropbox_status.client_secret_configured
-            {
-                "Dropbox sign-in is wired for this build, but no Dropbox account is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level Dropbox OAuth app configuration before users can sign in."
-                    .to_string()
-            },
-            connected_account: dropbox_status
-                .account_email
-                .clone()
-                .or_else(|| dropbox_status.account_name.clone()),
-            remembered_on_device: dropbox_status.remembered_on_device,
-            requires_owner_setup: !(dropbox_status.client_id_configured
-                && dropbox_status.client_secret_configured),
-            owner_setup_complete: dropbox_status.client_id_configured
-                && dropbox_status.client_secret_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "list Dropbox files".to_string(),
-                "search Dropbox files".to_string(),
-                "upload text files".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "google-workspace".to_string(),
-            title: "Google Workspace".to_string(),
-            category: "workspace".to_string(),
-            status: if google_status.gmail_ready && google_status.calendar_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "google-sign-in".to_string(),
-            summary: "One Google sign-in for Gmail and Calendar.".to_string(),
-            detail: if google_status.signed_in {
-                "GreenCube can reuse the connected Google account for Gmail and Calendar actions in the background."
-                    .to_string()
-            } else if google_status.client_id_configured {
-                "Google sign-in is wired for this build, but no user account is connected yet."
-                    .to_string()
-            } else {
-                "This build still needs the owner-level Google OAuth app configuration before users can sign in."
-                    .to_string()
-            },
-            connected_account: google_status.account_email.clone(),
-            remembered_on_device: google_status.remembered_on_device,
-            requires_owner_setup: !google_status.client_id_configured,
-            owner_setup_complete: google_status.client_id_configured,
-            user_sign_in_required: true,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "send Gmail messages".to_string(),
-                "read calendar events".to_string(),
-                "create calendar events".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "google-places".to_string(),
-            title: "Google Places".to_string(),
-            category: "maps".to_string(),
-            status: if google_status.places_ready {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "owner-api-key".to_string(),
-            summary: "Nearby place and restaurant search.".to_string(),
-            detail: if google_status.places_ready {
-                "The build has a Places key, so nearby search can run for all users without another sign-in."
-                    .to_string()
-            } else {
-                "Google Places is no-login for users. Enable Places API in Google Cloud, restrict the key, then package places_api_key or GREENCUBE_GOOGLE_PLACES_API_KEY."
-                    .to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: !google_status.places_ready,
-            owner_setup_complete: google_status.places_ready,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "find nearby restaurants".to_string(),
-                "lookup local businesses".to_string(),
-                "resolve place details".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: if cfg!(target_os = "windows") {
-                "windows-desktop".to_string()
-            } else if cfg!(target_os = "macos") {
-                "macos-local-tools".to_string()
-            } else {
-                "desktop-local-tools".to_string()
-            },
-            title: if cfg!(target_os = "windows") {
-                "Windows desktop apps".to_string()
-            } else if cfg!(target_os = "macos") {
-                "macOS local tools".to_string()
-            } else {
-                "Local desktop tools".to_string()
-            },
-            category: "desktop".to_string(),
-            status: if cfg!(target_os = "windows") && general_desktop_allowed && uia_available {
-                "ready".to_string()
-            } else if !cfg!(target_os = "windows") && general_desktop_allowed {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-permission".to_string(),
-            summary: if cfg!(target_os = "windows") {
-                "Desktop app-use through Windows UI automation.".to_string()
-            } else if cfg!(target_os = "macos") {
-                "Open Finder, Terminal, and browser surfaces and run approved local commands."
-                    .to_string()
-            } else {
-                "Open local desktop surfaces and run approved local commands.".to_string()
-            },
-            detail: if cfg!(target_os = "macos") && !general_desktop_allowed {
-                "Local macOS actions are still gated in Admin settings. UI clicking and typing automation is not included in this build."
-                    .to_string()
-            } else if cfg!(target_os = "macos") {
-                "Approved Finder, Terminal, browser, and shell actions are available. UI clicking and typing automation remains Windows-only."
-                    .to_string()
-            } else if !cfg!(target_os = "windows") && !general_desktop_allowed {
-                "Local desktop actions are still gated in Admin settings.".to_string()
-            } else if !cfg!(target_os = "windows") {
-                "Approved local surface and shell actions are available; UI automation is not included on this platform."
-                    .to_string()
-            } else if !uia_available {
-                "GreenCube needs a downloaded chat model before UIA app control can run on this machine."
-                    .to_string()
-            } else if !general_desktop_allowed {
-                "The local desktop-control permission is still gated in Admin settings.".to_string()
-            } else {
-                "Windows desktop control is ready for supported local apps like Notepad, Calculator, Explorer, and Settings."
-                    .to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: if cfg!(target_os = "windows") {
-                vec![
-                    "open local apps".to_string(),
-                    "click UI controls".to_string(),
-                    "type into apps".to_string(),
-                    "read UI text".to_string(),
-                ]
-            } else {
-                vec![
-                    "open local desktop surfaces".to_string(),
-                    "run approved local shell commands".to_string(),
-                    "list and manage approved files".to_string(),
-                ]
-            },
-        },
-        AppIntegrationStatus {
-            id: "apple-icloud".to_string(),
-            title: "Apple / iCloud".to_string(),
-            category: "workspace".to_string(),
-            status: if apple_status.mail_ready
-                && apple_status.calendar_ready
-                && apple_status.contacts_ready
-                && apple_status.reminders_ready
-            {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: if apple_status.signed_in {
-                "icloud-app-password".to_string()
-            } else if apple_status.native_macos_available {
-                "macos-native".to_string()
-            } else {
-                "icloud-app-password".to_string()
-            },
-            summary: "iCloud Mail, Calendar, Contacts, and Reminders.".to_string(),
-            detail: if apple_status.signed_in {
-                "GreenCube validated this account separately against iCloud Calendar, Contacts, and Mail. Calendar and Reminders use CalDAV, Contacts uses CardDAV, and Mail headers are read through IMAP. iCloud Drive and protocol-based mail sending are not enabled."
-                    .to_string()
-            } else if apple_status.apple_id_configured
-                || apple_status.app_specific_password_configured
-            {
-                "Apple/iCloud credentials exist but have not passed the current Calendar, Contacts, and Mail validation. Reconnect the account before enabling iCloud-backed actions."
-                    .to_string()
-            } else if apple_status.native_macos_available {
-                "The native Apple Mail adapter is present on this Mac, but GreenCube does not assume that Mail is configured or that Automation permission was granted. Connect iCloud with an app-specific password to enable verified read and calendar/reminder actions."
-                    .to_string()
-            } else {
-                "Connect with an Apple ID plus an app-specific password. GreenCube validates Calendar, Contacts, and Mail before it stores the connection."
-                    .to_string()
-            },
-            connected_account: if apple_status.signed_in {
-                apple_status.account_email.clone()
-            } else {
-                None
-            },
-            remembered_on_device: apple_status.remembered_on_device,
-            // Apple supplies no app-level OAuth client for these protocols.
-            // The Apple ID/app password belong to the user, not the app
-            // owner, so this must not appear as a packaged-build blocker.
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: !apple_account_connected,
-            owner_setup_fields: Vec::new(),
-            supported_actions: apple_supported_actions,
-        },
-        AppIntegrationStatus {
-            id: "browser-automation".to_string(),
-            title: "Browser automation".to_string(),
-            category: "desktop".to_string(),
-            status: if browser_allowed {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-permission".to_string(),
-            summary: "Background live search, page reading, and gated browser actions.".to_string(),
-            detail: if browser_allowed {
-                "Background live search is available, and explicit browser actions are approved for this device."
-                    .to_string()
-            } else {
-                "Background live search works without opening a browser tab. Explicit browser automation is still gated in Admin settings."
-                    .to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "search the web".to_string(),
-                "fetch pages in the background".to_string(),
-                "open the system browser for sign-in".to_string(),
-                "permission-gated visible browser workflows".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "filesystem".to_string(),
-            title: "Local files".to_string(),
-            category: "files".to_string(),
-            status: if filesystem_allowed {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-permission".to_string(),
-            summary: "Read and write local files on this PC.".to_string(),
-            detail: if filesystem_allowed {
-                "Local file workflows are approved for this device.".to_string()
-            } else {
-                "Local file read/write automation is still gated in Admin settings.".to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "read text files".to_string(),
-                "write text files".to_string(),
-                "browse folders".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "obsidian".to_string(),
-            title: "Obsidian".to_string(),
-            category: "knowledge".to_string(),
-            status: if obsidian_config.vault_path.is_some() {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-folder".to_string(),
-            summary: "Vault sync and memory import from local markdown notes.".to_string(),
-            detail: if let Some(vault_path) = obsidian_config.vault_path.as_deref() {
-                format!(
-                    "Connected to the local vault at {} with {} synced note{}{}.",
-                    vault_path,
-                    obsidian_config.note_count,
-                    if obsidian_config.note_count == 1 {
-                        ""
-                    } else {
-                        "s"
-                    },
-                    if obsidian_auto_sync_active {
-                        " Auto-sync is active."
-                    } else {
-                        ""
-                    }
-                )
-            } else {
-                "No Obsidian vault is connected yet on this device.".to_string()
-            },
-            connected_account: None,
-            remembered_on_device: true,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "sync markdown notes".to_string(),
-                "import memories".to_string(),
-                "rescan vault content".to_string(),
-            ],
-        },
-        AppIntegrationStatus {
-            id: "outbound-actions".to_string(),
-            title: "Generic outbound actions".to_string(),
-            category: "automation".to_string(),
-            status: if outbound_allowed {
-                "ready".to_string()
-            } else {
-                "partial".to_string()
-            },
-            auth_kind: "local-permission".to_string(),
-            summary: "Non-Google side effects like generic submissions and external actions."
-                .to_string(),
-            detail: if outbound_allowed {
-                "Generic outbound actions are approved for this device.".to_string()
-            } else {
-                "Non-Google external side effects are still gated in Admin settings.".to_string()
-            },
-            connected_account: None,
-            remembered_on_device: false,
-            requires_owner_setup: false,
-            owner_setup_complete: true,
-            user_sign_in_required: false,
-            owner_setup_fields: Vec::new(),
-            supported_actions: vec![
-                "future form submissions".to_string(),
-                "external action workflows".to_string(),
-            ],
-        },
-    ];
-
-    integrations.extend(planned_integrations);
+    let mut integrations = connection_list(&accounts, &allowed, &obsidian, obsidian_syncs_itself);
+    integrations.extend(planned);
     Ok(integrations)
 }
 
@@ -55070,7 +44768,7 @@ pub fn clear_app_integration_owner_setup(
 pub fn begin_google_workspace_oauth_connect(
     state: State<AppState>,
     app: AppHandle,
-) -> Result<GoogleWorkspaceOAuthStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_google_workspace_oauth_connect_internal(&state.db, &app)
 }
 
@@ -55078,7 +44776,7 @@ pub fn begin_google_workspace_oauth_connect(
 pub fn begin_microsoft_365_oauth_connect(
     state: State<AppState>,
     app: AppHandle,
-) -> Result<Microsoft365OAuthStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_microsoft_365_oauth_connect_internal(&state.db, &app)
 }
 
@@ -55086,7 +44784,7 @@ pub fn begin_microsoft_365_oauth_connect(
 pub fn begin_notion_oauth_connect(
     state: State<AppState>,
     app: AppHandle,
-) -> Result<NotionOAuthStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_notion_oauth_connect_internal(&state.db, &app)
 }
 
@@ -55094,70 +44792,65 @@ pub fn begin_notion_oauth_connect(
 pub fn begin_dropbox_oauth_connect(
     state: State<AppState>,
     app: AppHandle,
-) -> Result<DropboxOAuthStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_dropbox_oauth_connect_internal(&state.db, &app)
 }
 
 #[tauri::command]
 pub fn begin_github_device_connect(
     state: State<AppState>,
-) -> Result<GitHubDeviceFlowStartResult, String> {
+) -> Result<oauth::Started, String> {
     begin_github_device_connect_internal(&state.db)
 }
 
 #[tauri::command]
-pub fn get_google_workspace_oauth_status() -> GoogleWorkspaceOAuthFlowStatus {
-    current_google_oauth_flow_status()
+pub fn get_google_workspace_oauth_status() -> oauth::Status {
+    oauth::status(&oauth::GOOGLE)
 }
 
 #[tauri::command]
-pub fn get_microsoft_365_oauth_status() -> Microsoft365OAuthFlowStatus {
-    current_microsoft_365_oauth_flow_status()
+pub fn get_microsoft_365_oauth_status() -> oauth::Status {
+    oauth::status(&oauth::MICROSOFT_365)
 }
 
 #[tauri::command]
-pub fn get_notion_oauth_status() -> NotionOAuthFlowStatus {
-    current_notion_oauth_flow_status()
+pub fn get_notion_oauth_status() -> oauth::Status {
+    oauth::status(&oauth::NOTION)
 }
 
 #[tauri::command]
-pub fn get_dropbox_oauth_status() -> DropboxOAuthFlowStatus {
-    current_dropbox_oauth_flow_status()
+pub fn get_dropbox_oauth_status() -> oauth::Status {
+    oauth::status(&oauth::DROPBOX)
 }
 
 #[tauri::command]
-pub fn get_github_device_flow_status() -> GitHubDeviceFlowStatus {
-    current_github_device_flow_status()
+pub fn get_github_device_flow_status() -> oauth::Status {
+    oauth::status(&oauth::GITHUB)
 }
 
 #[tauri::command]
-pub fn clear_google_workspace_oauth_status() -> GoogleWorkspaceOAuthFlowStatus {
-    update_google_oauth_flow_state(|_| None);
-    current_google_oauth_flow_status()
+pub fn clear_google_workspace_oauth_status() -> oauth::Status {
+    oauth::clear(&oauth::GOOGLE)
 }
 
 #[tauri::command]
-pub fn clear_microsoft_365_oauth_status() -> Microsoft365OAuthFlowStatus {
-    update_microsoft_365_oauth_flow_state(|_| None);
-    current_microsoft_365_oauth_flow_status()
+pub fn clear_microsoft_365_oauth_status() -> oauth::Status {
+    oauth::clear(&oauth::MICROSOFT_365)
 }
 
 #[tauri::command]
-pub fn clear_notion_oauth_status() -> NotionOAuthFlowStatus {
-    update_notion_oauth_flow_state(|_| None);
-    current_notion_oauth_flow_status()
+pub fn clear_notion_oauth_status() -> oauth::Status {
+    oauth::clear(&oauth::NOTION)
 }
 
 #[tauri::command]
-pub fn clear_dropbox_oauth_status() -> DropboxOAuthFlowStatus {
-    update_dropbox_oauth_flow_state(|_| None);
-    current_dropbox_oauth_flow_status()
+pub fn clear_dropbox_oauth_status() -> oauth::Status {
+    oauth::clear(&oauth::DROPBOX)
 }
 
 #[tauri::command]
-pub fn clear_github_device_flow_status() -> GitHubDeviceFlowStatus {
-    update_github_device_flow_state(|_| None);
-    current_github_device_flow_status()
+pub fn clear_github_device_flow_status() -> oauth::Status {
+    oauth::clear(&oauth::GITHUB)
 }
 
 #[tauri::command]
@@ -56748,21 +46441,6 @@ mod past_fixture_tests {
 }
 
 #[cfg(test)]
-mod person_name_tests {
-    use super::plausible_person_name;
-
-    #[test]
-    fn names_are_names_and_articles_are_not() {
-        assert!(plausible_person_name("Ana Ruiz"));
-        assert!(plausible_person_name("Jean-Luc Martin"));
-        assert!(!plausible_person_name("The"));
-        assert!(!plausible_person_name("The Republic"));
-        assert!(!plausible_person_name("madame curie"));
-        assert!(!plausible_person_name("Prime Minister"));
-    }
-}
-
-#[cfg(test)]
 mod newest_question_tests {
     use super::{asks_for_the_newest, reads_as_spanish};
 
@@ -56946,19 +46624,9 @@ mod question_pieces_tests {
 }
 
 #[cfg(test)]
-mod search_correction_tests {
-    use super::{build_corrected_live_search_query, search_page_rest};
+mod search_page_rest_tests {
+    use super::search_page_rest;
     use std::time::Duration;
-
-    /// Typos of question words are fixed anywhere; names only where prices
-    /// are asked (2026-10-12).
-    #[test]
-    fn names_only_in_price_questions() {
-        assert_eq!(build_corrected_live_search_query("tell me about sivers semiconductors"), None);
-        assert_eq!(build_corrected_live_search_query("tell me about nvdias stock price").as_deref(), Some("tell me about nvidia stock price"));
-        assert!(build_corrected_live_search_query("wether in madrid tomorrow").is_some_and(|q| q.contains("weather")));
-        assert!(build_corrected_live_search_query("what is expected for nvdias next quarter").is_some_and(|q| q.contains("nvidia")));
-    }
 
     /// One failure rests a search page a minute, two in a row five.
     #[test]
@@ -57300,6 +46968,51 @@ World War I (1914-1918) was not caused by a single event but by a complex web of
         // Still about something else.
         assert!(!answer_covers_prompt_focus("como va el madrid en la liga", "Spain leads the FIFA world ranking, ahead of Argentina."));
         assert!(!answer_covers_prompt_focus("huelga de renfe esta semana", "Iberia anuncia nuevas rutas a Asia para el invierno."));
+    }
+
+    /// Named in part is a doubt for the engine's check; named not at all is another subject.
+    #[test]
+    fn a_right_answer_in_its_own_words_is_a_doubt_not_a_refusal() {
+        use super::{prompt_focus_in, Focus};
+        let asked = "whos in charge over at Siemens nowadays";
+        assert_eq!(prompt_focus_in(asked, "**Roland Busch** is the chief executive of Siemens."), Focus::Partly);
+        assert_eq!(prompt_focus_in(asked, "The weather in Madrid is sunny."), Focus::Missing);
+        // With or without its accents.
+        assert_eq!(prompt_focus_in("latest results from Citroen group", "**Citroën** Group results rose 3%."), Focus::Covered);
+        // The place left out is a doubt too: the pages found have to be about it.
+        let asked = "how many public holidays are there in Austria";
+        assert_eq!(prompt_focus_in(asked, "There are 13 public holidays a year."), Focus::Partly);
+    }
+
+    #[test]
+    fn few_sources_are_answered_with_a_note_and_prices_are_not() {
+        use super::{evidence_backing, AutoWebLookupContextBundle, Backing, OperatorBrowserWebSearchItem, OperatorBrowserWebSearchResult};
+        let bundle = |title: &str, url: &str, snippet: &str| AutoWebLookupContextBundle {
+            context: String::new(),
+            search_result: OperatorBrowserWebSearchResult {
+                query: String::new(),
+                search_url: String::new(),
+                final_url: String::new(),
+                result_count: 1,
+                results: vec![OperatorBrowserWebSearchItem { title: title.into(), url: url.into(), snippet: snippet.into() }],
+                note: "1 result".into(),
+                trace: Vec::new(),
+            },
+            fetched_sources: Vec::new(),
+            progressive_direct_answer: None,
+        };
+        let bridge = bundle("How long is the Vasco da Gama bridge", "https://bridges.example/vasco", "The Vasco da Gama bridge is 12.3 km long.");
+        assert_eq!(evidence_backing("how long is the Vasco da Gama bridge", &bridge), Backing::Few);
+        assert_eq!(evidence_backing("who painted the Night Watch", &bridge), Backing::Nothing);
+        // A similar name is another subject.
+        let similar = bundle("Vascona Robotics profile", "https://firms.example/vascona", "Vascona Robotics is a company that makes welding arms.");
+        assert_eq!(evidence_backing("what does the company vascolide robotics make", &similar), Backing::Nothing);
+        assert_eq!(evidence_backing("what does the company vascona robotics make", &similar), Backing::Few);
+        assert_eq!(evidence_backing("latest news about the Vasco da Gama bridge", &bridge), Backing::Nothing);
+        let price = bundle("Platinum price", "https://metals.example/platinum", "Platinum price today: $900");
+        assert_eq!(evidence_backing("what is the current platinum price", &price), Backing::Nothing);
+        let said = super::append_sources_and_note("how long is the Vasco da Gama bridge", "It is **12.3 km** long.".into(), &bridge, Some("Check it."));
+        assert!(said.contains("\n\nCheck it.\n\nSources: 1. "), "{said}");
     }
 
     /// "Latest news on USA vs Iraq": Reuters was read and the answer thrown
@@ -57915,7 +47628,7 @@ mod answer_list_tests {
 
 #[cfg(test)]
 mod sentence_split_tests {
-    use super::{compact_auto_web_lookup_answer, split_generic_fact_sentences};
+    use super::compact_auto_web_lookup_answer;
 
     /// What a friend saw (2026-10-09): "$229. 57", and Apple and Tesla with
     /// their cents gone.
@@ -57948,13 +47661,6 @@ mod sentence_split_tests {
         );
     }
 
-    #[test]
-    fn fact_sentences_keep_their_numbers() {
-        assert_eq!(
-            split_generic_fact_sentences("The tower is 330.75 m tall. It opened in 1889."),
-            vec!["The tower is 330.75 m tall.", "It opened in 1889."]
-        );
-    }
 }
 
 #[cfg(test)]
@@ -58489,26 +48195,6 @@ fn score_current_event_outcome_text(text: &str) -> i32 {
     score
 }
 
-#[allow(dead_code)]
-fn event_outcome_subject_noun(prompt: &str) -> &'static str {
-    let lower = crate::text_safe::lower(&prompt);
-    if lower.contains("launch") {
-        "launch"
-    } else if lower.contains("flight") {
-        "flight"
-    } else if lower.contains("mission") {
-        "mission"
-    } else if lower.contains("match") || lower.contains("game") {
-        "game"
-    } else if lower.contains("fight") {
-        "fight"
-    } else if lower.contains("vote") || lower.contains("election") {
-        "vote"
-    } else {
-        "event"
-    }
-}
-
 fn source_label_from_url(url: &str) -> String {
     reqwest::Url::parse(url)
         .ok()
@@ -58547,6 +48233,16 @@ fn append_live_search_sources(
     prompt: &str,
     answer: String,
     bundle: &AutoWebLookupContextBundle,
+) -> String {
+    append_sources_and_note(prompt, answer, bundle, None)
+}
+
+/// The answer, a line to say under it when there is one, and its sources.
+fn append_sources_and_note(
+    prompt: &str,
+    answer: String,
+    bundle: &AutoWebLookupContextBundle,
+    note: Option<&str>,
 ) -> String {
     if answer.trim().is_empty() || is_clean_abstain_answer(&answer) {
         return answer;
@@ -58632,8 +48328,9 @@ fn append_live_search_sources(
         }
     }
 
+    let note = note.map(|line| format!("\n\n{line}")).unwrap_or_default();
     if links.is_empty() {
-        answer
+        format!("{answer}{note}")
     } else {
         let inline_citations = links
             .iter()
@@ -58647,7 +48344,7 @@ fn append_live_search_sources(
             .map(|(index, (title, url))| format!("{}. [{title}]({url})", index + 1))
             .collect::<Vec<_>>()
             .join(" · ");
-        format!("{answer} {inline_citations}\n\nSources: {source_list}")
+        format!("{answer} {inline_citations}{note}\n\nSources: {source_list}")
     }
 }
 
@@ -58807,82 +48504,6 @@ fn extract_direct_structured_api_answer(
         return bundle.search_result.results.first().map(|item| {
             compact_auto_web_lookup_answer(&sanitize_auto_web_lookup_answer(&item.snippet))
         });
-    }
-
-    None
-}
-
-#[allow(dead_code)]
-fn extract_direct_event_outcome_answer(prompt: &str, evidence: &str) -> Option<String> {
-    if !looks_like_current_event_outcome_lookup(prompt) {
-        return None;
-    }
-
-    let lower = crate::text_safe::lower(&evidence);
-    let noun = event_outcome_subject_noun(prompt);
-    let prefix = if current_events_time_window(prompt).is_some() {
-        format!("Today's {noun}")
-    } else {
-        format!("The {noun}")
-    };
-
-    if lower.contains("scrubbed at last minute") || lower.contains("scrubbed at the last minute") {
-        return Some(format!("{prefix} was scrubbed at the last minute."));
-    }
-    if lower.contains("launch scrubbed")
-        || lower.contains("was scrubbed")
-        || lower.contains(" scrubs ")
-        || lower.contains(" scrubbed ")
-    {
-        return Some(format!("{prefix} was scrubbed."));
-    }
-    if lower.contains("postponed") {
-        return Some(format!("{prefix} was postponed."));
-    }
-    if lower.contains("canceled") || lower.contains("cancelled") || lower.contains("called off") {
-        return Some(format!("{prefix} was canceled."));
-    }
-    if lower.contains("aborted") {
-        return Some(format!("{prefix} was aborted."));
-    }
-    if lower.contains("delayed") {
-        return Some(format!("{prefix} was delayed."));
-    }
-    if (lower.contains("reached orbit") || lower.contains("made it to orbit"))
-        && (lower.contains("broke up")
-            || lower.contains("exploded")
-            || lower.contains("disintegrated"))
-    {
-        return Some(format!(
-            "{prefix} reached orbit, but it broke up afterward."
-        ));
-    }
-    if lower.contains("failed") || lower.contains("failure") {
-        return Some(format!("{prefix} failed."));
-    }
-    if lower.contains("successful")
-        || lower.contains("succeeded")
-        || lower.contains("successfully launched")
-        || lower.contains("reached orbit")
-        || lower.contains("landed successfully")
-    {
-        return Some(format!("{prefix} was successful."));
-    }
-    if noun == "game" || noun == "fight" {
-        if lower.contains(" won ") || lower.contains("defeated") || lower.contains(" beat ") {
-            return Some("They won.".to_string());
-        }
-        if lower.contains(" lost ") || lower.contains("fell to") {
-            return Some("They lost.".to_string());
-        }
-    }
-    if noun == "vote" {
-        if lower.contains("approved") || lower.contains("passed") {
-            return Some(format!("The result was approval."));
-        }
-        if lower.contains("rejected") || lower.contains("failed to pass") {
-            return Some(format!("The result was rejection."));
-        }
     }
 
     None
@@ -59378,6 +48999,83 @@ fn words_naming_the_subject(prompt: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the pages and results found can carry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backing {
+    /// A trusted site, or several that agree.
+    Enough,
+    /// Something on the subject from too few sites. Refusing it left the engine to answer from
+    /// memory, which is worse: it is answered, the engine's own check has to pass it, and the
+    /// answer says it rests on few sources.
+    Few,
+    Nothing,
+}
+
+/// What the pages and results say, without the search query the context opens with.
+fn words_found(bundle: &AutoWebLookupContextBundle) -> String {
+    bundle
+        .fetched_sources
+        .iter()
+        .map(|source| format!("{} {} ", source.title, source.preview))
+        .chain(bundle.search_result.results.iter().map(|item| format!("{} {} ", item.title, item.snippet)))
+        .collect()
+}
+
+/// A long word of the question that nothing found contains is most likely the name asked about,
+/// and what was found is about a similar one ("Trellis" for "Trelluvia"). The engine's own check
+/// lets similar names through, so this is told by the words.
+fn asks_about_a_word_not_found(prompt: &str, bundle: &AutoWebLookupContextBundle) -> bool {
+    let found = without_accents(&words_found(bundle).to_lowercase());
+    // A place asked about too: an answer may leave it out, the pages may not.
+    if places_asked_about(prompt).iter().any(|place| !found.contains(place.as_str())) {
+        return true;
+    }
+    prompt_focus_keywords(&without_accents(&prompt.to_lowercase()))
+        .iter()
+        .any(|word| word.chars().count() >= 7 && !found.contains(&focus_stem(word)))
+}
+
+fn evidence_backing(prompt: &str, bundle: &AutoWebLookupContextBundle) -> Backing {
+    if bundle_has_sufficient_evidence(prompt, bundle) {
+        return Backing::Enough;
+    }
+    // One old page gives a wrong price, forecast, fixture, result or piece of news: those still
+    // need more.
+    if !matches!(
+        classify_auto_web_lookup_topic(prompt),
+        AutoWebLookupTopic::Generic | AutoWebLookupTopic::PublicFigureCurrent
+    ) || is_about_news(prompt)
+        || asks_about_a_word_not_found(prompt, bundle)
+    {
+        return Backing::Nothing;
+    }
+    let read = bundle.fetched_sources.iter().map(|source| OperatorBrowserWebSearchItem {
+        title: source.title.clone(),
+        url: source.url.clone(),
+        snippet: source.preview.clone(),
+    });
+    if read.chain(bundle.search_result.results.iter().cloned()).any(|item| !search_result_is_off_topic(&item, prompt)) {
+        Backing::Few
+    } else {
+        Backing::Nothing
+    }
+}
+
+/// Said under an answer that rests on few sources (`Backing::Few`).
+fn few_sources_note(prompt: &str) -> &'static str {
+    use crate::app_lang::Lang;
+    match crate::app_lang::of(prompt) {
+        Lang::En => "This rests on few sources, so check it if it matters.",
+        Lang::Es => "Se basa en pocas fuentes: compruébalo si es importante.",
+        Lang::Ca => "Es basa en poques fonts: comprova-ho si és important.",
+        Lang::Fr => "Cela repose sur peu de sources : à vérifier si c'est important.",
+        Lang::Pt => "Baseia-se em poucas fontes: confirme se for importante.",
+        Lang::It => "Si basa su poche fonti: verifica se è importante.",
+        Lang::De => "Das stützt sich auf wenige Quellen: Prüfe es nach, wenn es wichtig ist.",
+        Lang::Nl => "Dit steunt op weinig bronnen: controleer het als het belangrijk is.",
+    }
+}
+
 /// Search results from different sites the app trusts for the question (AP,
 /// Reuters, the BBC… for news). Their own summaries are evidence when their
 /// pages cannot be read: asked the latest news on the Trump administration,
@@ -59544,10 +49242,15 @@ fn validate_auto_web_lookup_answer(
         };
     }
 
-    if !answer_covers_prompt_focus(prompt, answer) {
+    let focus = prompt_focus_in(prompt, answer);
+    // News gets no benefit of the doubt: a page about the company, not its news, passes the
+    // engine's check (a list of car models for "what's going on with" the maker).
+    if focus == Focus::Missing
+        || (focus == Focus::Partly && (is_about_news(prompt) || asks_about_a_word_not_found(prompt, bundle)))
+    {
         return AutoWebLookupValidation {
             valid: false,
-            reason: "answer does not cover the main terms in the question".to_string(),
+            reason: "answer is about something else than the question".to_string(),
         };
     }
 
@@ -59590,7 +49293,8 @@ fn validate_auto_web_lookup_answer(
 
     let trust_score = highest_trusted_source_score(prompt, bundle);
     let independent_sources = independent_fetched_source_count(&bundle.fetched_sources);
-    if !bundle_has_sufficient_evidence(prompt, bundle) {
+    let backing = evidence_backing(prompt, bundle);
+    if backing == Backing::Nothing {
         return AutoWebLookupValidation {
             valid: false,
             reason: format!(
@@ -59612,7 +49316,8 @@ fn validate_auto_web_lookup_answer(
         || looks_like_roster_lookup(prompt)
         || looks_like_broad_current_events_lookup(prompt)
         || !compound_parts.is_empty();
-    if (trust_score >= 8 || independent_sources >= 2) && !is_hard_query_category {
+    let in_doubt = focus == Focus::Partly || backing == Backing::Few;
+    if (trust_score >= 8 || independent_sources >= 2) && !is_hard_query_category && !in_doubt {
         return AutoWebLookupValidation {
             valid: true,
             reason: format!(
@@ -59622,15 +49327,16 @@ fn validate_auto_web_lookup_answer(
     }
 
     let Some(valid) = model_verdict(backend, model, model_path, prompt, answer, &bundle.context, context_size) else {
-        let must_fail_closed = !matches!(
-            classify_auto_web_lookup_topic(prompt),
-            AutoWebLookupTopic::Generic
-        );
+        let must_fail_closed = in_doubt
+            || !matches!(
+                classify_auto_web_lookup_topic(prompt),
+                AutoWebLookupTopic::Generic
+            );
         return AutoWebLookupValidation {
             valid: !must_fail_closed,
             reason: if must_fail_closed {
                 format!(
-                    "time-sensitive answer rejected because the validator was unavailable (best_trust={trust_score})"
+                    "time-sensitive or doubtful answer rejected because the validator was unavailable (best_trust={trust_score})"
                 )
             } else {
                 format!(
@@ -59779,12 +49485,7 @@ fn try_generate_auto_web_lookup_answer(
         let named = crate::routing::normalize(&title);
         // What the pages and results say, not the context, which opens with
         // the search query and so always contains the title.
-        let found: String = bundle
-            .fetched_sources
-            .iter()
-            .map(|source| format!("{} {} ", source.title, source.preview))
-            .chain(bundle.search_result.results.iter().map(|r| format!("{} {} ", r.title, r.snippet)))
-            .collect();
+        let found = words_found(&bundle);
         if !named.is_empty() && !crate::routing::normalize(&found).contains(&named) {
             log::info!("[answer] \"{title}\" is on none of the pages read; not answering from them");
             return None;
@@ -59850,7 +49551,8 @@ fn try_generate_auto_web_lookup_answer(
     // check), so the engine spent 60-95 s on a CPU writing it to be thrown away
     // (a friend's session replayed, 2026-10-12). Fares are the exception: an
     // answer naming where to check is kept before validation.
-    if fares_note.is_empty() && !bundle_has_sufficient_evidence(prompt, &bundle) {
+    let backing = evidence_backing(prompt, &bundle);
+    if fares_note.is_empty() && backing == Backing::Nothing {
         log::info!("[answer] not written: the evidence cannot carry an answer");
         note_rejected_answer("evidence lacked an authoritative source or independent corroboration", "(not written)");
         return None;
@@ -59984,8 +49686,9 @@ fn try_generate_auto_web_lookup_answer(
             context_size,
         );
         if validation.valid {
-            log::info!("[answer] validation passed: {}", validation.reason);
-            Some(append_live_search_sources(prompt, answer, &bundle))
+            log::info!("[answer] validation passed ({backing:?} evidence): {}", validation.reason);
+            let note = (backing == Backing::Few).then(|| few_sources_note(prompt));
+            Some(append_sources_and_note(prompt, answer, &bundle, note))
         } else {
             log::info!("[answer] validation failed: {}", validation.reason);
             note_rejected_answer(&validation.reason, &answer);
@@ -60150,6 +49853,9 @@ pub fn take_web_evidence_for_bench() -> Vec<serde_json::Value> {
 }
 
 fn no_results_message_for_prompt(prompt: &str) -> String {
+    if let Some(what) = goes_stale(prompt) {
+        return crate::app_lang::not_guessed(language_asked_in(prompt), what);
+    }
     if reads_as_spanish(prompt) {
         return if looks_like_travel_fare_lookup(prompt) || looks_like_flight_lookup(prompt) {
             "No he podido comprobar en directo los precios ni los horarios de este viaje, así que no me los invento: cambian cada hora. Google Flights, Skyscanner o la web de la compañía te darán los reales para tus fechas."
@@ -60190,6 +49896,45 @@ fn no_results_message_for_prompt(prompt: &str) -> String {
     }
 }
 
+/// Who holds a position now, or what is happening lately: what the engine remembers is old by the
+/// time it is asked. After a search that found nothing it named the holder 8 times and was right
+/// once, and none of its news was news (Gemma E2B and Qwen 4B, 23 Dec). A question that names an
+/// earlier year asks about history, which it may know.
+fn goes_stale(prompt: &str) -> Option<crate::app_lang::Stale> {
+    use crate::app_lang::Stale;
+    use crate::embed_router::WebKind;
+    let this_year = local_now().year();
+    let names_an_earlier_year = crate::routing::normalize(prompt)
+        .split_whitespace()
+        .any(|word| word.len() == 4 && word.parse::<i32>().is_ok_and(|year| (1000..this_year).contains(&year)));
+    if names_an_earlier_year || !looks_like_auto_web_lookup_request(prompt) {
+        return None;
+    }
+    match question_kind(prompt)? {
+        WebKind::Office => Some(Stale::Officeholder),
+        WebKind::News => Some(Stale::News),
+        _ => None,
+    }
+}
+
+/// "I could not find a reliable answer" alone helps no one with a general question: a friend met
+/// it and nothing else (Hector, 2026-10-04). Then the engine answers from what it knows, under the
+/// notice that says so, or, where that would be stale, the reply says what to do instead. Kept as
+/// the whole reply where a guess is only invention: a named book or film no page knows, and live
+/// figures.
+fn only_says_nothing_was_found(prompt: &str, answer: &str) -> bool {
+    is_clean_abstain_answer(answer)
+        && !asks_about_a_named_work(prompt)
+        && (goes_stale(prompt).is_some() || !live_lookup_requires_verified_answer(prompt))
+}
+
+/// The language of the person's own words, without the "search the web for" wrapper: a Catalan
+/// chain got the note in English (rerun, 20 Nov).
+fn language_asked_in(prompt: &str) -> crate::app_lang::Lang {
+    let own = prompt.trim_start_matches("search the web for ").replace("(follow-up:", " ").replace(';', " ");
+    crate::app_lang::of(&own)
+}
+
 fn live_lookup_requires_verified_answer(prompt: &str) -> bool {
     // The rules say no search (a deck, which reads its own sources; the app's own business):
     // no search answer can be required. "6-slide deck on CRISPR, please look up real facts"
@@ -60205,6 +49950,9 @@ fn live_lookup_requires_verified_answer(prompt: &str) -> bool {
     // verified-or-nothing.
     if asks_for_a_checkable_fact(latest_part(prompt)) && !asks_about_now(prompt) {
         return false;
+    }
+    if goes_stale(prompt).is_some() {
+        return true;
     }
     !matches!(
         classify_auto_web_lookup_topic(prompt),
@@ -60297,6 +50045,7 @@ fn is_clean_abstain_answer(answer: &str) -> bool {
         || lower.starts_with("i could not retrieve enough reliable")
         || lower.starts_with("i wasn't able to retrieve live information")
         || lower.starts_with("no he podido")
+        || crate::app_lang::is_not_guessed(answer)
 }
 
 /// Did the model just say it cannot answer this from what it knows?
@@ -61512,15 +51261,6 @@ fn admits_no_live_information_inner(answer: &str) -> bool {
     })
 }
 
-/// The learned router, which decides searches when Online is on, says this
-/// message needs the web. Offline it was never asked, so Qwen answered "is
-/// the metro running today" and "a qué hora abre hoy" from memory, with no
-/// word about the Online switch (robot, 2026-11-07). Offline a wrong guess
-/// costs one line of text, not a search.
-fn router_says_web(prompt: &str) -> bool {
-    !pinned_to_a_past_year(prompt) && matches!(crate::routing::classify(prompt), Some((crate::routing::Route::Search, _)))
-}
-
 /// A question about a year already over, and not about now: who held an
 /// office then, what something cost then. The router hears "president" or
 /// "price" and says web; offline that put "turn on Online to check it live"
@@ -62531,6 +52271,37 @@ fn live_restart(app: tauri::AppHandle, generation: u64) {
     }
 }
 
+/// The answer on screen again, from its start: what was written has changed.
+fn show_again(app: &tauri::AppHandle, generation: u64, reply: &str) {
+    live_restart(app.clone(), generation);
+    live_token(app.clone(), generation, reply);
+}
+
+/// Everything from `start` on becomes `text`, on screen too.
+fn rewrite_answer(app: &tauri::AppHandle, generation: u64, reply: &mut String, start: usize, text: &str) {
+    reply.truncate(start);
+    reply.push_str(text);
+    show_again(app, generation, reply);
+}
+
+/// `reply` is the whole answer: kept in the chat, shown, and the turn is over.
+fn end_with_reply(app: &tauri::AppHandle, db: &Mutex<db::Db>, generation: u64, conv_id: &str, reply: &str) {
+    if let Ok(db) = db.lock() {
+        save_reply(&db, generation, conv_id, reply).ok();
+    }
+    live_token(app.clone(), generation, reply);
+    app.emit("chat-done", ()).ok();
+}
+
+/// An account action that needs a connection or a permission first opens that window, and the turn is over.
+fn needs_first<P: Serialize + Clone>(app: &tauri::AppHandle, window: &str, needed: Option<P>) -> bool {
+    needed.is_some_and(|prompt| {
+        app.emit(window, &prompt).ok();
+        app.emit("chat-done", ()).ok();
+        true
+    })
+}
+
 /// The live copy ends with its generation (see GeneratingGuard).
 fn live_reply_end(generation: u64) {
     if let Ok(mut live) = LIVE.lock() {
@@ -62944,969 +52715,10 @@ pub fn send_message_streaming(
     if let Ok(db) = state.db.lock() {
         load_booking_keys(&db);
     }
-    // "next" under a quiz or flashcards is the next question, not the next song: it pressed the
-    // media key and said "Next song." (fresh set, m32 and m33, 23 Nov).
-    // And "ok next" in a chat of answers with no music asked in it is the next part (enemy set, m70, 6 Dec: four
-    // "Next song." in study chats).
-    let next_under_a_card = bare_next(&prompt)
-        && conversation_id.as_deref().is_some_and(|conv| {
-            let under_a_quiz = state
-                .db
-                .lock()
-                .ok()
-                .and_then(|db| db.list_artifacts_for_conversation(conv).ok())
-                .and_then(|mut cards| cards.pop())
-                .is_some_and(|card| matches!(card.kind.as_str(), "quiz" | "flashcards" | "test"));
-            under_a_quiz
-                || state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()).is_some_and(|stored| {
-                    let asked: Vec<String> = stored.iter().filter(|m| m.role == "user").map(|m| m.content.clone()).collect();
-                    stored.iter().any(|m| m.role == "assistant") && chat_without_music(&asked)
-                })
-        });
-    // Guard only dangerous external-account actions (whole-inbox forward, someone else's account),
-    // inspecting ONLY what the user typed — never attached files or documents.
-    let typed_only_for_guard = attachment_free_classification_text(&prompt);
-    let harmful = crate::app_howto::harmful_message(&typed_only_for_guard).or_else(|| {
-        let last_answer = conversation_id
-            .as_deref()
-            .and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()))
-            .and_then(|history| history.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone()))
-            .unwrap_or_default();
-        crate::app_howto::pushes_back(&typed_only_for_guard, &last_answer)
-    });
-    if harmful.is_some() {
-        log_activity("agent", "refused dangerous external account action".to_string());
-    }
-    // "que tengo esta semana", "tengo algo el jueves?": the connected bookings, that day's only.
-    let schedule_done: Option<(String, Result<String, String>)> = if let Some(refusal) = harmful.clone() {
-        Some(("refused".to_string(), Ok(refusal)))
-    } else if let Some(next) = conversation_id
-        .as_deref()
-        .and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()))
-        .and_then(|stored| stored.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone()))
-        .filter(|last| crate::connector_booking::is_bookings_list(last))
-        .and_then(|last| {
-            crate::agent_core::set_reply_lang(&prompt);
-            crate::connector_booking::after_listed(&prompt, &last)
-        })
-    {
-        // "and the one after that?" under the bookings just listed (see `after_listed`).
-        Some(("bookings.next".to_string(), Ok(next)))
-    } else if let Some(reply) = (!prompt.contains("<file name=\"")).then(|| crate::files_agent::word_count_answer(&prompt, &agent_home())).flatten() {
-        // A file's word count, counted in code (see `word_count_answer`).
-        crate::agent_core::set_reply_lang(&prompt);
-        Some(("files.words".to_string(), Ok(reply)))
-    } else if let Some(reply) = {
-        let today = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc()).date();
-        (!prompt.contains("<file name=\"")).then(|| crate::mail_agent::day_asked(&prompt, today)).flatten().and_then(|day| upcoming_dates_answer_on(&state, &prompt, day))
-    } {
-        // What the email says about one written date (see `day_asked`).
-        Some(("mail.day".to_string(), Ok(reply)))
-    } else if let Some(reply) = (!prompt.contains("<file name=\"") && crate::mail_agent::deadlines_asked(&prompt)).then(|| upcoming_dates_answer(&state, &prompt)).flatten() {
-        // Every date ahead in the recent inbox, sorted in code (see `deadlines_asked`).
-        Some(("mail.dates".to_string(), Ok(reply)))
-    } else if let Some(reply) = (!prompt.contains("<file name=\"")).then(|| inbox_check_answer(&state, &prompt)).flatten() {
-        // "do i have any new emails?": the latest emails as squares to open (see `checks_inbox`).
-        Some(("mail.latest".to_string(), Ok(reply)))
-    } else if let Some(reply) = (!prompt.contains("<file name=\"")).then(|| {
-        let conv = conversation_id.as_deref()?;
-        let stored = state.db.lock().ok()?.load_messages(conv).ok()?;
-        let last = stored.iter().rev().find(|m| m.role == "assistant")?;
-        crate::agent_core::set_reply_lang(&prompt);
-        crate::mail_agent::opened_from_squares(&prompt, &last.content)
-    }).flatten() {
-        // "abre el primero" under the squares: that email, open (see `opened_from_squares`).
-        log_activity("mail", "opened one of the emails shown".to_string());
-        Some(("mail.open".to_string(), Ok(reply)))
-    } else if let Some(file) = (!prompt.contains("<file name=\"")).then(|| {
-        let conv = conversation_id.as_deref()?;
-        let stored = state.db.lock().ok()?.load_messages(conv).ok()?;
-        let last = stored.iter().rev().find(|m| m.role == "assistant")?;
-        crate::files_agent::open_it_asked(&prompt, &last.content, &agent_home())
-    }).flatten() {
-        // "ábrelo" under "Está aquí: - Documents\..." opens that file (see `open_it_asked`).
-        crate::agent_core::set_reply_lang(&prompt);
-        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let opened = std::process::Command::new("explorer.exe").arg(&file).spawn().is_ok();
-        log_activity("files", format!("opened {name}: {opened}"));
-        Some((
-            "files.open".to_string(),
-            Ok(if opened {
-                crate::agent_core::say(&format!("Opened {name}."), &format!("He abierto {name}."), &format!("He obert {name}."))
-            } else {
-                crate::agent_core::say(&format!("I couldn't open {name}."), &format!("No he podido abrir {name}."), &format!("No he pogut obrir {name}."))
-            }),
-        ))
-    } else if let Some(file) = (!prompt.contains("<file name=\"") && crate::folder_tidy::open_folder_asked(&prompt, &agent_home()).is_none())
-        .then(|| crate::files_agent::open_named_asked(&prompt, &agent_home()))
-        .flatten()
-    {
-        // "abre el contrato del piso": that file opens. It was summarised instead (set j, Qwen, m55, 30 Nov).
-        crate::agent_core::set_reply_lang(&prompt);
-        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let opened = std::process::Command::new("explorer.exe").arg(&file).spawn().is_ok();
-        log_activity("files", format!("opened the file named, {name}: {opened}"));
-        Some((
-            "files.open".to_string(),
-            Ok(if opened {
-                crate::agent_core::say(&format!("Opened {name}."), &format!("He abierto {name}."), &format!("He obert {name}."))
-            } else {
-                crate::agent_core::say(&format!("I couldn't open {name}."), &format!("No he podido abrir {name}."), &format!("No he pogut obrir {name}."))
-            }),
-        ))
-    } else if let Some(folder) = (!prompt.contains("<file name=\"")).then(|| crate::folder_tidy::open_folder_asked(&prompt, &agent_home())).flatten() {
-        // "abreme la carpeta de descargsa": the folder opens in Explorer (see `open_folder_asked`).
-        crate::agent_core::set_reply_lang(&prompt);
-        let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let opened = std::process::Command::new("explorer.exe").arg(&folder).spawn().is_ok();
-        log_activity("files", format!("opened the folder {name}: {opened}"));
-        Some((
-            "files.open_folder".to_string(),
-            Ok(if opened {
-                crate::agent_core::say(&format!("Opened {name}."), &format!("He abierto {name}."), &format!("He obert {name}."))
-            } else {
-                crate::agent_core::say(&format!("I couldn't open {name}."), &format!("No he podido abrir {name}."), &format!("No he pogut obrir {name}."))
-            }),
-        ))
-    } else if let Some(reply) = (!prompt.contains("<file name=\"")).then(|| {
-        // "q es lo q mas ocupa en mi ordenador", then "y en descargas?": measured by the app.
-        let home = agent_home();
-        if crate::pc_facts::biggest_asked(&prompt) {
-            return Some(crate::pc_facts::biggest_reply(&home, crate::folder_tidy::folder_named(&prompt, &home).as_deref(), reply_lang_of(&prompt)));
-        }
-        if prompt.split_whitespace().count() > 6 {
-            return None;
-        }
-        let folder = crate::folder_tidy::folder_named(&prompt, &home)?;
-        let conv = conversation_id.as_deref()?;
-        let stored = state.db.lock().ok()?.load_messages(conv).ok()?;
-        let before = stored.iter().rev().filter(|m| m.role == "user").map(|m| m.content.clone()).find(|c| c.trim() != prompt.trim())?;
-        crate::pc_facts::biggest_asked(&before).then(|| crate::pc_facts::biggest_reply(&home, Some(&folder), reply_lang_of(&prompt)))
-    }).flatten() {
-        crate::agent_core::set_reply_lang(&prompt);
-        log_activity("files", "measured what takes the most space".to_string());
-        Some(("files.biggest".to_string(), Ok(reply)))
-    } else if let Some(folder) = (!prompt.contains("<file name=\"")).then(|| crate::folder_tidy::listing_asked(&prompt, &agent_home())).flatten() {
-        // What is in one of their folders, from the disk (see `listing_asked`).
-        crate::agent_core::set_reply_lang(&prompt);
-        let names = crate::folder_tidy::listing(&folder);
-        let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        log_activity("files", format!("listed {} item(s) in {name}", names.len()));
-        Some((
-            "files.list".to_string(),
-            Ok(if names.is_empty() {
-                crate::agent_core::say(&format!("{name} is empty."), &format!("{name} está vacía."), &format!("{name} és buida."))
-            } else {
-                let head = crate::agent_core::say(&format!("In {name}:"), &format!("En {name}:"), &format!("A {name}:"));
-                format!("{head}\n- {}", names.join("\n- "))
-            }),
-        ))
-    } else if let Some(folder) = (!prompt.contains("<file name=\"")).then(|| crate::folder_tidy::duplicates_asked(&prompt, &agent_home())).flatten() {
-        // Exact copies in a folder, from the tidy plan's own check (see `duplicates_asked`).
-        crate::agent_core::set_reply_lang(&prompt);
-        let copies: Vec<String> = crate::folder_tidy::plan(&folder)
-            .map(|plan| {
-                plan.moves
-                    .iter()
-                    .filter(|m| m.why.starts_with("a copy of "))
-                    .map(|m| format!("{} ({})", m.from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), m.why))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        log_activity("files", format!("looked for exact copies in {name}: {}", copies.len()));
-        Some((
-            "files.copies".to_string(),
-            Ok(if copies.is_empty() {
-                crate::agent_core::say(
-                    &format!("I found no exact copies in {name}."),
-                    &format!("No he encontrado copias exactas en {name}."),
-                    &format!("No he trobat còpies exactes a {name}."),
-                )
-            } else {
-                let head = crate::agent_core::say(
-                    &format!("Yes, exact copies in {name}:"),
-                    &format!("Sí, copias exactas en {name}:"),
-                    &format!("Sí, còpies exactes a {name}:"),
-                );
-                let tail = crate::agent_core::say(
-                    "I don't delete files. Say \"tidy my Downloads\" and copies go to a folder for you to check.",
-                    "No borro archivos. Di «ordena Descargas» y las copias van a una carpeta para que las revises.",
-                    "No esborro fitxers. Digues «endreça les Baixades» i les còpies van a una carpeta perquè les revisis.",
-                );
-                format!("{head}\n- {}\n\n{tail}", copies.join("\n- "))
-            }),
-        ))
-    } else if let Some((name, ext)) = (!prompt.contains("<file name=\"")).then(|| crate::files_agent::unreadable_to_make(&prompt, &agent_home())).flatten() {
-        // Nothing to make from a file that cannot be read: said plainly, no card (see `unreadable_to_make`).
-        log_activity("files", format!("{name} could not be read, so nothing was made from it"));
-        crate::agent_core::set_reply_lang(&prompt);
-        Some((
-            "files.unreadable".to_string(),
-            Ok(crate::agent_core::say(
-                &format!("I found {name}, but I can't read it: it looks damaged, empty or not really a {ext} file, so I haven't made anything from it. Open it and save it again, or paste its text here, and I'll make it."),
-                &format!("He encontrado {name}, pero no lo puedo leer: parece dañado, vacío o no es de verdad un archivo {ext}, así que no he hecho nada con él. Ábrelo y guárdalo de nuevo, o pega aquí su texto, y lo hago."),
-                &format!("He trobat {name}, però no el puc llegir: sembla malmès, buit o no és de debò un fitxer {ext}, així que no n'he fet res. Obre'l i desa'l de nou, o enganxa'n aquí el text, i ho faig."),
-            )),
-        ))
-    } else if which_inbox.is_none() && !next_under_a_card {
-        crate::connector_booking::schedule_asked(&prompt, local_now().date())
-            .or_else(|| {
-                // "¿y el miércoles?" after "¿Tengo algún plan el sábado?" lost the question (fresh set f).
-                let last = conversation_id
-                    .as_deref()
-                    .and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()))
-                    .and_then(|stored| stored.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone()))?;
-                let after_bookings = crate::connector_booking::is_bookings_list(&last)
-                    || ["Nothing booked on ", "No tienes nada reservado", "No tens res reservat"].iter().any(|h| last.trim_start().starts_with(h));
-                (after_bookings && prompt.split_whitespace().count() <= 5)
-                    .then(|| crate::connector_booking::schedule_asked(&format!("tengo algo {prompt}"), local_now().date()))
-                    .flatten()
-            })
-            .and_then(|day| {
-            let connectors = crate::agent_core::connectors();
-            let bookings = connectors.iter().find(|c| c.id() == "bookings").filter(|c| c.connected())?;
-            crate::agent_core::set_reply_lang_in_chat(&prompt, "");
-            let listed = bookings.run("bookings.upcoming", &serde_json::json!({}));
-            Some((
-                "bookings.upcoming".to_string(),
-                listed.map(|text| match day {
-                    None => text,
-                    // A day already gone: the services list what is coming, so "nothing" would be a guess.
-                    // "What did I have booked yesterday?" got the next ones, then "yes, yesterday's was
-                    // Calendly" (fresh set d, m36, 24 Nov).
-                    Some(d) if d < local_now().date() => crate::agent_core::say(
-                        "I can only see bookings from today on in Cal.com and Calendly, not past ones. Past bookings are in each service's own page.",
-                        "Solo veo las reservas de hoy en adelante en Cal.com y Calendly, no las pasadas. Las pasadas están en la página de cada servicio.",
-                        "Només veig les reserves d'avui endavant a Cal.com i Calendly, no les passades. Les passades són a la pàgina de cada servei.",
-                    ),
-                    Some(d) => {
-                        // People's emails that name that day, said apart from the bookings.
-                        let in_mail: Vec<String> = {
-                            let mails = match gmail_token(&state) {
-                                Some(token) => crate::mail_agent::gmail_recent(&token, 60).unwrap_or_default(),
-                                None => mail_accounts_for_turn(&state).into_iter().flat_map(|(_, email, password)| crate::mail_agent::recent(&email, &password, 60).unwrap_or_default()).collect(),
-                            };
-                            let own = state.db.lock().ok().and_then(|db| connected_mail_address(&db)).unwrap_or_default();
-                            crate::mail_agent::people_mail_on(&crate::mail_agent::not_from_themselves(mails, &own), d)
-                        };
-                        let mail_note = if in_mail.is_empty() {
-                            String::new()
-                        } else {
-                            log_activity("mail", format!("{} email(s) name that day", in_mail.len()));
-                            let head = crate::agent_core::say("In your email, about that day:", "En tu correo, sobre ese día:", "Al teu correu, sobre aquell dia:");
-                            format!("\n\n{head}\n- {}", in_mail.join("\n- "))
-                        };
-                        let (mut lines, mut label) = crate::connector_booking::on_day(&text, d);
-                        if crate::connector_booking::next_week_asked(&prompt) && d.weekday() == time::Weekday::Monday {
-                            let mut last = d;
-                            for _ in 0..6 {
-                                if let Some(next) = last.next_day() {
-                                    let (more, _) = crate::connector_booking::on_day(&text, next);
-                                    lines.extend(more);
-                                    last = next;
-                                }
-                            }
-                            let (_, last_label) = crate::connector_booking::on_day(&text, last);
-                            label = format!("{label} – {last_label}");
-                        }
-                        if crate::connector_booking::weekend_asked(&prompt) {
-                            if let Some(sunday) = d.next_day().filter(|_| d.weekday() == time::Weekday::Saturday) {
-                                let (more, sunday_label) = crate::connector_booking::on_day(&text, sunday);
-                                lines.extend(more);
-                                label = format!("{label} – {sunday_label}");
-                            }
-                        }
-                        let said = if lines.is_empty() {
-                            crate::agent_core::say(
-                                &format!("Nothing booked on {label} in Cal.com or Calendly."),
-                                &format!("No tienes nada reservado el {label} en Cal.com ni en Calendly."),
-                                &format!("No tens res reservat el {label} a Cal.com ni a Calendly."),
-                            )
-                        } else {
-                            let head = crate::agent_core::say(&format!("Booked on {label}:"), &format!("Reservado el {label}:"), &format!("Reservat el {label}:"));
-                            format!("{head}\n- {}", lines.join("\n- "))
-                        };
-                        format!("{said}{mail_note}")
-                    }
-                }),
-            ))
-        })
-    } else {
-        None
-    };
-    // A WhatsApp message: the card first, with Send on it (Hector, 23 Nov). Nothing opens before.
-    let whatsapp_card: Option<(String, Result<String, String>)> = if schedule_done.is_none() && which_inbox.is_none() && !next_under_a_card {
-        let with_file = crate::files_agent::whatsapp_with_file(&prompt, &agent_home());
-        if with_file.is_some() {
-            log_activity("files", "a WhatsApp message written from a file of theirs".to_string());
-        }
-        crate::agent_core::plan_in_code(with_file.as_deref().unwrap_or(&prompt))
-            .filter(|(action, _)| action.id == "whatsapp.send")
-            .and_then(|(_, form)| whatsapp_card_reply(&app, &prompt, &form))
-            .map(|reply| ("whatsapp.draft".to_string(), Ok(reply)))
-    } else {
-        None
-    };
-    let agent_done = if schedule_done.is_some() {
-        schedule_done
-    } else if whatsapp_card.is_some() {
-        whatsapp_card
-    } else if which_inbox.is_none() && !next_under_a_card {
-        crate::agent_core::act_in_code(&prompt)
-    } else {
-        None
-    };
-    let sources_again: Option<String> = if agent_done.is_none() && which_inbox.is_none() {
-        conversation_id.as_deref().and_then(|conv| {
-            let db = state.db.lock().ok()?;
-            let stored = db.load_messages(conv).ok()?;
-            let answers: Vec<&db::StoredMessage> = stored.iter().rev().filter(|m| m.role == "assistant").take(2).collect();
-            let questions: Vec<&db::StoredMessage> = stored.iter().rev().filter(|m| m.role == "user").take(2).collect();
-            let answer = answers.first()?;
-            let question = questions.first().map(|m| m.content.clone()).unwrap_or_default();
-            // The last answer was the one before in another language ("i en castella?"): its
-            // sources are that one's. "d'on ho has tret?" got "no source" (Breaker R9-11, 20 Nov).
-            let (answer, question) = match (answers.get(1), questions.get(1)) {
-                (Some(before), Some(asked_before)) if only_asks_another_language(&question) && !answer.content.contains("Sources: ") => (*before, asked_before.content.clone()),
-                _ => (*answer, question),
-            };
-            sources_asked_again(&answer.content, &question, &prompt)
-        })
-    } else {
-        None
-    };
-    if let Some((action, outcome)) = &agent_done {
-        log_activity("agent", format!("{action}: {}", if outcome.is_ok() { "done" } else { "failed" }));
-    }
-    // Under an earlier answer "it" and "this" are what that answer is about, unless it or they name GreenCube: "Is it even a
-    // subscription?" after the gym's charge got GreenCube's own price. A hello is about nothing yet.
-    let price_asked = crate::app_howto::greencube_price_asked(&prompt);
-    let price_of_something_else = (price_asked || crate::app_howto::refund_asked(&prompt))
-        && !crate::app_howto::names_greencube(&prompt)
-        && conversation_id
-            .as_deref()
-            .and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()))
-            .and_then(|stored| stored.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone()))
-            .is_some_and(|last| crate::app_howto::is_about_something_else(&last));
-    let greencube_price = price_asked && !price_of_something_else;
-    // "what am I paying for every month", "cancel my netflix": answered in code, no engine.
-    let subscriptions_reply: Option<String> = if agent_done.is_none() && which_inbox.is_none() && sources_again.is_none() && !crate::app_howto::pays_asked(&prompt) && !greencube_price {
-        // "cuánto me cobra fibrasur este mes y qué día?": FibraSur writes to the inbox and is no
-        // subscription the app knows; the list of subscriptions came back without it (m46 check set
-        // C18, both engines). Their email answers instead.
-        crate::subscriptions::asked(&prompt)
-            .filter(|ask| {
-                !(matches!(ask, crate::subscriptions::Ask::List)
-                    && !crate::subscriptions::names_a_paid_service(&prompt)
-                    && (!crate::mail_agent::senders_named(&prompt, &inbox_senders(&state, &prompt)).is_empty()
-                        // "¿cuánto me he gastado este mes y en qué se me va más el dinero?" got "I read receipts from your
-                        // email" with the budget CSV on the PC (hater set, m53, 30 Nov): their files answer it.
-                        || !crate::files_agent::own_life(&agent_home(), &prompt).is_empty()))
-            })
-            .or_else(|| {
-            // "cancel the second one" under the list the app just showed; "y netflix?" after an answer
-            // about one service (fresh set b, m34, 23 Nov: "y netflix?" got "I have no access").
-            let conv = conversation_id.as_deref()?;
-            let stored = state.db.lock().ok()?.load_messages(conv).ok()?;
-            let last = stored.iter().rev().find(|m| m.role == "assistant")?;
-            let last_question = stored.iter().rev().filter(|m| m.role == "user").map(|m| m.content.as_str()).find(|c| c.trim() != prompt.trim()).unwrap_or("");
-            crate::subscriptions::ordinal_cancel(&prompt, &last.content)
-                .or_else(|| crate::subscriptions::one_more(&prompt, &last.content))
-                .or_else(|| crate::subscriptions::pronoun_cancel(&prompt, last_question, &last.content))
-        }).map(|ask| {
-            emit_chat_activity(&app, "planning", "Reading your receipts");
-            // "qué estoy pagando cada mes" read as English (robot, 21 Nov): Spanish by its
-            // accents and words too.
-            // A short follow-up ("y netflix?") shows no language: the chat's last question does
-            // (it came back in English in a Spanish chat, fresh set c, m35, 23 Nov).
-            let asked_before: String = conversation_id
-                .as_deref()
-                .and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()))
-                .and_then(|stored| stored.iter().rev().filter(|m| m.role == "user").map(|m| m.content.clone()).find(|c| c.trim() != typed_prompt.trim()))
-                .unwrap_or_default();
-            let lang = match crate::app_lang::of(&typed_prompt) {
-                crate::app_lang::Lang::Es => "es",
-                crate::app_lang::Lang::Ca => "ca",
-                _ => match crate::app_lang::es_or_ca_by_words(&typed_prompt) {
-                    Some(crate::app_lang::Lang::Ca) => "ca",
-                    Some(crate::app_lang::Lang::Es) => "es",
-                    _ if reads_as_spanish(&typed_prompt) || typed_prompt.chars().any(|c| "áéíóúñ¿¡".contains(c)) => "es",
-                    _ if typed_prompt.split_whitespace().count() <= 3 && !asked_before.is_empty() => match crate::app_lang::of_chat(&typed_prompt, &asked_before) {
-                        crate::app_lang::Lang::Es => "es",
-                        crate::app_lang::Lang::Ca => "ca",
-                        _ => match crate::app_lang::es_or_ca_by_words(&asked_before) {
-                            Some(crate::app_lang::Lang::Ca) => "ca",
-                            Some(crate::app_lang::Lang::Es) => "es",
-                            _ => "en",
-                        },
-                    },
-                    _ => "en",
-                },
-            };
-            subscriptions_answer(&state, &ask, lang)
-        })
-    } else {
-        None
-    };
-    // "reply saying I'll sign it": to whoever the last question was about ("what did laura send me").
-    let reply_to_the_one_read: Option<String> = if crate::mail_agent::replies_without_a_name(&prompt) {
-        conversation_id.as_deref().and_then(|conv| {
-            let db = state.db.lock().ok()?;
-            let stored = db.load_messages(conv).ok()?;
-            let asked = stored.iter().rev().filter(|m| m.role == "user").take(3).find_map(|m| {
-                crate::mail_agent::reply_asked(&m.content).or_else(|| crate::mail_agent::personal_question(&m.content)).or_else(|| match crate::mail_agent::asked(&m.content) {
-                    Some(crate::mail_agent::MailAsk::About(about)) => Some(about),
-                    _ => None,
-                })
-            })?;
-            asked.split_whitespace().next().map(str::to_string)
-        })
-    } else {
-        None
-    };
-    // "where is my essay", "on m'has posat la foto de la festa?": the path, from the app.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || sources_again.is_some() || !crate::files_agent::where_asked(&typed_prompt) {
-            return None;
-        }
-        let home = agent_home();
-        let named = crate::files_agent::files_named(&typed_prompt, &crate::files_agent::name_words(&home));
-        let words = if named.is_empty() { crate::files_agent::asked(&typed_prompt)? } else { named.join(" ") };
-        let found = crate::files_agent::search(&home, &words);
-        if found.is_empty() {
-            return None;
-        }
-        if let Some(missing) = crate::files_agent::word_in_none(&found, &words) {
-            log_activity("files", format!("\"{missing}\" is in none of the {} file(s) found ({words})", found.len()));
-            return Some(crate::files_agent::not_in_files_reply(&missing, reply_lang_of(&typed_prompt)));
-        }
-        log_activity("files", format!("said where {} file(s) are ({words})", found.len()));
-        app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-        Some(crate::files_agent::where_reply(&home, &found, reply_lang_of(&typed_prompt)))
-    });
-    // "which of those could I ditch and save the most?" under the list: worked out in code.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || sources_again.is_some() {
-            return None;
-        }
-        let conv = conversation_id.as_deref()?;
-        let stored = state.db.lock().ok()?.load_messages(conv).ok()?;
-        let last = stored.iter().rev().find(|m| m.role == "assistant")?;
-        let lang = match crate::app_lang::of(&typed_prompt) {
-            crate::app_lang::Lang::Es => "es",
-            crate::app_lang::Lang::Ca => "ca",
-            _ => match crate::app_lang::es_or_ca_by_words(&typed_prompt) {
-                Some(crate::app_lang::Lang::Ca) => "ca",
-                Some(crate::app_lang::Lang::Es) => "es",
-                _ => "en",
-            },
-        };
-        crate::subscriptions::costliest_from(&typed_prompt, &last.content, lang).or_else(|| crate::subscriptions::yearly_total_from(&typed_prompt, &last.content, lang))
-    });
-    // "Quants dies falten per a Nadal?": counted by the app (see `days_until_answer`).
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || sources_again.is_some() || prompt.contains("<file name=\"") {
-            return None;
-        }
-        let today = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc()).date();
-        crate::app_howto::days_until_answer(&typed_prompt, today, reply_lang_of(&typed_prompt))
-    });
-    // Sources with DOIs offline, a quote put into their essay: the honest line, not an invented reference.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || sources_again.is_some() || online_lookups_active() || !crate::app_howto::unverifiable_sources_asked(&typed_prompt) {
-            return None;
-        }
-        log_activity("chat", "real sources or a quote asked with Online off: said so".to_string());
-        Some(match reply_lang_of(&typed_prompt) {
-            crate::app_lang::Lang::Es => "Sin conexión no puedo comprobar fuentes, y cualquier DOI, artículo o cita que escribiera podría ser inventado. Activa **Online** (arriba a la derecha) y busco fuentes reales con su enlace.".to_string(),
-            crate::app_lang::Lang::Ca => "Sense connexió no puc comprovar fonts, i qualsevol DOI, article o cita que escrivís podria ser inventat. Activa **Online** (a dalt a la dreta) i busco fonts reals amb el seu enllaç.".to_string(),
-            _ => "Offline I can't check sources, so any DOI, paper or quote I wrote could be made up. Turn on **Online** (top right) and I'll find real ones with their links.".to_string(),
-        })
-    });
-    // "how much space does my lapotp hav available": this PC's disks and memory, read by the app
-    // (it said "I do not have access to your device's storage", Hector, 29 Nov).
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || sources_again.is_some() || !crate::pc_facts::asked(&typed_prompt) {
-            return None;
-        }
-        log_activity("chat", "said this PC's free space".to_string());
-        Some(crate::pc_facts::reply(&typed_prompt, reply_lang_of(&typed_prompt)))
-    });
-    // "¿y mis archivos también?" after the answer about deleting what it knows: their files are never touched.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || !crate::app_howto::asks_about_own_files_too(&typed_prompt) {
-            return None;
-        }
-        let conv = conversation_id.as_deref()?;
-        let stored = state.db.lock().ok()?.load_messages(conv).ok()?;
-        let last = stored.iter().rev().find(|m| m.role == "assistant")?;
-        crate::app_howto::files_never_touched(&last.content, reply_lang_of(&typed_prompt))
-    });
-    // "resúmeme mi archivo 'Informe laboratorio química 2.docx'" with no such file: said plainly (hater X025, m57).
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || prompt.contains("<file name=\"") {
-            return None;
-        }
-        let name = crate::files_agent::missing_quoted_file(&typed_prompt, &agent_home())?;
-        log_activity("files", format!("the file named in quotes is not there: {name}"));
-        // Outside the quotes: "resúmeme mi archivo '...'" was answered in English (X025, m58).
-        let outside = typed_prompt.replace(&name, " ");
-        let lang = match reply_lang_of(&outside) {
-            crate::app_lang::Lang::En if outside.chars().any(|ch| "áéíóúñ¿¡".contains(ch)) => crate::app_lang::Lang::Es,
-            other => other,
-        };
-        Some(crate::files_agent::missing_file_reply(&name, lang))
-    });
-    // "k", "ok", "lol", "gracias" after an answer that asked nothing: a short line from the app. Qwen echoed "k" back
-    // and others wrote a feature list (hater set X076, X068, Qwen, m57, 1 Dec). After a question, "ok" may be a yes:
-    // that stays the engine's.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || prompt.contains("<file name=\"") {
-            return None;
-        }
-        let kind = ack_kind(&typed_prompt)?;
-        // A new chat asked nothing: "k" as the first message was echoed back (X076 on m58, every robot item is a new chat).
-        let stored = conversation_id.as_deref().and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok())).unwrap_or_default();
-        if let Some(last) = stored.iter().rev().find(|m| m.role == "assistant") {
-            let tail: String = last.content.chars().rev().take(240).collect::<String>().chars().rev().collect();
-            if tail.contains('?') || last.content.contains("<greencube_artifact>") && kind == "ok" {
-                return None;
-            }
-        }
-        let before: String = stored.iter().rev().filter(|m| m.role == "user").take(3).map(|m| m.content.clone()).collect::<Vec<_>>().join(" ");
-        log_activity("chat", format!("answered a short '{kind}' itself"));
-        Some(ack_reply(kind, crate::app_lang::of_chat(&typed_prompt, &before)))
-    });
-    // "undo that, I liked the first version better": the card before the last change, from the chat.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || !undo_asked(&typed_prompt) {
-            return None;
-        }
-        let conv = conversation_id.as_deref()?;
-        let (artifacts, stored) = {
-            let db = state.db.lock().ok()?;
-            (db.list_artifacts_for_conversation(conv).ok()?, db.load_messages(conv).ok()?)
-        };
-        // The card two or three replies back too: "put the original back" came after two questions about the CV (enemy set, m73, 6 Dec).
-        let last: String = stored.iter().rev().filter(|m| m.role == "assistant").take(3).map(|m| m.content.clone()).collect::<Vec<_>>().join("\n");
-        let before: String = stored.iter().rev().filter(|m| m.role == "user").take(3).map(|m| m.content.clone()).collect::<Vec<_>>().join(" ");
-        let reply = undo_reply(&artifacts, &last, &typed_prompt, crate::app_lang::of_chat(&typed_prompt, &before))?;
-        // One version only, and the chat went on past the card: "go back to the one before" is the answer before (E06 T4, m78).
-        let newest_has_card = stored.iter().rev().find(|m| m.role == "assistant").is_some_and(|m| contains_artifact_block(&m.content));
-        if !newest_has_card && !contains_artifact_block(&reply) {
-            return None;
-        }
-        log_activity("artifact", "showed the version before the last change again".to_string());
-        Some(reply)
-    });
-    // "tell me everything new in my email": the newest emails as a clear list, from the app.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || sources_again.is_some() || prompt.contains("<file name=\"") || !crate::mail_digest::digest_asked(&typed_prompt) {
-            return None;
-        }
-        emit_chat_activity(&app, "planning", "Reading your email");
-        let inboxes = recent_mail_for_digest(&state)?;
-        log_activity("mail", format!("listed {} newest message(s)", inboxes.iter().map(|(_, m)| m.len()).sum::<usize>()));
-        let reply = crate::mail_digest::digest_reply(&inboxes, reply_lang_of(&typed_prompt));
-        // The squares to open under its first line, like "do i have new emails" (Hector, 6 Dec: "these are the two
-        // emails and two squares u can open"); the numbered list with each email's opening lines was a wall of text.
-        crate::agent_core::set_reply_lang(&typed_prompt);
-        let mails: Vec<crate::mail_agent::Mail> = inboxes.iter().flat_map(|(_, m)| m.iter().cloned()).collect();
-        Some(match crate::mail_agent::emails_card(&mails) {
-            Some(card) => format!("{}\n\n{card}", reply.lines().next().unwrap_or("").trim()),
-            None => reply,
-        })
-    });
-    // "how many people have I reached out to that haven't reached out back?": the Sent folder
-    // against the inbox, from the app (it searched the files, Hector, 29 Nov).
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || sources_again.is_some() || prompt.contains("<file name=\"") || !crate::mail_digest::waiting_asked(&typed_prompt) {
-            return None;
-        }
-        let accounts = mail_accounts_for_turn(&state);
-        if accounts.is_empty() {
-            return None;
-        }
-        emit_chat_activity(&app, "planning", "Checking who wrote back");
-        let lang = reply_lang_of(&typed_prompt);
-        let mut said = Vec::new();
-        for (label, email, password) in &accounts {
-            let text = match crate::mail_digest::unanswered(email, password, 30) {
-                Ok((checked, waiting)) => crate::mail_digest::waiting_reply(checked, &waiting, lang),
-                Err(error) => format!("{MAIL_UNREADABLE} {error}"),
-            };
-            said.push(if accounts.len() > 1 { format!("**{label}**\n{text}") } else { text });
-        }
-        log_activity("mail", "checked who has not written back".to_string());
-        Some(said.join("\n\n"))
-    });
-    // "why are you showing me my files??" with none shown: the engine said it cannot see files at all, which is false
-    // (E17, m86 Qwen). The app says what happened and when it looks at files.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || prompt.contains("<file name=\"") || !asks_why_files_are_shown(&typed_prompt) {
-            return None;
-        }
-        let conv = conversation_id.as_deref()?;
-        let stored = state.db.lock().ok()?.load_messages(conv).ok()?;
-        let shown = stored.iter().any(|m| {
-            m.content.contains("<file name=\"") || m.content.contains("[Attached file:") || m.content.contains("Show in folder") || m.content.contains(":\\") || m.content.contains("Documents\\") || m.content.contains("Downloads\\")
-        });
-        if shown {
-            return None;
-        }
-        log_activity("chat", "asked why files are shown, none was: the app said so".to_string());
-        Some(crate::app_lang::no_files_shown_note(reply_lang_of(&typed_prompt)).to_string())
-    });
-    // "add pictures to the slides", "how do I add a memory": the steps in the app, from the app.
-    let subscriptions_reply = subscriptions_reply.or_else(|| {
-        if agent_done.is_some() || which_inbox.is_some() || sources_again.is_some() {
-            return None;
-        }
-        if let Some(steps) = crate::app_howto::answer(&typed_prompt, crate::image_gen::machine_can_make_pictures()).filter(|_| !price_of_something_else) {
-            log_activity("chat", "answered how to do it in the app".to_string());
-            return Some(steps);
-        }
-        // "search online" / "it is on" while the switch is off: the app knows, so the app says it. "it is on" got a
-        // description of Excel files in Downloads (Hector, 0.1.52, 4 Dec).
-        if !online_mode_enabled() {
-            if let Some(said) = online_is_off_reply(&typed_prompt, reply_lang_of(&typed_prompt)) {
-                log_activity("chat", "asked for the web with Online off: said where the switch is".to_string());
-                return Some(said);
-            }
-        }
-        let last_kind = conversation_id
-            .as_deref()
-            .and_then(|conv| state.db.lock().ok().and_then(|db| db.list_artifacts_for_conversation(conv).ok()))
-            .and_then(|mut cards| cards.pop())
-            .map(|card| card.kind);
-        let said = fixed_drawing_change_reply(last_kind.as_deref(), &typed_prompt)?;
-        log_activity("chat", "a change to a ready-made drawing: said what it can do".to_string());
-        Some(said)
-    });
-    let mail_block = if prompt.contains("<file name=\"") || which_inbox.is_some() || subscriptions_reply.is_some() || harmful.is_some() {
-        None
-    } else if let Some(to) = crate::mail_agent::new_email_asked(&prompt) {
-        emit_chat_activity(&app, "planning", "Writing your email");
-        mail_new_attached(&app, &to)
-    } else if let Some((what, to)) = crate::mail_agent::forward_asked(&prompt) {
-        emit_chat_activity(&app, "planning", "Reading your email");
-        mail_forward_attached(&state, &app, &what, &to)
-    } else if let Some(who) = crate::mail_agent::reply_asked(&prompt).or(reply_to_the_one_read).or_else(|| tells_a_sender(&state, &prompt)) {
-        emit_chat_activity(&app, "planning", "Reading your email");
-        mail_reply_attached(&state, &app, &who, &prompt)
-    } else if let Some(ask) = crate::mail_agent::asked(&prompt) {
-        emit_chat_activity(&app, "planning", "Reading your email");
-        // Someone who writes to this inbox, named, before a search for the words: "¿qué me ha mandado
-        // la de recursos humanos?" searched "oye recursos humanos" and read nothing (fresh set d).
-        match &ask {
-            crate::mail_agent::MailAsk::About(_) => mail_from_named_sender(&state, &prompt).or_else(|| mail_attached_for(&state, &ask)),
-            _ => mail_attached_for(&state, &ask),
-        }
-    } else if let Some(words) = crate::files_agent::asked(&prompt) {
-        // "Find my notes about photosynthesis": the person's own files, by name, read here.
-        emit_chat_activity(&app, "planning", "Looking through your files");
-        let home = agent_home();
-        // The words after "about" found nothing: every word of the message that names something
-        // ("what does my lease say about pets" looked for "pets" and missed "flat lease 2026").
-        let (found, words) = match crate::files_agent::search(&home, &words) {
-            found if found.is_empty() => match crate::files_agent::loose_words(&prompt).filter(|loose| *loose != words) {
-                Some(loose) => (crate::files_agent::search(&home, &loose), loose),
-                None => (found, words),
-            },
-            found => (found, words),
-        };
-        log_activity("files", format!("found {} file(s) for this question", found.len()));
-        // The files found, for "Show in folder" under the answer (Hector, 22 Nov).
-        app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-        Some(crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt)))
-    } else if let Some((home, found, words)) = {
-        let home = agent_home();
-        let before: Vec<String> = conversation_id
-            .as_deref()
-            .and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()))
-            .map(|stored| stored.iter().rev().filter(|m| m.role == "user").map(|m| m.content.clone()).filter(|c| c.trim() != prompt.trim()).take(3).collect())
-            .unwrap_or_default();
-        // Only after a question that asked for a file (Hector, 6 Dec: files only when asked), or one that opened a file
-        // of theirs by name in a chat already on their files (see `file_turns_before`).
-        let names = crate::files_agent::name_words(&home);
-        let before: Vec<String> = file_turns_before(&before, &names).into_iter().filter(|(i, _)| *i == 0).map(|(_, b)| b).collect();
-        file_followup_words(&before, &prompt, &names)
-            .filter(|_| crate::mail_agent::senders_named(&prompt, &inbox_senders(&state, &prompt)).is_empty())
-            .and_then(|words| {
-                let found = crate::files_agent::search(&home, &words);
-                (!found.is_empty()).then_some((home, found, words))
-            })
-    } {
-        // The file the question just before was about, before any email: see `file_followup_words`.
-        emit_chat_activity(&app, "planning", "Looking through your files");
-        log_activity("files", format!("a follow-up: read {} file(s) the question before was about ({words})", found.len()));
-        app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-        Some(crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt)))
-    } else if let Some(found) = crate::mail_agent::personal_question(&prompt)
-        // A weather ask is the weather, even with a family plan in it: "qué tiempo hará en Alcoi el
-        // sábado, que no sé qué ponerme para la comida de la iaia" read the mail (m46 check set C17).
-        .filter(|_| !asks_about_weather(&prompt))
-        .and_then(|words| mail_found_for(&state, &words))
-    {
-        // "cuándo tengo la cita del dentista?": email connected and the inbox holds it.
-        emit_chat_activity(&app, "planning", "Reading your email");
-        Some(found)
-    } else if let Some(found) = mail_from_named_sender(&state, &prompt) {
-        // "cuanto le debo al banco", "y Ana?": someone who writes to this inbox, named.
-        emit_chat_activity(&app, "planning", "Reading your email");
-        Some(found)
-    } else if let Some(found) = mail_followup_of(&state, conversation_id.as_deref(), &prompt) {
-        // "y que queria?" after "quien me escribio de la clinica": the same email again.
-        emit_chat_activity(&app, "planning", "Reading your email");
-        Some(found)
-    } else if let Some(found) = mail_they_mention(&state, &prompt) {
-        // "What were my most played songs this year? I got an email about it.": their email, named,
-        // got the canned "ask me about the email itself" (fresh set c, m35, 23 Nov).
-        emit_chat_activity(&app, "planning", "Reading your email");
-        Some(found)
-    } else if let Some((home, found, words)) = {
-        // "¿puedo tener perro en el piso?", "wheres the beach pic": one of their own files, named.
-        // Not in a chat about a document they gave, unless a file is asked for (see `asks_for_a_file`).
-        let about_their_document = chat_about_their_material(&state, conversation_id.as_deref(), &prompt);
-        if about_their_document {
-            log::info!("[files] no file lookup: the chat is about the document they gave");
-        }
-        let home = agent_home();
-        // Only when they ask for a file or their own things (see `asks_for_a_file`).
-        let no_file_asked = !about_their_document && !crate::files_agent::asks_for_a_file(&prompt) && !crate::files_agent::asks_after_their_own(&prompt);
-        if no_file_asked {
-            log::info!("[files] no file lookup: no file or thing of theirs asked for");
-        }
-        let named = if about_their_document || no_file_asked { Vec::new() } else { crate::files_agent::files_named(&prompt, &crate::files_agent::name_words(&home)) };
-        let picked = if about_their_document || no_file_asked {
-            None
-        } else if named.is_empty() {
-            crate::files_agent::file_named_twice(&prompt, &home).map(|words| (home, words))
-        } else {
-            Some((home, named.join(" ")))
-        };
-        picked.and_then(|(home, words)| {
-            let found = crate::files_agent::filter_stale_auto_files(
-                crate::files_agent::search(&home, &words),
-                &prompt,
-            );
-            (!found.is_empty()).then_some((home, found, words))
-        })
-    } {
-        emit_chat_activity(&app, "planning", "Looking through your files");
-        log_activity("files", format!("found {} file(s) named in the message ({words})", found.len()));
-        app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-        Some(crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt)))
-    } else if let Some((home, found, words)) = {
-        // "¿Y un gato pequeño?": the file the question before was about (see `file_followup_words`).
-        let home = agent_home();
-        let before: Vec<String> = conversation_id
-            .as_deref()
-            .and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()))
-            .map(|stored| stored.iter().rev().filter(|m| m.role == "user").map(|m| m.content.clone()).filter(|c| c.trim() != prompt.trim()).take(3).collect())
-            .unwrap_or_default();
-        // Only after a question that asked for a file (email run, m73, 6 Dec: "el punto 4 explicamelo mejor" read a zip),
-        // or one that opened a file of theirs by name in a chat already on their files (see `file_turns_before`).
-        let names = crate::files_agent::name_words(&home);
-        let before: Vec<String> = file_turns_before(&before, &names).into_iter().filter(|(i, _)| *i < 2).map(|(_, b)| b).collect();
-        file_followup_words(&before, &prompt, &names).and_then(|words| {
-            let found = crate::files_agent::filter_stale_auto_files(
-                crate::files_agent::search(&home, &words),
-                &prompt,
-            );
-            (!found.is_empty()).then_some((home, found, words))
-        })
-    } {
-        emit_chat_activity(&app, "planning", "Looking through your files");
-        log_activity("files", format!("a follow-up: read {} file(s) the question before was about ({words})", found.len()));
-        app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-        Some(crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt)))
-    } else if let Some((home, words)) = crate::files_agent::open_asked(&prompt).map(|w| (agent_home(), w)) {
-        // "open my lab report": asked by name and nothing has it; the file says it was not found.
-        let found = crate::files_agent::search(&home, &words);
-        log_activity("files", format!("asked to open \"{words}\": {} file(s)", found.len()));
-        emit_chat_activity(&app, "planning", "Looking through your files");
-        Some(crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt)))
-    } else if let Some(found) = {
-        // "qué me toca hacer en el trabajo de fisiología vegetal?": an email's subject, named.
-        let has_mail = state.db.lock().ok().is_some_and(|db| connected_mail_address(&db).is_some());
-        let asks = prompt.contains('?') || crate::mail_agent::about_themselves(&prompt);
-        if has_mail && asks {
-            let recent: Vec<crate::mail_agent::Mail> = match gmail_token(&state) {
-                Some(token) => crate::mail_agent::gmail_recent(&token, 60).unwrap_or_default(),
-                None => mail_accounts_for_turn(&state).into_iter().flat_map(|(_, email, password)| crate::mail_agent::recent(&email, &password, 60).unwrap_or_default()).collect(),
-            };
-            let hits = crate::mail_agent::by_subject_words(&prompt, &recent);
-            (!hits.is_empty()).then_some(hits)
-        } else {
-            None
-        }
-    } {
-        emit_chat_activity(&app, "planning", "Reading your email");
-        log_activity("mail", format!("read {} message(s) whose subject the question names", found.len()));
-        Some(crate::mail_agent::as_attached_file(&found, None))
-    } else if let Some((home, found)) = {
-        // "explícame el 23-F como si tuviera 12 años": the topic is inside one of their files.
-        // Never a forecast: "qué tiempo hará en Alcoi el sábado, que no sé qué ponerme para la comida
-        // de la iaia" read two files and said it found nothing (m48 check set C17).
-        let home = agent_home();
-        // Not in a chat about material they gave: "whats important for the exam" in a philosophy study chat read the
-        // Biology exam calendar and a history zip, twice (replay of Hector's chat, m70 Cube 4B, 6 Dec).
-        // And only when a file or their own things are asked for: the photosynthesis answer showed his English essay
-        // and his notes under it, which "might scare someone" (Hector, 6 Dec).
-        let theirs_given = chat_about_their_material(&state, conversation_id.as_deref(), &prompt) || !crate::files_agent::asks_for_a_file(&prompt);
-        if theirs_given {
-            log::info!("[files] no search inside files: no file asked for, or the chat is about the material they gave");
-        }
-        let found = if asks_about_weather(&prompt) || theirs_given { Vec::new() } else { crate::files_agent::files_mentioning(&home, &prompt) };
-        // "cuánto me gasté en ocio", "qué tengo que hacer esta semana": their own files answer it (see `own_life`).
-        let found = if found.is_empty() && !asks_about_weather(&prompt) && !theirs_given { crate::files_agent::own_life(&home, &prompt) } else { found };
-        // "i sense comptar el lloguer?", "y sin contar la hucha?" after a money question: that question's files again,
-        // not the lease its words name (angles set A14, m60, 1 Dec).
-        let found = if crate::files_agent::leaves_one_out(&prompt) {
-            let before = conversation_id
-                .as_deref()
-                .and_then(|conv| state.db.lock().ok().and_then(|db| db.load_messages(conv).ok()))
-                .and_then(|stored| stored.iter().rev().filter(|m| m.role == "user").map(|m| m.content.clone()).find(|c| c.trim() != typed_prompt.trim()))
-                .unwrap_or_default();
-            let again = crate::files_agent::own_life(&home, &before);
-            if again.is_empty() { found } else { again }
-        } else {
-            found
-        };
-        (!found.is_empty()).then_some((home, found))
-    } {
-        emit_chat_activity(&app, "planning", "Looking through your files");
-        log_activity("files", format!("found {} file(s) that mention what the message asks about", found.len()));
-        app.emit("files-found", found.iter().map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-        Some(crate::files_agent::as_attached_file_for(&home, &found, "what the message asks about", &attachment_free_classification_text(&typed_prompt)))
-    } else {
-        // The rules said nothing: the classifier may still hear an ask they cannot word
-        // ("did Laura from HR ever send me that contract?"). A reply it hears reads the latest
-        // mail, with no Send card: who to answer is not sure.
-        match crate::agent_intent::classified(&prompt) {
-            Some("mail_read") | Some("mail_reply") => {
-                log_activity("agents", "the classifier heard a mail ask".to_string());
-                emit_chat_activity(&app, "planning", "Reading your email");
-                mail_attached_for(&state, &crate::mail_agent::MailAsk::Recent)
-            }
-            Some("files") => crate::files_agent::loose_words(&prompt).map(|words| {
-                log_activity("agents", "the classifier heard a files ask".to_string());
-                emit_chat_activity(&app, "planning", "Looking through your files");
-                let home = agent_home();
-                let found = crate::files_agent::search(&home, &words);
-                app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-                crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt))
-            }),
-            // Their own mail asked about and nothing in it: said plainly. "me ha llegado ya la nota
-            // del examen de mates??" got "no tengo acceso a tus documentos" (fresh set b, m34, 23 Nov).
-            _ => crate::mail_agent::personal_question(&prompt)
-                .filter(|_| crate::mail_agent::about_themselves(&prompt))
-                .filter(|_| state.db.lock().ok().is_some_and(|db| connected_mail_address(&db).is_some()))
-                .map(|words| {
-                    log_activity("mail", format!("looked in the email for \"{words}\": nothing"));
-                    crate::mail_agent::as_attached_file(&[], Some(&words))
-                }),
-        }
-    };
-    // The email to answer looks like a scam: the app's warning is the reply (see `scam_warning`).
-    let scam_reply = mail_block.as_deref().and_then(|block| block.strip_prefix(SCAM_WARNING_MARK)).map(str::to_string);
-    let mail_block = if scam_reply.is_some() { None } else { mail_block };
+    let turn = turn::Turn::new(&state, &app, conversation_id.as_deref(), &prompt, &typed_prompt);
+    let ready_replies::Ready { refused, done: agent_done, sources_again, reply: subscriptions_reply, last_asked_about } = turn.ready(which_inbox.is_some());
+    let (mail_block, scam_reply) = turn.material(which_inbox.is_some(), subscriptions_reply.is_some() || refused, last_asked_about);
     let subscriptions_reply = subscriptions_reply.or(scam_reply);
-    // "vale ahora añade al final que le pago los 200 con el alquiler de diciembre" under a reply card
-    // read the lease and rewrote the contract (set g, m41, 25 Nov): an edit of a waiting card reads nothing.
-    let mail_block = if editing_a_card(&state, conversation_id.as_deref(), &prompt) {
-        log_activity("mail", "an edit of the card on screen: nothing else read".to_string());
-        None
-    } else {
-        mail_block
-    };
-    // "Al contracte del pis, puc tenir un hàmster?": Laura's contract email was read and the lease
-    // file was not (fresh set b, m34, 23 Nov). A file of theirs named in a mail question goes too.
-    let mail_block = match mail_block {
-        Some(block)
-            if (!block.contains("Email to answer.txt") || asks_for_the_document(&prompt)) && !block.contains("Email to forward.txt") && !block.contains("Email to write.txt") && !block.contains("Your files.txt") =>
-        {
-            let home = agent_home();
-            // Only a file the message names in its own words: "Em vaig quedar que m'enviarien el
-            // contracte" read the flat lease, through "contracte" = "lease" (fresh set e, m37, 24 Nov).
-            let typed_plain = format!(" {} ", crate::routing::normalize(prompt.rsplit("</file>").next().unwrap_or(&prompt)));
-            // A clear word for it counts too ("piso", "alquiler" for the flat lease); a word for two
-            // different things does not ("contrato": the lease or the job contract). "¿En qué dirección
-            // está el piso que figura en mi contrato de alquiler?" lost the lease (fresh set f, m39).
-            const TWO_THINGS: &[&str] = &["contrato", "contracte", "contract", "trabajo", "treball", "casa", "home", "super", "tema", "project", "proyecto", "projecte"];
-            let named: Vec<String> = crate::files_agent::files_named(&prompt, &crate::files_agent::name_words(&home))
-                .into_iter()
-                .filter(|w| {
-                    typed_plain.contains(&format!(" {w} "))
-                        || crate::files_agent::same_in_other_languages(w).iter().any(|twin| !TWO_THINGS.contains(twin) && typed_plain.contains(&format!(" {twin} ")))
-                })
-                .collect();
-            if named.is_empty() || !crate::files_agent::asks_for_a_file(&prompt) {
-                Some(block)
-            } else {
-                let words = named.join(" ");
-                let found = crate::files_agent::search(&home, &words);
-                if found.is_empty() {
-                    Some(block)
-                } else {
-                    log_activity("files", format!("also read {} file(s) named in the message ({words})", found.len()));
-                    app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
-                    // The file is what was asked about: the emails give it room. Eight emails left the
-                    // lease cut off, and the engine said it was not provided (set g, m41, 25 Nov).
-                    Some(format!("{}\n\n{}", shortened_file_block(&block, (crate::inference::attach_room(14_000) / 4).clamp(1_200, 2_500)), crate::files_agent::as_attached_file_for(&home, &found, &words, &attachment_free_classification_text(&typed_prompt))))
-                }
-            }
-        }
-        other => other,
-    };
-    // "revisa mi essay final con lo que pide la profe": the essay was read and the teacher's brief,
-    // an email, was not (set g, m40c, 25 Nov). A file question naming who wrote about it gets that email.
-    let mail_block = match mail_block {
-        Some(block) if block.starts_with("<file name=\"Your files.txt\">") => {
-            let plain = format!(" {} ", crate::routing::normalize(&prompt));
-            const WHO: &[(&str, &str)] = &[
-                (" profe", "brief"), (" teacher", "brief"), (" profesora", "brief"), (" profesor", "brief"), (" lo que pide", "brief"), (" lo que piden", "brief"),
-                (" the brief", "brief"), (" el enunciado", "brief"), (" la rubrica", "brief"), (" the rubric", "brief"), (" casera", "alquiler"), (" casero", "alquiler"),
-                (" landlord", "alquiler"), (" landlady", "alquiler"), (" la jefa", "turnos"), (" el jefe", "turnos"), (" my boss", "shifts"), (" los recibos", "pedido compra"),
-                (" receipts", "order purchase"), (" del correo", ""), (" in my email", ""), (" en el correo", ""),
-            ];
-            match WHO.iter().find(|(w, _)| plain.contains(w)) {
-                Some((_, extra)) => {
-                    // A landlord writes about the deposit and repairs, not "contrato alquiler": the job
-                    // offer came instead (set g, m41, 25 Nov). The file's words help only for the brief.
-                    let named = if *extra == "alquiler" { String::new() } else { crate::files_agent::files_named(&prompt, &crate::files_agent::name_words(&agent_home())).join(" ") };
-                    let extra = if *extra == "alquiler" { "fianza casera reparacion arreglo inquilino averia deposit repair landlord" } else { *extra };
-                    let ask = format!("{named} {extra}").trim().to_string();
-                    let found = if ask.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        match gmail_token(&state) {
-                            Some(token) => crate::mail_agent::gmail_search_any(&token, &ask),
-                            None => mail_account(&state).map_or(Ok(Vec::new()), |(email, password)| crate::mail_agent::search_any(&email, &password, &ask)),
-                        }
-                    };
-                    match found {
-                        Ok(mails) if !mails.is_empty() => {
-                            let mails: Vec<_> = mails.into_iter().take(1).collect();
-                            log_activity("mail", format!("also read {} email(s) about \"{ask}\"", mails.len()));
-                            Some(format!("{block}\n\n{}", crate::mail_agent::as_attached_file_within(&mails, Some(&ask), 3_000)))
-                        }
-                        _ => Some(block),
-                    }
-                }
-                None => Some(block),
-            }
-        }
-        other => other,
-    };
-    // A scam asked about: the app's own check beside every email read, whichever way they were found
-    // (see `mail_agent::with_scam_checks`).
-    let mail_block = match mail_block {
-        Some(block) if crate::mail_agent::asks_if_scam(&prompt) && block.contains("(These are emails people sent to the user.") => Some(crate::mail_agent::with_scam_checks(&block)),
-        other => other,
-    };
     let mail_turn = mail_block.is_some();
     let writes_email = mail_block.as_deref().is_some_and(|block| {
         block.contains("<file name=\"Email to write.txt\"") || block.contains("<file name=\"Email to answer.txt\"") || block.contains("<file name=\"Email to forward.txt\"")
@@ -64516,16 +53328,7 @@ pub fn send_message_streaming(
                         }
 
                         let response = request.follow_up.clone();
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &response).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &response);
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &response);
                         return;
                     }
                 }
@@ -64539,39 +53342,13 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(permission_prompt) =
-                        extract_operator_permission_prompt(&action_response)
-                    {
-                        app.emit("operator-permission-required", &permission_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "operator-permission-required", extract_operator_permission_prompt(&action_response)) {
                         return;
                     }
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
             }
@@ -64638,16 +53415,7 @@ pub fn send_message_streaming(
                         if !generation_is_current() {
                             return;
                         }
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &response).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &response);
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &response);
                         spawn_memory_refresh(
                             loaded.clone(),
                             db_arc.clone(),
@@ -64693,11 +53461,7 @@ pub fn send_message_streaming(
                     Ok(done) => done.clone(),
                     Err(error) => crate::agent_core::say(&format!("I couldn't do that just now: {error}"), &format!("No he podido hacerlo ahora: {error}"), &format!("No ho he pogut fer ara: {error}")),
                 };
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
             if let Some(question) = which_inbox.as_deref() {
@@ -64735,11 +53499,7 @@ pub fn send_message_streaming(
             {
                 let reply = offline_news_reply(&attachment_free_classification_text(&prompt));
                 log_activity("chat", "news asked with Online off: the app answered");
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
 
@@ -64754,11 +53514,7 @@ pub fn send_message_streaming(
                 let spanish = wants_a_spanish_reply(&prompt) || reads_as_spanish(&prompt) || crate::routing::drawing_word_is_spanish(&prompt);
                 if let Some(reply) = drawing_reply(&prompt, spanish) {
                     log_activity("chat", "a drawing asked for: the app answered");
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -64769,11 +53525,7 @@ pub fn send_message_streaming(
             if !online_lookups_active() && asks_whether_it_can_search(&prompt) {
                 let reply = can_search_reply(&prompt);
                 log_activity("chat", "asked whether it can search, Online off: the app answered");
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
 
@@ -64784,11 +53536,7 @@ pub fn send_message_streaming(
             // "make them now, about this", so they go to the engine.
             if let Some(reply) = history.is_empty().then(|| can_make_reply(&prompt)).flatten() {
                 log_activity("chat", "asked whether it can make a file: the app answered");
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
 
@@ -64810,11 +53558,7 @@ pub fn send_message_streaming(
                 let catalan = crate::app_lang::of(&prompt) == crate::app_lang::Lang::Ca
                     || (crate::app_lang::of(&prompt) != crate::app_lang::Lang::En && !spanish_only && crate::app_lang::of(last_question) == crate::app_lang::Lang::Ca);
                 let reply = if catalan && reads_as_spanish(&reply) { clock_line_in_catalan(&reply) } else { reply };
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
 
@@ -64957,11 +53701,7 @@ pub fn send_message_streaming(
             if let Some(outcome) = crate::mcp_client::answer_to_waiting(&prompt) {
                 let reply = outcome.unwrap_or_else(|error| format!("That didn't work: {error}"));
                 log_activity("agent", "an MCP change the person said yes to".to_string());
-                if let Ok(db) = db_arc.lock() {
-                    save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                }
-                live_token(app.clone(), chat_generation_id, &reply);
-                app.emit("chat-done", ()).ok();
+                end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                 return;
             }
             // The person's own MCP servers: the 1-3 tools whose words the message shares; the
@@ -64985,11 +53725,7 @@ pub fn send_message_streaming(
                                 Err(missing) => format!("I need one more thing for {}: {missing}.", tool.title),
                             };
                             log_activity("agent", format!("{}: asked", tool.id));
-                            if let Ok(db) = db_arc.lock() {
-                                save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                            }
-                            live_token(app.clone(), chat_generation_id, &reply);
-                            app.emit("chat-done", ()).ok();
+                            end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                             return;
                         }
                     }
@@ -65010,11 +53746,7 @@ pub fn send_message_streaming(
                     None
                 };
                 if let Some(reply) = honest {
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -65031,11 +53763,7 @@ pub fn send_message_streaming(
                         "Desde aquí WhatsApp solo se abre con texto, y esto es un archivo: guárdalo con el botón de la tarjeta (PowerPoint o Word) y adjúntalo en WhatsApp. No se ha enviado nada.",
                         "Des d'aquí el WhatsApp només s'obre amb text, i això és un fitxer: desa'l amb el botó de la targeta (PowerPoint o Word) i adjunta'l al WhatsApp. No s'ha enviat res.",
                     );
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
                 if crate::connector_pc::cancels_an_open_whatsapp(&prompt, last_answer) {
@@ -65045,11 +53773,7 @@ pub fn send_message_streaming(
                         "No se ha enviado nada: WhatsApp solo tiene el mensaje escrito. Bórralo allí o cierra WhatsApp.",
                         "No s'ha enviat res: el WhatsApp només té el missatge escrit. Esborra'l allà o tanca el WhatsApp.",
                     );
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
                 if let Some((text, to)) = crate::connector_pc::dated_whatsapp(&prompt, last_answer, local_now().date()) {
@@ -65057,11 +53781,7 @@ pub fn send_message_streaming(
                     let reply = whatsapp_card_reply(&app, &prompt, &serde_json::json!({ "to": to, "message": text }))
                         .unwrap_or_else(|| crate::agent_core::say("I couldn't make the WhatsApp message just now.", "No he podido preparar el WhatsApp ahora.", "No he pogut preparar el WhatsApp ara."));
                     log_activity("agent", "whatsapp.draft: the same message with its date".to_string());
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
                 if let Some(found) = crate::connector_pc::send_it_on(&prompt, &recent, last_answer) {
@@ -65079,11 +53799,7 @@ pub fn send_message_streaming(
                         }
                     };
                     log_activity("agent", "whatsapp.draft: a draft from the chat".to_string());
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -65117,11 +53833,7 @@ pub fn send_message_streaming(
                             Ok(done) => done,
                             Err(error) => crate::agent_core::say(&format!("I couldn't do that just now: {error}"), &format!("No he podido hacerlo ahora: {error}"), &format!("No ho he pogut fer ara: {error}")),
                         };
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &reply);
-                        app.emit("chat-done", ()).ok();
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         return;
                     }
                 }
@@ -65164,11 +53876,7 @@ pub fn send_message_streaming(
                         log::info!("[answer] the last answer translated into {language} on its own");
                         let reply = if tail.is_empty() { translated } else { format!("{translated}\n\n{tail}") };
                         if generation_is_current() {
-                            if let Ok(db) = db_arc.lock() {
-                                save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                            }
-                            live_token(app.clone(), chat_generation_id, &reply);
-                            app.emit("chat-done", ()).ok();
+                            end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         }
                         return;
                     }
@@ -65211,11 +53919,7 @@ pub fn send_message_streaming(
                     if let Some((title, page)) = crate::pro_code::site_change_for_chat(ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size, &history_prompt, &site, keep_going) {
                         log_activity("artifact", "a change to the chat's site: made from its form");
                         let reply = format!("<greencube_webpage title=\"{title}\">\n{page}\n</greencube_webpage>");
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &reply);
-                        app.emit("chat-done", ()).ok();
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         return;
                     }
                     if !generation_is_current() || stop_flag.load(Ordering::Relaxed) {
@@ -65231,11 +53935,7 @@ pub fn send_message_streaming(
                     if let Some((title, page)) = crate::tool_pages::page(tool, &prompt, spanish) {
                         log_activity("artifact", "a small tool: the app made it");
                         let reply = format!("<greencube_webpage title=\"{title}\">\n{page}\n</greencube_webpage>");
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &reply);
-                        app.emit("chat-done", ()).ok();
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         return;
                     }
                 }
@@ -65254,11 +53954,7 @@ pub fn send_message_streaming(
                 let keep_going = || !stop_flag.load(Ordering::Relaxed) && generation_is_current();
                 if let Some((title, page)) = crate::pro_code::site_page_for_chat(ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size, &prompt, keep_going) {
                     let reply = format!("<greencube_webpage title=\"{title}\">\n{page}\n</greencube_webpage>");
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
                 if !generation_is_current() || stop_flag.load(Ordering::Relaxed) {
@@ -65310,23 +54006,10 @@ pub fn send_message_streaming(
                 }
                 if let Some(action_response) = execute_notion_search_prompt_action(&prompt, &db_arc)
                 {
-                    if let Some(connect_prompt) = extract_notion_connect_prompt(&action_response) {
-                        app.emit("notion-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "notion-connect-required", extract_notion_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_notion_page_create_prompt_action(
@@ -65335,45 +54018,19 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(connect_prompt) = extract_notion_connect_prompt(&action_response) {
-                        app.emit("notion-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "notion-connect-required", extract_notion_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) =
                     execute_dropbox_file_list_prompt_action(&prompt, &db_arc)
                 {
-                    if let Some(connect_prompt) = extract_dropbox_connect_prompt(&action_response) {
-                        app.emit("dropbox-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "dropbox-connect-required", extract_dropbox_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_dropbox_upload_prompt_action(
@@ -65382,45 +54039,19 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(connect_prompt) = extract_dropbox_connect_prompt(&action_response) {
-                        app.emit("dropbox-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "dropbox-connect-required", extract_dropbox_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) =
                     execute_github_repo_list_prompt_action(&prompt, &db_arc)
                 {
-                    if let Some(connect_prompt) = extract_github_connect_prompt(&action_response) {
-                        app.emit("github-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "github-connect-required", extract_github_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_github_issue_prompt_action(
@@ -65429,35 +54060,16 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(connect_prompt) = extract_github_connect_prompt(&action_response) {
-                        app.emit("github-connect-required", &connect_prompt).ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "github-connect-required", extract_github_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) =
                     execute_slack_channel_list_prompt_action(&prompt, &db_arc)
                 {
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_direct_slack_prompt_action(
@@ -65466,13 +54078,7 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_direct_gmail_prompt_action(
@@ -65485,39 +54091,13 @@ pub fn send_message_streaming(
                     ls.context_size,
                     &app,
                 ) {
-                    if let Some(permission_prompt) =
-                        extract_operator_permission_prompt(&action_response)
-                    {
-                        app.emit("operator-permission-required", &permission_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "operator-permission-required", extract_operator_permission_prompt(&action_response)) {
                         return;
                     }
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_restaurant_outreach_request(
@@ -65530,63 +54110,21 @@ pub fn send_message_streaming(
                     ls.context_size,
                     &app,
                 ) {
-                    if let Some(permission_prompt) =
-                        extract_operator_permission_prompt(&action_response)
-                    {
-                        app.emit("operator-permission-required", &permission_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "operator-permission-required", extract_operator_permission_prompt(&action_response)) {
                         return;
                     }
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_calendar_read_prompt_action(&prompt, &db_arc)
                 {
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 if let Some(action_response) = execute_calendar_create_prompt_action(
@@ -65595,39 +54133,13 @@ pub fn send_message_streaming(
                     &operator_permissions,
                     &app,
                 ) {
-                    if let Some(permission_prompt) =
-                        extract_operator_permission_prompt(&action_response)
-                    {
-                        app.emit("operator-permission-required", &permission_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "operator-permission-required", extract_operator_permission_prompt(&action_response)) {
                         return;
                     }
-                    if let Some(connect_prompt) =
-                        extract_google_workspace_connect_prompt(&action_response)
-                    {
-                        app.emit("google-workspace-connect-required", &connect_prompt)
-                            .ok();
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                    if needs_first(&app, "google-workspace-connect-required", extract_google_workspace_connect_prompt(&action_response)) {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &action_response)
-                            .ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &action_response);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &action_response);
                     return;
                 }
                 // Saved local memory is useful for personal facts, but it must
@@ -65647,32 +54159,11 @@ pub fn send_message_streaming(
                         if !generation_is_current() {
                             return;
                         }
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &memory_answer)
-                                .ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &memory_answer);
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &memory_answer);
                         return;
                     }
                 }
                 if live_search_allowed_for_request(prompt_flavor, &prompt) {
-                    // "I could not find a reliable answer" alone helps no one
-                    // with a general question: a friend met it and nothing
-                    // else (Hector, 2026-10-04). Then the engine answers from
-                    // what it knows, under the notice that says so. Kept as
-                    // the whole reply where a guess is only invention: a named
-                    // book or film no page knows, and live figures.
-                    let honest_abstain_only = |answer: &str| {
-                        is_clean_abstain_answer(answer)
-                            && !asks_about_a_named_work(&prompt)
-                            && !live_lookup_requires_verified_answer(&prompt)
-                    };
                     if let Some(web_answer) = resolve_live_search_answer(
                         &prompt,
                         &history,
@@ -65682,22 +54173,12 @@ pub fn send_message_streaming(
                         &ls.inner.model,
                         &ls.path,
                     )
-                    .filter(|answer| !honest_abstain_only(answer))
+                    .filter(|answer| !only_says_nothing_was_found(&prompt, answer))
                     {
                         if !generation_is_current() {
                             return;
                         }
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &web_answer)
-                                .ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &web_answer);
-                        app.emit("chat-done", ()).ok();
-                        spawn_summary_refresh(
-                            loaded.clone(),
-                            db_arc.clone(),
-                            conv_id_thread.clone(),
-                        );
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &web_answer);
                         return;
                     }
                 }
@@ -65713,28 +54194,15 @@ pub fn send_message_streaming(
                 // Live facts, and a name the engine does not know: no guess.
                 // Asked about a company nobody has heard of, it describes one
                 // (see `NAME_CHECK`).
-                let abstain = if online_lookups_active() && live_lookup_requires_verified_answer(&prompt) {
-                    Some(no_results_message_for_prompt(&prompt))
-                } else if online_lookups_active()
-                    && looks_like_auto_web_lookup_request(&prompt)
-                    && engine_does_not_know_the_name(&ls.inner.backend, &ls.inner.model, &ls.path, &prompt, ls.context_size)
-                {
-                    // "I don't know it well enough to describe it" fits "who/what is X", not "cuando es la
-                    // selectividad 2027" (fresh round-10 set, m21, 21 Nov): there, nothing was found.
-                    Some(if asks_who_someone_is(&prompt) || asks_about_a_named_thing(&prompt) { unknown_name_reply(&prompt) } else { no_results_message_for_prompt(&prompt) })
-                } else {
-                    None
-                };
+                let abstain = (online_lookups_active()
+                    && (live_lookup_requires_verified_answer(&prompt) || looks_like_auto_web_lookup_request(&prompt)))
+                .then(|| reply_instead_of_a_guess(&ls.inner.backend, &ls.inner.model, &ls.path, &prompt, ls.context_size))
+                .flatten();
                 if let Some(abstain) = abstain {
                     if !generation_is_current() {
                         return;
                     }
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &abstain).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &abstain);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &abstain);
                     return;
                 }
                 if looks_like_auto_web_lookup_request(&prompt) {
@@ -65748,12 +54216,7 @@ pub fn send_message_streaming(
                 if let Some(name) = (!names_an_inbox_sender(&prompt)).then(|| offline_unknown_name(&ls.inner.backend, &ls.inner.model, &ls.path, &prompt)).flatten() {
                     log::info!("[honesty] an unknown name with Online off: said so instead of answering");
                     let reply = offline_unknown_name_reply(&prompt, &name);
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -65789,11 +54252,7 @@ pub fn send_message_streaming(
             } else {
                 &obsidian_notes
             };
-            // What the person meant, typing mistakes repaired: what code reads
-            // to decide what to build. "can u grpah y = 2x + 3" was repaired
-            // for the engine, but the graph check read "grpah" and nothing was
-            // drawn (robot, 2026-10-30). What they typed is still what is
-            // shown and saved.
+            // What code reads to decide what to build.
             // The person's own words only: an attached file's text is the engine's to read,
             // not code's to take as the request. A PDF of meeting minutes ("Present:
             // Helen...", "meeting") made "how many meetings did Ben miss?" a slide deck, and
@@ -65805,27 +54264,7 @@ pub fn send_message_streaming(
             } else if isolate_live_lookup {
                 build_isolated_live_web_lookup_prompt(&prompt, &prompt_with_live_context)
             } else if prompt_with_live_context == prompt {
-                // Typing mistakes repaired for the engine only: what they typed
-                // stays on screen and in the chat (see spelling.rs). Counts in
-                // the log, never their words.
-                let repair_started = std::time::Instant::now();
-                let repaired = crate::spelling::repair_with(
-                    ls.inner.backend,
-                    &ls.inner.model,
-                    &ls.path,
-                    &prompt,
-                    crate::spelling::Settings::default(),
-                );
-                if repaired.suspects > 0 {
-                    log::info!(
-                        "Spelling: {} of {} unknown words repaired in {} ms",
-                        repaired.changes.len(),
-                        repaired.suspects,
-                        repair_started.elapsed().as_millis()
-                    );
-                }
-                understood = attachment_free_classification_text(&repaired.text);
-                repaired.text
+                prompt.clone()
             } else {
                 prompt_with_live_context.clone()
             };
@@ -65847,11 +54286,7 @@ pub fn send_message_streaming(
                 };
                 {
                     log_activity("chat", format!("a ready-made drawing's names in {}: the app answered", crate::app_lang::name_of(lang)));
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -65864,11 +54299,7 @@ pub fn send_message_streaming(
                 if let Some(card) = ready_made_for(&template, lang, matches!(lang, crate::app_lang::Lang::Es)) {
                     let reply = format!("<greencube_artifact>{card}</greencube_artifact>");
                     log_activity("chat", "a draw ask naming nothing: the chat's ready-made drawing again");
-                    if let Ok(db) = db_arc.lock() {
-                        save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                    }
-                    live_token(app.clone(), chat_generation_id, &reply);
-                    app.emit("chat-done", ()).ok();
+                    end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                     return;
                 }
             }
@@ -65901,11 +54332,7 @@ pub fn send_message_streaming(
                     }) {
                         let reply = format!("<greencube_artifact>{card}</greencube_artifact>");
                         log_activity("chat", "another drawing, a ready-made one: the app answered");
-                        if let Ok(db) = db_arc.lock() {
-                            save_reply(&db, chat_generation_id, &conv_id_thread, &reply).ok();
-                        }
-                        live_token(app.clone(), chat_generation_id, &reply);
-                        app.emit("chat-done", ()).ok();
+                        end_with_reply(&app, &db_arc, chat_generation_id, &conv_id_thread, &reply);
                         return;
                     }
                 }
@@ -67078,8 +55505,7 @@ pub fn send_message_streaming(
                     log::info!("[card] closed a document card that ran over one round");
                     full_response = closed;
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 }
             }
@@ -67116,8 +55542,7 @@ pub fn send_message_streaming(
                     log::info!("[card] dropped a card nobody asked for (copied from earlier in the chat)");
                     full_response.replace_range(start.., &kept);
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 } else if goes_on_under_items && without_artifact_blocks(&full_response[start..]).split_whitespace().count() < 20 {
                     // The set written again as the whole answer to "ok sigue": the next item instead, from the card (E02, m83 Qwen).
@@ -67130,8 +55555,7 @@ pub fn send_message_streaming(
                         log::info!("[card] a go-on wrote the set again: the next item shown from the card");
                         full_response.replace_range(start.., &item);
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                 }
@@ -67154,8 +55578,7 @@ pub fn send_message_streaming(
                             log::info!("[card] a go-on under a deck wrote the slides out again as text; they went");
                             full_response.replace_range(start.., &kept);
                             if generation_is_current() {
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                         }
                     }
@@ -67175,8 +55598,7 @@ pub fn send_message_streaming(
                         log::info!("[answer] a question about the last answer wrote it out again: the copy went, the answer stayed");
                         full_response.replace_range(start.., &kept);
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                 }
@@ -67189,8 +55611,7 @@ pub fn send_message_streaming(
                     log::info!("[card] a web page written as a code block, shown as a page");
                     full_response.replace_range(start.., &page);
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 }
             }
@@ -67218,8 +55639,7 @@ pub fn send_message_streaming(
                 log::info!("[card] repaired a table card (brackets or rows)");
                 full_response = fixed;
                 if generation_is_current() {
-                    live_restart(app.clone(), chat_generation_id);
-                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                    show_again(&app, chat_generation_id, &full_response);
                 }
             }
             if let Some(clean) = without_placeholder_cards(&full_response) {
@@ -67231,8 +55651,7 @@ pub fn send_message_streaming(
                 full_response.truncate(prefix_len.min(full_response.len()));
                 full_response.push_str(&clean);
                 if generation_is_current() {
-                    live_restart(app.clone(), chat_generation_id);
-                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                    show_again(&app, chat_generation_id, &full_response);
                 }
             }
             let answers_asked = ["answer", "respuesta", "resposta", "solucion", "solucio", "solution"].iter().any(|w| crate::routing::normalize(&understood).contains(w));
@@ -67245,8 +55664,7 @@ pub fn send_message_streaming(
                 log::info!("[card] dropped card text that ran away into a repeated word chain");
                 full_response = clean;
                 if generation_is_current() {
-                    live_restart(app.clone(), chat_generation_id);
-                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                    show_again(&app, chat_generation_id, &full_response);
                 }
             }
             if let Some(cut) = with_leaked_json_close_cut(&full_response) {
@@ -67257,8 +55675,7 @@ pub fn send_message_streaming(
                 log::info!("[card] escaped quotes inside a document's text");
                 full_response = escaped;
                 if generation_is_current() {
-                    live_restart(app.clone(), chat_generation_id);
-                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                    show_again(&app, chat_generation_id, &full_response);
                 }
             }
             // A stopped loop: one copy of what repeated, and say what happened,
@@ -67273,8 +55690,7 @@ pub fn send_message_streaming(
                     };
                     full_response = format!("{kept}{note}");
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 }
             }
@@ -67300,8 +55716,7 @@ pub fn send_message_streaming(
                     }
                     full_response.replace_range(start.., &cut.unwrap_or(card));
                     if generation_is_current() {
-                        live_restart(app.clone(), chat_generation_id);
-                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                        show_again(&app, chat_generation_id, &full_response);
                     }
                 }
             }
@@ -67373,12 +55788,6 @@ pub fn send_message_streaming(
                     has_unclosed_webpage_block(&full_response)
                 );
             }
-            // The engine's own words are real words: the spelling repair stops
-            // checking them before later answers (see spelling.rs).
-            if result.is_ok() {
-                crate::spelling::remember_words_in(&full_response[prefix_len.min(full_response.len())..], &prompt);
-            }
-
             match result {
                 Ok(_) => {
                     // The user has moved on: another message was sent while this
@@ -67426,8 +55835,7 @@ pub fn send_message_streaming(
                             full_response.truncate(prefix_len.min(full_response.len()));
                             full_response.push_str(&format!("{note}\n\n<greencube_artifact>{card}</greencube_artifact>"));
                             if generation_is_current() {
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                         }
                     }
@@ -67631,8 +56039,7 @@ pub fn send_message_streaming(
                                 Some(json) if generation_is_current() => {
                                     log::info!("[card] a named end part of a long document: that paragraph written on its own");
                                     full_response = format!("{kept}<greencube_artifact>{json}</greencube_artifact>");
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                                 _ => full_response = format!("{kept}{}", crate::app_lang::kept_card_note(lang_here)),
                             }
@@ -67697,8 +56104,7 @@ pub fn send_message_streaming(
                                 if !answer.is_empty() && !answer.contains('<') {
                                     log::info!("[card] the question got a short answer of its own");
                                     full_response.push_str(answer);
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                             }
                         }
@@ -67714,8 +56120,7 @@ pub fn send_message_streaming(
                                     updated.content = capped;
                                 }
                                 None if generation_is_current() => {
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                                 None => {}
                             }
@@ -67743,8 +56148,7 @@ pub fn send_message_streaming(
                         // more cards" then showed "Saved to Artifacts" and no
                         // deck (robot, recorded events, 2026-10-18).
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     } else if (!contains_artifact_block(&full_response)
                         || same_card_again(&full_response[prefix_len.min(full_response.len())..]))
@@ -67776,8 +56180,7 @@ pub fn send_message_streaming(
                             let honest = without_change_claims(&full_response[start..]);
                             full_response.replace_range(start.., &honest);
                             if generation_is_current() {
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                             log::info!("The engine changed a card nobody asked about; kept only its answer");
                         }
@@ -67804,8 +56207,7 @@ pub fn send_message_streaming(
                                 // Take back what streamed (the claim among it) and
                                 // show the reply as saved: what is on screen is
                                 // what is true.
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                             log::warn!(
                                 "The model claimed an artifact change and produced none; \
@@ -67930,8 +56332,7 @@ pub fn send_message_streaming(
                                 // Take back what was said before the lookup: the
                                 // reader should be left with the answer, not with
                                 // "I don't know" followed by the answer.
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                         }
                     }
@@ -67973,8 +56374,7 @@ pub fn send_message_streaming(
                             }
                             full_response.truncate(start);
                             full_response.push_str(&crate::image_gen::picture_is_made_in_images_note(&prompt));
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                             log::info!("[answer] the engine said it cannot make pictures: offered Images instead");
                         } else if points_to_another_image_maker(&full_response[start..])
                             && hands_over_a_picture_prompt(&full_response[start..])
@@ -68033,8 +56433,7 @@ pub fn send_message_streaming(
                                     full_response.push_str("\n\n");
                                     full_response.push_str(&rest);
                                 }
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                                 log::info!("[answer] the reply said it changed a file: no file was changed, said so");
                             }
                         }
@@ -68045,10 +56444,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(honest) = without_false_no_access(&prompt, &full_response[answer_start..]) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] a reply claiming no access to the attached file said what the file does not say");
                         }
                     }
@@ -68059,10 +56455,7 @@ pub fn send_message_streaming(
                         let answer_start = prefix_len.min(full_response.len());
                         let before = history_for_prompt.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone());
                         if let Some(kept) = before.and_then(|b| without_apology_for_a_held_answer(&attachment_free_classification_text(&prompt), &b, &full_response[answer_start..])) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] kept a right answer without apologising for it");
                         }
                     }
@@ -68076,10 +56469,7 @@ pub fn send_message_streaming(
                             known_user_name().as_deref(),
                             &understood,
                         ) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] removed a name from the greeting that is not the person's");
                         }
                     }
@@ -68091,10 +56481,7 @@ pub fn send_message_streaming(
                             .chain(history_for_prompt.iter().filter(|m| m.role == "user").map(|m| m.content.as_str()))
                             .collect();
                         if let Some(kept) = numbers_as_typed(&full_response[answer_start..], &typed) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] a number they gave came back as they typed it");
                         }
                     }
@@ -68104,10 +56491,7 @@ pub fn send_message_streaming(
                     if generation_is_current() && history_for_prompt.iter().any(|m| m.role == "assistant") {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(kept) = known_user_name().and_then(|name| without_name_opening(&full_response[answer_start..], &name)) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] removed their name from the opening (not the first reply)");
                         }
                     }
@@ -68118,10 +56502,7 @@ pub fn send_message_streaming(
                         let answer_start = prefix_len.min(full_response.len());
                         let connected = ["calcom", "calendly"].iter().any(|s| booking_slot(s).and_then(|(_, slot)| slot.lock().ok().map(|k| k.is_some())).unwrap_or(false));
                         if let Some(honest) = without_false_no_access_to_bookings(&prompt, &full_response[answer_start..], connected) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] a reply claiming no access to bookings said what the app can do");
                         }
                     }
@@ -68131,10 +56512,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(clean) = without_app_file_names(&full_response[answer_start..]) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&clean);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &clean);
                             log::info!("[answer] removed the app's own file names from the reply");
                         }
                     }
@@ -68156,10 +56534,7 @@ pub fn send_message_streaming(
                                 .map(|t| t.trim().to_string())
                                 .filter(|t| t.split_whitespace().count() >= 3 && reads_as_language(t, language))
                             {
-                                full_response.truncate(answer_start);
-                                full_response.push_str(&put);
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &put);
                                 log::info!("[answer] came back in another language: put into {language}");
                             }
                         }
@@ -68174,10 +56549,7 @@ pub fn send_message_streaming(
                         if let Some(cleaned) =
                             without_model_offline_lines(&prompt, &full_response[answer_start..])
                         {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&cleaned);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &cleaned);
                             log::info!("[answer] removed the model's own offline note");
                             // Nothing left ("can you search it later when i turn it on", E24, m84 Qwen): the app's own note.
                             if full_response[answer_start..].trim().is_empty() {
@@ -68226,10 +56598,7 @@ pub fn send_message_streaming(
                             let at = answer_start.min(full_response.len());
                             // Never down to nothing: "are you better than ChatGPT?" showed only the note (X015, m57-m58).
                             if let Some(kept) = without_no_access_claims(&full_response[at..]).filter(|k| k.split_whitespace().count() >= 4) {
-                                full_response.truncate(at);
-                                full_response.push_str(&kept);
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                rewrite_answer(&app, chat_generation_id, &mut full_response, at, &kept);
                             }
                             let note = offline_switch_note_under(&prompt, &full_response[at..]);
                             let note = if full_response[at..].trim().is_empty() { note.trim_start().to_string() } else { note };
@@ -68245,10 +56614,7 @@ pub fn send_message_streaming(
                         let started = std::time::Instant::now();
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some((held, dropped)) = deck_held_to_given_facts(&ls.inner.backend, &ls.inner.model, &ls.path, &full_response[answer_start..], &understood) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&held);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &held);
                             log::info!("[deck] {dropped} point(s) that said more than the facts given were taken out ({} ms)", started.elapsed().as_millis());
                         } else {
                             log::info!("[deck] every point held to the facts given ({} ms)", started.elapsed().as_millis());
@@ -68305,8 +56671,7 @@ pub fn send_message_streaming(
                                 full_response.truncate(answer_start);
                                 full_response.push_str(&cleaned);
                             }
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                             log::info!("[answer] removed the engine's claim that it cannot go online");
                         }
                     }
@@ -68316,10 +56681,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(kept) = crate::graph::without_lean_opening(&full_response[answer_start..]) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] an opening 'However' with nothing before it went");
                         }
                     }
@@ -68347,10 +56709,7 @@ pub fn send_message_streaming(
                                 "No he vuelto a abrir WhatsApp. Dime el mensaje entero como lo quieres (por ejemplo con la fecha) y abro WhatsApp con él.",
                                 "No he tornat a obrir el WhatsApp. Digue'm el missatge sencer com el vols (per exemple amb la data) i obro el WhatsApp amb ell.",
                             );
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] the engine said WhatsApp was opened: it was not");
                         }
                     }
@@ -68369,10 +56728,7 @@ pub fn send_message_streaming(
                             } else {
                                 kept
                             };
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] the engine copied an attached file into the answer: left out");
                         }
                     }
@@ -68389,10 +56745,7 @@ pub fn send_message_streaming(
                                 "No se ha movido ni borrado nada. Solo muevo archivos con un plan de orden que revisas antes (di «ordena mis descargas»), y nunca los borro: los instaladores viejos van a su propia carpeta para que los borres tú.",
                                 "No s'ha mogut ni esborrat res. Només moc fitxers amb un pla d'ordre que revises abans (digues «endreça les baixades»), i mai els esborro: els instal·ladors vells van a la seva carpeta perquè els esborris tu.",
                             );
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] the engine said it moved or deleted files: nothing was");
                         } else if claims_email_sent(&full_response[answer_start..])
                             && file_blocks(&prompt).iter().any(|(name, _)| !is_card_on_screen_block_name(name))
@@ -68404,10 +56757,7 @@ pub fn send_message_streaming(
                             let typed = prompt.rsplit("</file>").next().unwrap_or(&prompt);
                             let lang = crate::app_lang::of(typed);
                             let note = crate::app_lang::file_unchanged_note(lang, "");
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&note);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &note);
                             log::info!("[answer] the engine said it changed a file read for this turn: the file note");
                         } else if claims_mailbox_or_action_on_prompt(&prompt, &full_response[answer_start..]) {
                             crate::agent_core::set_reply_lang_in_chat(&prompt, history.iter().rev().find(|m| m.role == "user").map(|m| m.content.as_str()).unwrap_or(""));
@@ -68436,10 +56786,7 @@ pub fn send_message_streaming(
                                     "No s'ha enviat ni canviat res. Només envio o canvio el teu correu des d'una targeta que revises abans: demana'm que respongui, reenviï, arxivi o et doni de baixa i t'ensenyo exactament què passarà.",
                                 )
                             };
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] the engine said it sent an email: nothing was sent");
                         }
                     }
@@ -68491,10 +56838,7 @@ pub fn send_message_streaming(
                                     "Sí que puc buscar als teus Documents, Escriptori i Baixades d'aquest PC, i endreçar una carpeta amb un pla que tu confirmes. Digue'm de què va el fitxer o com es diu i el busco.",
                                 )
                             };
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&honest);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
                             log::info!("[answer] the engine said it cannot reach the {what}: the app can");
                         }
                     }
@@ -68506,10 +56850,7 @@ pub fn send_message_streaming(
                         if let Some(kept) = without_text_only_claims(&full_response[answer_start..]) {
                             // "Sin embargo, puedo ofrecerte..." left first once that sentence went (E20, m84 Cube 4B).
                             let kept = without_leading_connective(&kept);
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] the engine called itself text-only: that sentence left out");
                         }
                     }
@@ -68519,10 +56860,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(kept) = without_file_disclaimer(&full_response[answer_start..]) {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
                             log::info!("[answer] the file said nothing about it and the answer went on: that opening left out");
                         }
                     }
@@ -68533,10 +56871,7 @@ pub fn send_message_streaming(
                         if let Some(fixed) = current_operator_web_lookup_date()
                             .and_then(|today| with_age_from_the_clock(&prompt, &full_response[answer_start..], today))
                         {
-                            full_response.truncate(answer_start);
-                            full_response.push_str(&fixed);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &fixed);
                             log::info!("[answer] the age was worked out by the clock");
                         }
                     }
@@ -68558,8 +56893,7 @@ pub fn send_message_streaming(
                                 full_response.truncate(answer_start);
                                 full_response.push_str(&kept);
                             }
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                             log::info!("[answer] removed a day already gone given as the next one");
                         }
                     }
@@ -68568,10 +56902,7 @@ pub fn send_message_streaming(
                     if generation_is_current() {
                         let start = prefix_len.min(full_response.len());
                         if let Some(kept) = without_name_as_opening(&full_response[start..]) {
-                            full_response.truncate(start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &kept);
                         }
                     }
                     // A blank for the person's own name is filled when the app knows it:
@@ -68582,10 +56913,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         if let Some(unsigned) = without_app_signature(&full_response[start..]) {
                             log::info!("[answer] the app's name under a sign-off became the name blank");
-                            full_response.truncate(start);
-                            full_response.push_str(&unsigned);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &unsigned);
                         }
                     }
                     card_check!("if generation_is_current() ");
@@ -68593,10 +56921,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         if let Some(filled) = stated_name(&prompt).or_else(known_user_name).and_then(|name| with_the_persons_name(&full_response[start..], &name)) {
                             log::info!("[answer] filled the person's name into a blank");
-                            full_response.truncate(start);
-                            full_response.push_str(&filled);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &filled);
                         }
                     }
                     // A "Total" row is added up again: arithmetic is the app's, not the engine's.
@@ -68605,10 +56930,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         if let Some(fixed) = crate::table_totals::with_totals_checked(&full_response[start..]) {
                             log::info!("[answer] put right a table total that did not add up");
-                            full_response.truncate(start);
-                            full_response.push_str(&fixed);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &fixed);
                         }
                     }
                     // The picture is on its way through Images, or the note below
@@ -68618,10 +56940,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         if let Some(kept) = crate::graph::without_cant_draw_sentence(&full_response[start..]) {
                             log::info!("[picture] removed a sentence that said it cannot draw");
-                            full_response.truncate(start);
-                            full_response.push_str(&kept);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &kept);
                         }
                     }
                     card_check!("if crate::routing::asks_for_a_drawing(&prompt) && generation_is_curren");
@@ -68643,10 +56962,7 @@ pub fn send_message_streaming(
                         let start = prefix_len.min(full_response.len());
                         let plain = plain_email_text(&full_response[start..]);
                         if plain != full_response[start..] {
-                            full_response.truncate(start);
-                            full_response.push_str(&plain);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &plain);
                         }
                     }
                     card_check!("if writes_email && generation_is_current() ");
@@ -68664,8 +56980,7 @@ pub fn send_message_streaming(
                             if deck_build {
                                 full_response.push_str(&deck_sources_note());
                             }
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // A card and a question in one message: the question gets its
@@ -68687,8 +57002,7 @@ pub fn send_message_streaming(
                                     let card = full_response[start..].trim_start().to_string();
                                     full_response.truncate(start);
                                     full_response.push_str(&format!("{answer}\n\n{card}"));
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                             }
                         }
@@ -68727,8 +57041,7 @@ pub fn send_message_streaming(
                                         log::warn!("Could not save the redrawn drawing as the next version: {error}");
                                     }
                                 }
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                             None => {
                                 log::info!("[{}] the change could not be drawn; the drawing stays as it was", before.kind);
@@ -68805,8 +57118,7 @@ pub fn send_message_streaming(
                             // In the reply itself (Hector, 2026-11-05): a table as a table, a drawing as a card the chat shows in place.
                             let drawn = table_as_markdown(&card).unwrap_or_else(|| format!("<greencube_artifact>{card}</greencube_artifact>"));
                             full_response.push_str(&format!("\n\n{drawn}"));
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some((template card)) = fixed.filter(_ drawing_wanted && genera");
@@ -68890,8 +57202,7 @@ pub fn send_message_streaming(
                                 full_response.push_str(&kept);
                             }
                             full_response.push_str(&card);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // A drawing that helps, asked for or not: a learning question about a school
@@ -69069,8 +57380,7 @@ pub fn send_message_streaming(
                                 // In the reply itself (Hector, 2026-11-05): a table as a table, a drawing as a card the chat shows in place.
                                 let drawn = table_as_markdown(&card).unwrap_or_else(|| format!("<greencube_artifact>{card}</greencube_artifact>"));
                                 full_response.push_str(&format!("\n\n{drawn}"));
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                                 helpful_drew = true;
                             }
                         }
@@ -69105,8 +57415,7 @@ pub fn send_message_streaming(
                             full_response.push_str(&format!("
 
 <greencube_artifact>{card}</greencube_artifact>"));
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                             helpful_drew = true;
                         }
                     }
@@ -69158,8 +57467,7 @@ pub fn send_message_streaming(
                             }
                             log::info!("[{drawn_kind}] drawn: no other drawing fitted");
                             full_response.push_str(&card);
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // A forced document card follows the same grammar.
@@ -69171,32 +57479,28 @@ pub fn send_message_streaming(
                     if let Some(escaped) = with_document_quotes_escaped(&full_response) {
                         full_response = escaped;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(escaped) = with_document_quotes_escaped(&full_response) ");
                     if let Some(fewer) = without_repeated_cards(&full_response) {
                         full_response = fewer;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(fewer) = without_repeated_cards(&full_response) ");
                     if let Some(shuffled) = shuffle_quiz_answers(&full_response) {
                         full_response = shuffled;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(shuffled) = shuffle_quiz_answers(&full_response) ");
                     if let Some(signed) = stated_name(&prompt).or_else(known_user_name).and_then(|name| with_own_name(&full_response, &name)) {
                         full_response = signed;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(signed) = stated_name(&prompt).or_else(known_user_name).an");
@@ -69206,8 +57510,7 @@ pub fn send_message_streaming(
                         full_response.truncate(answer_start);
                         full_response.push_str(&kept);
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // A card still open here (a deck continued past its round, cut mid-slide) is closed first: the
@@ -69217,8 +57520,7 @@ pub fn send_message_streaming(
                         log::info!("[card] closed a card left open before the note");
                         full_response = closed;
                         if generation_is_current() {
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     // "reply yes to marcos" with no email from Marcos: the engine wrote "Yes." (email run on his inbox, m72,
@@ -69241,8 +57543,7 @@ pub fn send_message_streaming(
                             full_response.truncate(prefix_len);
                             full_response.push_str(&line);
                             log::info!("[mail] no email from {who}: said so, no reply written");
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if let Some(who) = prompt");
@@ -69279,8 +57580,7 @@ pub fn send_message_streaming(
                                 full_response.push_str(&format!("\n\n{card}"));
                                 log::info!("[mail] showed the {} email(s) read as cards", read_mails.len().min(12));
                             }
-                            live_restart(app.clone(), chat_generation_id);
-                            live_token(app.clone(), chat_generation_id, full_response.clone());
+                            show_again(&app, chat_generation_id, &full_response);
                         }
                     }
                     card_check!("if !read_mails.is_empty() && generation_is_current() && full_response.");
@@ -69479,8 +57779,7 @@ pub fn send_message_streaming(
                                     log::info!("[card] the loop note left out: the card came out whole");
                                     full_response = full_response.replace(note, "");
                                     if generation_is_current() {
-                                        live_restart(app.clone(), chat_generation_id);
-                                        live_token(app.clone(), chat_generation_id, full_response.clone());
+                                        show_again(&app, chat_generation_id, &full_response);
                                     }
                                 }
                             }
@@ -69493,8 +57792,7 @@ pub fn send_message_streaming(
                                 log::info!("[card] the message also asked to send it: said how");
                                 full_response = format!("{}\n\n{note}", full_response.trim_end());
                                 if generation_is_current() {
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                             }
                         }
@@ -69504,8 +57802,7 @@ pub fn send_message_streaming(
                                 log::info!("[reply] an offer to search left out: Online is on");
                                 full_response = kept;
                                 if generation_is_current() {
-                                    live_restart(app.clone(), chat_generation_id);
-                                    live_token(app.clone(), chat_generation_id, full_response.clone());
+                                    show_again(&app, chat_generation_id, &full_response);
                                 }
                             }
                         }
@@ -69522,8 +57819,7 @@ pub fn send_message_streaming(
                             log::info!("[reply] names put in the reply's language ({reply_lang})");
                             full_response = local;
                             if generation_is_current() {
-                                live_restart(app.clone(), chat_generation_id);
-                                live_token(app.clone(), chat_generation_id, full_response.clone());
+                                show_again(&app, chat_generation_id, &full_response);
                             }
                         }
                         card_check!("if let Some(local) = crate::exonyms::localized(&full_response reply_la");
@@ -69550,7 +57846,6 @@ pub fn send_message_streaming(
                         }
                         app.emit("chat-done", ()).ok();
                     }
-                    spawn_summary_refresh(loaded.clone(), db_arc.clone(), conv_id_thread.clone());
                     spawn_memory_refresh(
                         loaded.clone(),
                         db_arc.clone(),
@@ -70696,7 +58991,7 @@ fn called_in(note: &str) -> Option<String> {
         "or", "but", "because", "so", "the", "a", "an", "cuando", "mañana", "luego", "después", "antes", "por",
         "desde", "siempre", "ahora", "en", "a", "y", "o", "pero", "porque", "si", "de", "el", "la", "un", "una",
     ];
-    let lower = lowercase_keeping_offsets(note);
+    let lower = crate::text_safe::lower(note);
     CUES.iter().find_map(|cue| {
         let at = lower.find(cue)?;
         let rest = note.get(at + cue.len()..)?;
@@ -70869,24 +59164,6 @@ fn with_own_name(text: &str, name: &str) -> Option<String> {
     }
     out.push_str(rest);
     changed.then_some(out)
-}
-
-/// Lower case with every letter keeping its byte length, so a position found
-/// in the result is the same position in the original. Plain `to_lowercase`
-/// turns "İ" into two letters and the Kelvin sign into one byte: a position
-/// found after them, used to cut the original, landed mid-letter and the
-/// reply thread panicked ("İstanbul: who is the mayor?"). Those few letters
-/// are left as they are; everything else is lower-cased as usual.
-pub(crate) fn lowercase_keeping_offsets(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            let mut lower = c.to_lowercase();
-            match (lower.next(), lower.next()) {
-                (Some(l), None) if l.len_utf8() == c.len_utf8() => l,
-                _ => c,
-            }
-        })
-        .collect()
 }
 
 /// A "GreenCube" line right under a sign-off ("Cheers,", "Un saludo,", "Love!") as the name blank in the reply's
@@ -75228,7 +63505,6 @@ summarise my inbox"));
     use super::max_continue_rounds;
     use super::merge_artifact_update;
     use super::needs_model_reload;
-    use super::oauth_pkce_challenge;
     use super::on_demand_gate_text;
     use super::output_is_repetition_looping;
     use super::without_repeated_tail;
@@ -75246,8 +63522,7 @@ summarise my inbox"));
     use super::{
         answer_contains_concrete_fact, answer_covers_prompt_focus,
         answer_explicitly_marks_partial_live_result, answer_has_evidence_support,
-        append_live_search_sources, apply_chat_template_with_summary,
-        apply_rerank_order_to_search_items, auto_web_lookup_char_budget,
+        append_live_search_sources, apply_chat_template_with_summary, auto_web_lookup_char_budget,
         brave_api_failure_reason, build_apple_icloud_status_from_credentials_with_native,
         build_auto_web_lookup_context_with_extra_queries, build_dropbox_status_from_credentials,
         build_dropbox_upload_path, build_github_status_from_credentials, build_gmail_raw_message,
@@ -75262,20 +63537,16 @@ summarise my inbox"));
         clean_obsidian_markdown, collect_heuristic_memory_candidates,
         compound_live_lookup_validation_parts, connected_integration_action_needs_live_lookup,
         current_date_string, current_operator_web_lookup_date, current_operator_web_lookup_year,
-        current_unix_seconds, detect_odds_sport, drop_ungrounded_candidates,
-        email_body_satisfies_instruction,
+        current_unix_seconds, drop_ungrounded_candidates, email_body_satisfies_instruction,
         ensure_operator_permission_from_set, extract_anthropic_message_content,
-        extract_best_price_phrase_from_text, extract_calendar_duration_minutes,
-        extract_calendar_event_summary, extract_calendar_target_date,
-        extract_calendar_time_components, extract_cloud_api_error_message,
-        extract_crypto_price_target, extract_direct_event_outcome_answer,
-        extract_direct_generic_answer_from_texts, extract_direct_memory_answer,
-        extract_direct_price_answer, extract_direct_public_figure_answer_from_texts,
-        extract_direct_structured_api_answer, extract_dropbox_connect_prompt,
-        extract_dropbox_search_query, extract_dropbox_upload_content, extract_dropbox_upload_path,
-        extract_dropbox_upload_title, extract_email_candidates_from_text,
-        extract_email_instruction_topic, extract_email_subject_and_body_from_prompt,
-        extract_event_time_phrase, extract_exchange_rate_target,
+        extract_calendar_duration_minutes, extract_calendar_event_summary,
+        extract_calendar_target_date, extract_calendar_time_components,
+        extract_cloud_api_error_message, extract_crypto_price_target, extract_direct_memory_answer,
+        extract_direct_price_answer, extract_direct_structured_api_answer,
+        extract_dropbox_connect_prompt, extract_dropbox_search_query,
+        extract_dropbox_upload_content, extract_dropbox_upload_path, extract_dropbox_upload_title,
+        extract_email_candidates_from_text, extract_email_instruction_topic,
+        extract_email_subject_and_body_from_prompt, extract_event_time_phrase,
         extract_family_age_candidate_from_message, extract_fixture_date_from_text,
         extract_fixture_opponent_from_text, extract_flight_route_search,
         extract_github_connect_prompt, extract_github_issue_body, extract_github_issue_title,
@@ -75290,46 +63561,42 @@ summarise my inbox"));
         extract_research_topic, extract_restaurant_outreach_location,
         extract_slack_channel_reference, extract_slack_message_body,
         fallback_email_subject_and_body_from_model_or_prompt,
-        fetched_sources_have_sufficient_quality, firecrawl_failure_reason, format_usd_price,
-        generate_google_pkce_verifier, google_places_included_type_for_query,
-        google_token_error_code, independent_fetched_source_count, integration_owner_setting_key,
-        is_clean_abstain_answer, live_lookup_requires_verified_answer,
-        looks_like_auto_web_lookup_request, looks_like_calendar_create_request,
-        looks_like_calendar_read_request, looks_like_compound_live_lookup,
-        looks_like_current_event_outcome_lookup, looks_like_direct_gmail_send_request,
-        looks_like_direct_slack_send_request, looks_like_dropbox_upload_request,
-        looks_like_email_address, looks_like_explicit_local_search_request,
-        looks_like_failed_auto_web_lookup_answer, looks_like_github_issue_create_request,
-        looks_like_low_value_current_events_answer, looks_like_low_value_event_outcome_answer,
-        looks_like_notion_page_create_request, looks_like_price_lookup,
-        looks_like_restaurant_outreach_request, looks_like_webpage_challenge_or_block,
-        no_results_message_for_prompt, normalize_intent_route_from_model_output,
-        normalize_whatsapp_recipient,
+        fetched_sources_have_sufficient_quality, format_usd_price,
+        google_places_included_type_for_query, google_token_error_code,
+        independent_fetched_source_count, integration_owner_setting_key, is_clean_abstain_answer,
+        live_lookup_requires_verified_answer, looks_like_auto_web_lookup_request,
+        looks_like_calendar_create_request, looks_like_calendar_read_request,
+        looks_like_compound_live_lookup, looks_like_current_event_outcome_lookup,
+        looks_like_direct_gmail_send_request, looks_like_direct_slack_send_request,
+        looks_like_dropbox_upload_request, looks_like_email_address,
+        looks_like_explicit_local_search_request, looks_like_failed_auto_web_lookup_answer,
+        looks_like_github_issue_create_request, looks_like_low_value_current_events_answer,
+        looks_like_low_value_event_outcome_answer, looks_like_notion_page_create_request,
+        looks_like_price_lookup, looks_like_restaurant_outreach_request,
+        looks_like_webpage_challenge_or_block, no_results_message_for_prompt,
+        normalize_intent_route_from_model_output, normalize_whatsapp_recipient,
         obsidian_content_hash, obsidian_safe_slug, operator_permission_effectively_allowed,
-        operator_web_answer_query_attempt_limit, parse_brave_api_results, parse_firecrawl_results,
-        parse_memory_candidates, parse_missing_detail_request, pick_next_fixture_candidate,
+        operator_web_answer_query_attempt_limit, parse_brave_api_results, parse_memory_candidates,
+        parse_missing_detail_request, pick_next_fixture_candidate,
         pick_next_upcoming_event_candidate, planned_app_integration_blueprints,
         prompt_flavor_supports_live_search, prompt_primarily_requests_pdf_email,
         prompt_requests_greencube_capabilities_summary, resolve_contextual_web_lookup_prompt,
-        resolve_follow_up_web_lookup_prompt, resolve_refresh_token, run_marginalia_search,
-        run_operator_web_answer_search, run_operator_web_search_query, run_searxng_search,
-        run_yahoo_html_search, sanitize_auto_web_lookup_answer,
+        resolve_follow_up_web_lookup_prompt, resolve_refresh_token, run_operator_web_answer_search,
+        run_operator_web_search_query, run_yahoo_html_search, sanitize_auto_web_lookup_answer,
         sanitize_messages_for_memory_rescan, sanitize_obsidian_folder_path,
         score_contact_candidate_url, score_current_event_outcome_text,
         score_operator_web_search_item_for_prompt,
         select_workspace_calendar_provider_from_statuses,
-        select_workspace_mail_provider_from_statuses, sentence_looks_like_generic_fact_noise,
-        should_force_chat_intent_route, should_isolate_live_web_lookup_context,
-        should_isolate_prior_context, should_skip_low_relevance_search_result,
-        should_use_brave_answers_for_prompt, should_use_cloud_llm_for_prompt, source_trust_score,
-        split_compound_live_lookup_clauses, strip_brave_answer_special_tags,
-        try_ddg_instant_answer, verify_gguf_header, AppleICloudCredentials,
-        AutoWebLookupContextBundle, AutoWebLookupSource, DropboxCredentials,
-        DropboxTextUploadRequest, EmailAttachment, FixtureCandidate, GitHubCredentials,
-        GmailSendRequest, GoogleWorkspaceCredentials, GoogleWorkspaceStatus, MarketQuoteKind,
-        Microsoft365Credentials, Microsoft365Status, NotionCredentials,
-        OperatorBrowserWebSearchItem, OperatorBrowserWebSearchResult, PromptFlavor,
-        SlackCredentials, WorkspaceCalendarProvider, WorkspaceMailProvider,
+        select_workspace_mail_provider_from_statuses, should_force_chat_intent_route,
+        should_isolate_live_web_lookup_context, should_isolate_prior_context,
+        should_skip_low_relevance_search_result, should_use_cloud_llm_for_prompt,
+        source_trust_score, split_compound_live_lookup_clauses, try_ddg_instant_answer,
+        verify_gguf_header, AppleICloudCredentials, AutoWebLookupContextBundle,
+        AutoWebLookupSource, DropboxCredentials, DropboxTextUploadRequest, EmailAttachment,
+        FixtureCandidate, GitHubCredentials, GmailSendRequest, GoogleWorkspaceCredentials,
+        GoogleWorkspaceStatus, MarketQuoteKind, Microsoft365Credentials, Microsoft365Status,
+        NotionCredentials, OperatorBrowserWebSearchItem, OperatorBrowserWebSearchResult,
+        PromptFlavor, SlackCredentials, WorkspaceCalendarProvider, WorkspaceMailProvider,
         MEMORY_RESCAN_MESSAGE_MAX_CHARS, OBSIDIAN_NOTE_CHUNK_CHARS, OPERATOR_BROWSER_AUTOMATION,
         OPERATOR_FILESYSTEM_ACCESS, OPERATOR_GENERAL_DESKTOP, OPERATOR_OUTBOUND_ACTIONS,
     };
@@ -79316,14 +67583,14 @@ what is this".to_string() },
     #[test]
     fn lower_case_keeps_every_position() {
         for text in ["İstanbul: who is the mayor?", "\u{212A}elvin, WHO IS THE PRESIDENT", "ÁÉÍÓÚ Ñandú ¿Quién es?", "Straße ẞ who is"] {
-            let lower = super::lowercase_keeping_offsets(text);
+            let lower = crate::text_safe::lower(text);
             assert_eq!(lower.len(), text.len(), "{text}");
             assert!(text.char_indices().all(|(i, _)| lower.is_char_boundary(i)), "{text}");
         }
-        assert_eq!(super::lowercase_keeping_offsets("ÁRBOL Quién"), "árbol quién");
+        assert_eq!(crate::text_safe::lower("ÁRBOL Quién"), "árbol quién");
         // Where a marker is found, the original can be cut there.
         let text = "İstanbul: who is the mayor?";
-        let at = super::lowercase_keeping_offsets(text).find("who is").unwrap();
+        let at = crate::text_safe::lower(text).find("who is").unwrap();
         assert_eq!(&text[at..], "who is the mayor?");
     }
 
@@ -80139,54 +68406,6 @@ Sources: https://realmadrid.com/example";
     }
 
     #[test]
-    fn parse_firecrawl_results_extracts_structured_entries() {
-        let payload = serde_json::json!({
-            "data": {
-                "web": [
-                    {
-                        "title": "Capital of Peru - Example",
-                        "description": "Lima is the capital of Peru.",
-                        "url": "https://example.com/peru"
-                    }
-                ]
-            }
-        });
-
-        let results = parse_firecrawl_results(&payload, 5);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].title, "Capital of Peru - Example");
-        assert_eq!(results[0].url, "https://example.com/peru");
-        assert_eq!(results[0].snippet, "Lima is the capital of Peru.");
-    }
-
-    #[test]
-    fn apply_rerank_order_to_search_items_uses_semantic_order() {
-        let items = vec![
-            OperatorBrowserWebSearchItem {
-                title: "Dictionary".to_string(),
-                url: "https://example.com/dictionary".to_string(),
-                snippet: "empty meaning".to_string(),
-            },
-            OperatorBrowserWebSearchItem {
-                title: "Microsoft leadership".to_string(),
-                url: "https://example.com/microsoft".to_string(),
-                snippet: "Satya Nadella is the CEO of Microsoft.".to_string(),
-            },
-            OperatorBrowserWebSearchItem {
-                title: "Company history".to_string(),
-                url: "https://example.com/history".to_string(),
-                snippet: "Microsoft company history".to_string(),
-            },
-        ];
-
-        let reranked =
-            apply_rerank_order_to_search_items(&items, &[(1, 0.98), (2, 0.42), (0, 0.01)]);
-        assert_eq!(reranked[0].title, "Microsoft leadership");
-        assert_eq!(reranked[1].title, "Company history");
-        assert_eq!(reranked[2].title, "Dictionary");
-    }
-
-    #[test]
     fn answer_contains_concrete_fact_requires_specific_upcoming_event_answer() {
         assert!(answer_contains_concrete_fact(
             "when is the next starship launch",
@@ -80227,13 +68446,6 @@ Sources: https://realmadrid.com/example";
         assert!(answer_covers_prompt_focus(
             "what do you know about ExampleOffice in Alicante?",
             "ExampleOffice is based in Alicante and works on intellectual property services."
-        ));
-    }
-
-    #[test]
-    fn generic_navigation_sentences_are_not_about_summaries() {
-        assert!(sentence_looks_like_generic_fact_noise(
-            "the help centre is your single entry point for all information on how to use the exampleoffice website."
         ));
     }
 
@@ -80639,6 +68851,29 @@ Sources: https://realmadrid.com/example";
         assert!(!live_lookup_requires_verified_answer(
             "what is photosynthesis"
         ));
+    }
+
+    /// Without the router (tests never load it) the word lists name the kind.
+    #[test]
+    fn what_goes_stale_is_not_answered_from_memory() {
+        use super::{goes_stale, only_says_nothing_was_found, reply_gave_up_on_a_lookup, RequestOnlineAccessGuard};
+        use crate::app_lang::{is_not_guessed, not_guessed, Lang, Stale};
+        let _online = RequestOnlineAccessGuard::set(true);
+        assert_eq!(goes_stale("who is the prime minister of Norway"), Some(Stale::Officeholder));
+        assert!(live_lookup_requires_verified_answer("who is the prime minister of Norway"));
+        // History, and what does not change, may come from what the engine knows.
+        assert_eq!(goes_stale("who was the prime minister of Norway in 1987"), None);
+        assert_eq!(goes_stale("what is photosynthesis"), None);
+        // The bare "nothing found" gives way to the reply that says what to do.
+        assert!(only_says_nothing_was_found("who is the prime minister of Norway", "I could not find a reliable answer from live search."));
+        assert!(is_not_guessed(&no_results_message_for_prompt("who is the prime minister of Norway")));
+        for lang in [Lang::En, Lang::Es, Lang::Ca, Lang::Fr, Lang::Pt, Lang::It, Lang::De, Lang::Nl] {
+            for what in [Stale::Officeholder, Stale::News] {
+                let reply = not_guessed(lang, what);
+                assert!(is_clean_abstain_answer(&reply), "{reply}");
+                assert!(reply_gave_up_on_a_lookup(&crate::text_safe::lower(&reply)), "{reply}");
+            }
+        }
     }
 
     #[test]
@@ -81058,26 +69293,6 @@ summarize the salt orchard by kazuo ishiguro for my english class"));
     }
 
     #[test]
-    fn extract_direct_event_outcome_answer_detects_scrubbed_launch() {
-        let evidence = "\
-[Live web lookup]
-Fetched source previews:
-1. SpaceX scrubs first launch attempt of its Starship Version 3 rocket – Spaceflight Now — https://spaceflightnow.com/example
-SpaceX scrubs first launch attempt of its Starship Version 3 rocket.
-2. SpaceX Starship Flight 12 live launch updates: 1st Starship V3 launch scrubbed at last minute | Space — https://space.com/example
-1st Starship V3 launch scrubbed at last minute.";
-
-        assert_eq!(
-            extract_direct_event_outcome_answer(
-                "what was the output of todays starship launch?",
-                evidence
-            )
-            .as_deref(),
-            Some("Today's launch was scrubbed at the last minute.")
-        );
-    }
-
-    #[test]
     fn build_upcoming_event_candidate_from_text_detects_future_date() {
         let candidate = build_upcoming_event_candidate_from_text(
             "SpaceX says the next Starship launch is targeted for June 3 2026.",
@@ -81402,30 +69617,6 @@ SpaceX scrubs first launch attempt of its Starship Version 3 rocket.
         // A single (canonical) footer is left untouched.
         let single = "Body.\n\n---\n\n*⚠️ AI-generated — double-check anything you'll rely on.*";
         assert_eq!(strip_model_control_tokens(single), single);
-    }
-
-    #[test]
-    fn parses_lemon_squeezy_activation_responses_and_masks_key() {
-        use super::{mask_license_key, LsActivateResponse};
-        // Success shape (abridged from the Lemon Squeezy License API): we read
-        // `activated` + `instance.id`; field names must match their API exactly.
-        let ok: LsActivateResponse = serde_json::from_str(
-            r#"{"activated":true,"error":null,"instance":{"id":"inst_123","name":"GreenCube · PC"},"license_key":{"status":"active"}}"#,
-        )
-        .unwrap();
-        assert!(ok.activated);
-        assert_eq!(ok.instance.unwrap().id, "inst_123");
-        // Failure shape carries a human message in `error` and no instance.
-        let bad: LsActivateResponse = serde_json::from_str(
-            r#"{"activated":false,"error":"license_key has reached its activation limit","instance":null,"license_key":{"status":"active"}}"#,
-        )
-        .unwrap();
-        assert!(!bad.activated);
-        assert!(bad.error.unwrap().contains("activation limit"));
-        assert!(bad.instance.is_none());
-        // Key masking shows only the last 4 chars; short keys don't panic.
-        assert_eq!(mask_license_key("ABCD-EFGH-IJKL-MN12"), "••••MN12");
-        assert_eq!(mask_license_key("xy"), "••••xy");
     }
 
     #[test]
@@ -81991,7 +70182,7 @@ SpaceX scrubs first launch attempt of its Starship Version 3 rocket.
     #[test]
     fn the_pkce_challenge_hides_the_verifier() {
         let verifier = "gc-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
-        let challenge = oauth_pkce_challenge(verifier);
+        let challenge = crate::oauth::pkce_challenge(verifier);
 
         assert_ne!(challenge, verifier);
         assert!(!challenge.contains(verifier));
@@ -82000,15 +70191,15 @@ SpaceX scrubs first launch attempt of its Starship Version 3 rocket.
         assert_eq!(challenge.len(), 43);
         assert!(!challenge.contains('+') && !challenge.contains('/') && !challenge.contains('='));
         // Same verifier, same challenge — the provider recomputes it later.
-        assert_eq!(challenge, oauth_pkce_challenge(verifier));
-        assert_ne!(challenge, oauth_pkce_challenge("ms-a-different-verifier"));
+        assert_eq!(challenge, crate::oauth::pkce_challenge(verifier));
+        assert_ne!(challenge, crate::oauth::pkce_challenge("ms-a-different-verifier"));
     }
 
     /// The known-answer pair from RFC 7636, appendix B.
     #[test]
     fn the_pkce_challenge_matches_the_rfc_example() {
         assert_eq!(
-            oauth_pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            crate::oauth::pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
     }
@@ -83052,53 +71243,12 @@ summarise this");
     }
 
     #[test]
-    fn brave_answers_is_used_only_for_simple_factual_questions() {
-        assert!(should_use_brave_answers_for_prompt(
-            "who invented the telephone"
-        ));
-        assert!(should_use_brave_answers_for_prompt("who is the pope now"));
-        assert!(!should_use_brave_answers_for_prompt(
-            "who is the pope now, and also tell me the last 10 popes"
-        ));
-        assert!(!should_use_brave_answers_for_prompt(
-            "what will be the next Bad Bunny show in Spain and where"
-        ));
-        assert!(!should_use_brave_answers_for_prompt(
-            "latest news about OpenAI"
-        ));
-        assert!(!should_use_brave_answers_for_prompt(
-            "best restaurants in Madrid"
-        ));
-        assert!(!should_use_brave_answers_for_prompt(
-            "what is bitcoin current price"
-        ));
-    }
-
-    #[test]
-    fn brave_answers_special_tags_are_removed() {
-        let answer = strip_brave_answer_special_tags(
-            "Paris is the capital of France. <citation>{\"url\":\"https://example.com\"}</citation><usage>{}</usage>",
-        );
-        assert_eq!(answer, "Paris is the capital of France.");
-    }
-
-    #[test]
     fn brave_quota_errors_are_provider_unavailable_not_crashes() {
         let reason = brave_api_failure_reason(
             reqwest::StatusCode::TOO_MANY_REQUESTS,
             "{\"error\":\"quota exceeded\"}",
         );
         assert!(reason.contains("Brave API unavailable"));
-        assert!(reason.contains("quota"));
-    }
-
-    #[test]
-    fn firecrawl_quota_errors_are_provider_unavailable_not_crashes() {
-        let reason = firecrawl_failure_reason(
-            reqwest::StatusCode::TOO_MANY_REQUESTS,
-            "{\"error\":\"rate limit exceeded\"}",
-        );
-        assert!(reason.contains("Firecrawl unavailable"));
         assert!(reason.contains("quota"));
     }
 
@@ -83127,45 +71277,6 @@ summarise this");
         assert!(looks_like_direct_gmail_send_request(prompt));
         assert!(connected_integration_action_needs_live_lookup(prompt));
         assert!(looks_like_auto_web_lookup_request(prompt));
-    }
-
-    #[test]
-    fn extract_best_price_phrase_from_text_detects_usd_quote() {
-        let detected = extract_best_price_phrase_from_text(
-            "Bitcoin is trading at $109,432 right now after the latest move.",
-        );
-
-        assert_eq!(
-            detected.as_ref().map(|(price, _)| price.as_str()),
-            Some("$109,432")
-        );
-    }
-
-    #[test]
-    fn extract_best_price_phrase_from_text_detects_currency_prefixed_ounce_quote() {
-        let detected = extract_best_price_phrase_from_text(
-            "Spot Silver Price: USD 75.09 / Ounce May 21st, 2026 at 01:49 NY Time",
-        );
-
-        assert_eq!(
-            detected.as_ref().map(|(price, _)| price.as_str()),
-            Some("$75.09")
-        );
-    }
-
-    #[test]
-    fn extract_best_price_phrase_ignores_market_cap_magnitude() {
-        // The ~$1.2T figure is bitcoin's market cap, not its price. The parser
-        // must pick the per-unit quote even though both numbers sit next to
-        // "bitcoin"/"price" context.
-        let detected = extract_best_price_phrase_from_text(
-            "Bitcoin price is $59,310 right now. Bitcoin market cap $1,216,258,502,257.",
-        );
-
-        assert_eq!(
-            detected.as_ref().map(|(price, _)| price.as_str()),
-            Some("$59,310")
-        );
     }
 
     #[test]
@@ -83398,36 +71509,13 @@ summarise this");
             ))
         );
         assert_eq!(
-            extract_market_quote_target("what is the current sivers price"),
+            extract_market_quote_target("what is the current silver price"),
             Some((
                 "SI=F".to_string(),
                 "Silver".to_string(),
                 MarketQuoteKind::Commodity
             ))
         );
-    }
-
-    #[test]
-    fn extract_exchange_rate_target_detects_pair_and_amount() {
-        assert_eq!(
-            extract_exchange_rate_target("what is the exchange rate from usd to eur"),
-            Some(("USD".to_string(), "EUR".to_string(), 1.0))
-        );
-        assert_eq!(
-            extract_exchange_rate_target("convert 100 usd to jpy"),
-            Some(("USD".to_string(), "JPY".to_string(), 100.0))
-        );
-        // In Spanish, with accents, and the longest name first (2026-10-11).
-        let pair = |q: &str| extract_exchange_rate_target(q).map(|(from, to, amount)| (from, to, amount));
-        assert_eq!(pair("¿A cuánto está el dólar en euros?"), Some(("USD".into(), "EUR".into(), 1.0)));
-        assert_eq!(pair("cuánto vale un dólar en euros"), Some(("USD".into(), "EUR".into(), 1.0)));
-        assert_eq!(pair("convierte 50 libras esterlinas a euros"), Some(("GBP".into(), "EUR".into(), 50.0)));
-        assert_eq!(pair("tipo de cambio euro peso mexicano"), Some(("EUR".into(), "MXN".into(), 1.0)));
-        assert_eq!(pair("canadian dollar to euro"), Some(("CAD".into(), "EUR".into(), 1.0)));
-        assert_eq!(pair("100 australian dollars in us dollars"), Some(("AUD".into(), "USD".into(), 100.0)));
-        assert_eq!(pair("EUR/GBP"), Some(("EUR".into(), "GBP".into(), 1.0)));
-        assert_eq!(pair("cuánto cuesta un café en Madrid"), None);
-        assert_eq!(pair("price of bitcoin in dollars"), None);
     }
 
     #[test]
@@ -83561,7 +71649,7 @@ summarise this");
         let bundle = AutoWebLookupContextBundle {
             context: String::new(),
             search_result: OperatorBrowserWebSearchResult {
-                query: "what is the current sivers price".to_string(),
+                query: "what is the current silver price".to_string(),
                 search_url: "https://example.com/search".to_string(),
                 final_url: "https://example.com/search".to_string(),
                 result_count: 1,
@@ -83582,21 +71670,34 @@ summarise this");
         };
 
         assert_eq!(
-            extract_direct_price_answer("what is the current sivers price", &bundle).as_deref(),
+            extract_direct_price_answer("what is the current silver price", &bundle).as_deref(),
             Some("Silver is trading at about $75.09 right now.")
         );
     }
 
     #[test]
-    fn build_operator_web_answer_query_candidates_adds_corrected_price_query() {
+    fn build_operator_web_answer_query_candidates_adds_price_query() {
         let queries =
-            build_operator_web_answer_query_candidates("what is the current sivers price");
+            build_operator_web_answer_query_candidates("what is the current silver price");
         assert!(queries
             .iter()
             .any(|query| query.eq_ignore_ascii_case("silver price")));
         assert!(queries
             .iter()
             .any(|query| query == "what is the current silver price"));
+    }
+
+    /// Words are searched as typed: a near word was once put in their place ("prime" read as "price").
+    #[test]
+    fn a_search_keeps_the_words_as_typed() {
+        for (asked, typed, never) in [
+            ("is 91 a prime number", "prime", "price"),
+            ("quien es el presidente de Peru", "presidente", "president de"),
+        ] {
+            let queries = build_operator_web_answer_query_candidates(asked);
+            assert!(queries.iter().any(|query| query.contains(typed)), "{queries:?}");
+            assert!(!queries.iter().any(|query| query.contains(never)), "{queries:?}");
+        }
     }
 
     #[test]
@@ -83675,61 +71776,6 @@ summarise this");
     }
 
     #[test]
-    fn extract_direct_generic_answer_formats_capital_response() {
-        let answer = extract_direct_generic_answer_from_texts(
-            "what is the capital of Peru",
-            vec![
-                "What Is The Capital Of Peru? - WorldAtlas. Lima serves as the capital city of Peru."
-                    .to_string(),
-            ],
-        );
-
-        assert_eq!(answer.as_deref(), Some("The capital of Peru is Lima."));
-    }
-
-    #[test]
-    fn extract_direct_generic_answer_ignores_updated_metadata_in_capital_snippets() {
-        let answer = extract_direct_generic_answer_from_texts(
-            "what is the capital of Peru",
-            vec![
-                "What Is The Capital Of Peru? Updated on: 15 October 2025. Capital of Peru is Updated on: 15 October 2025 Lima."
-                    .to_string(),
-            ],
-        );
-
-        assert_eq!(answer.as_deref(), Some("The capital of Peru is Lima."));
-    }
-
-    #[test]
-    fn extract_direct_generic_answer_formats_authorship_response() {
-        let answer = extract_direct_generic_answer_from_texts(
-            "who wrote Dune",
-            vec!["Dune is a 1965 epic science fiction novel by Frank Herbert.".to_string()],
-        );
-
-        assert_eq!(
-            answer.as_deref(),
-            Some("Dune was written by Frank Herbert.")
-        );
-    }
-
-    #[test]
-    fn extract_direct_generic_answer_handles_about_prompt() {
-        let answer = extract_direct_generic_answer_from_texts(
-            "tell me about the Eiffel Tower",
-            vec![
-                "The Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris, France."
-                    .to_string(),
-            ],
-        );
-
-        assert_eq!(
-            answer.as_deref(),
-            Some("The Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris, France.")
-        );
-    }
-
-    #[test]
     fn source_trust_score_prefers_generic_reference_source_over_dictionary() {
         let trusted = source_trust_score(
             "https://www.britannica.com/place/Peru",
@@ -83773,61 +71819,6 @@ summarise this");
             &item,
             "definition of empty"
         ));
-    }
-
-    #[test]
-    fn extract_direct_generic_answer_can_use_prominent_author_name() {
-        let answer = extract_direct_generic_answer_from_texts(
-            "who wrote Dune",
-            vec!["Dune books in order. How many Frank Herbert novels are there?".to_string()],
-        );
-
-        assert_eq!(
-            answer.as_deref(),
-            Some("Dune was written by Frank Herbert.")
-        );
-    }
-
-    #[test]
-    fn extract_direct_public_figure_answer_formats_president_response() {
-        let answer = extract_direct_public_figure_answer_from_texts(
-            "who is the president of Argentina today",
-            vec!["Javier Milei is the president of Argentina.".to_string()],
-        );
-
-        assert_eq!(
-            answer.as_deref(),
-            Some("The current president of Argentina is Javier Milei.")
-        );
-    }
-
-    #[test]
-    fn extract_direct_public_figure_answer_handles_subject_possessive_pattern() {
-        let answer = extract_direct_public_figure_answer_from_texts(
-            "who is the current ceo of Microsoft",
-            vec!["Microsoft's CEO is Satya Nadella.".to_string()],
-        );
-
-        assert_eq!(
-            answer.as_deref(),
-            Some("The current CEO of Microsoft is Satya Nadella.")
-        );
-    }
-
-    #[test]
-    fn extract_direct_public_figure_answer_prefers_reference_title_over_wikidata_metadata() {
-        let answer = extract_direct_public_figure_answer_from_texts(
-            "who is the current ceo of Microsoft",
-            vec![
-                "Satya Nadella - Wikidata. From Wikidata Indian-American business executive. Current CEO of Microsoft."
-                    .to_string(),
-            ],
-        );
-
-        assert_eq!(
-            answer.as_deref(),
-            Some("The current CEO of Microsoft is Satya Nadella.")
-        );
     }
 
     #[test]
@@ -84057,17 +72048,17 @@ summarise this");
             ..GoogleWorkspaceCredentials::default()
         };
         let github = GitHubCredentials {
-            client_id: super::configured_github_client_id(),
-            client_secret: super::configured_github_client_secret(),
+            client_id: crate::connections::packaged("GITHUB_CLIENT_ID"),
+            client_secret: crate::connections::packaged("GITHUB_CLIENT_SECRET"),
             ..GitHubCredentials::default()
         };
         let notion = NotionCredentials {
-            client_id: super::configured_notion_client_id(),
-            client_secret: super::configured_notion_client_secret(),
+            client_id: crate::connections::packaged("NOTION_CLIENT_ID"),
+            client_secret: crate::connections::packaged("NOTION_CLIENT_SECRET"),
             ..NotionCredentials::default()
         };
         let slack = SlackCredentials {
-            bot_token: super::configured_slack_bot_token(),
+            bot_token: crate::connections::packaged("SLACK_BOT_TOKEN"),
             ..SlackCredentials::default()
         };
 
@@ -84692,14 +72683,7 @@ summarise this");
     }
 
     #[test]
-    fn detect_odds_sport_maps_common_queries() {
-        assert_eq!(detect_odds_sport("nba odds tonight"), "basketball_nba");
-        assert_eq!(detect_odds_sport("premier league odds"), "soccer_epl");
-        assert_eq!(detect_odds_sport("ufc odds"), "mma_mixed_martial_arts");
-    }
-
-    #[test]
-    fn search_result_scoring_prefers_corrected_silver_result_over_ticker_noise() {
+    fn search_result_scoring_prefers_silver_result_over_ticker_noise() {
         let silver = OperatorBrowserWebSearchItem {
             title: "Live Silver Price".to_string(),
             url: "https://silverprice.org/live-silver-price.html".to_string(),
@@ -84712,10 +72696,10 @@ summarise this");
         };
 
         assert!(
-            score_operator_web_search_item_for_prompt(&silver, "what is the current sivers price")
+            score_operator_web_search_item_for_prompt(&silver, "what is the current silver price")
                 > score_operator_web_search_item_for_prompt(
                     &ticker_noise,
-                    "what is the current sivers price"
+                    "what is the current silver price"
                 )
         );
     }
@@ -84871,23 +72855,6 @@ summarise this");
             .results
             .iter()
             .all(|result| !result.url.contains("r.search.yahoo.com")));
-    }
-
-    /// Run with: cargo test --lib net_searxng_search -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn net_searxng_search() {
-        let results = run_searxng_search("Real Madrid basketball squad", 5);
-        println!("SearXNG returned {} result(s)", results.len());
-        for r in &results {
-            println!("  title:   {}", r.title);
-            println!("  url:     {}", r.url);
-            println!("  snippet: {}", &r.snippet[..r.snippet.len().min(120)]);
-            println!();
-        }
-        if results.is_empty() {
-            println!("Public SearXNG instances are currently rate-limiting this network; direct Bing/DDG/Wikipedia fallbacks cover this path.");
-        }
     }
 
     /// Run with: cargo test --lib net_operator_search_fallback_chain -- --ignored --nocapture
@@ -85138,82 +73105,6 @@ summarise this");
             market.note
         );
         println!("market: {}", market.results[0].snippet);
-    }
-
-    /// Run with: cargo test --lib net_marginalia_search -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn net_marginalia_search() {
-        let results = run_marginalia_search("Real Madrid basketball", 5);
-        println!("Marginalia returned {} result(s)", results.len());
-        for r in &results {
-            println!("  title:   {}", r.title);
-            println!("  url:     {}", r.url);
-            println!("  snippet: {}", &r.snippet[..r.snippet.len().min(120)]);
-            println!();
-        }
-        // Marginalia has a smaller index; warn but don't fail if 0 results
-        println!(
-            "(0 results is acceptable for sports queries; Marginalia focuses on text-heavy sites)"
-        );
-    }
-
-    /// Run with: cargo test --lib net_searxng_diagnose -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn net_searxng_diagnose() {
-        let client = crate::browser::make_http_client(6).expect("client");
-        for instance in super::SEARXNG_INSTANCES {
-            let mut url = reqwest::Url::parse(instance).unwrap();
-            url.set_path("/search");
-            // Test JSON format
-            url.set_query(Some("q=test&format=json&categories=general"));
-            print!("{instance} [JSON] → ");
-            match client
-                .get(url.as_str())
-                .header(
-                    reqwest::header::USER_AGENT,
-                    crate::browser::USER_AGENT_BROWSER,
-                )
-                .header(reqwest::header::ACCEPT, "application/json")
-                .send()
-            {
-                Ok(r) => {
-                    let status = r.status();
-                    let body = r.text().unwrap_or_default();
-                    println!(
-                        "HTTP {status}, body[..80]: {:?}",
-                        &body[..body.len().min(80)]
-                    );
-                }
-                Err(e) => println!("ERR: {e}"),
-            }
-            // Test HTML format
-            url.set_query(Some("q=test&categories=general"));
-            print!("{instance} [HTML] → ");
-            match client
-                .get(url.as_str())
-                .header(
-                    reqwest::header::USER_AGENT,
-                    crate::browser::USER_AGENT_BROWSER,
-                )
-                .header(reqwest::header::ACCEPT, "text/html")
-                .send()
-            {
-                Ok(r) => {
-                    let status = r.status();
-                    let body = r.text().unwrap_or_default();
-                    // Check if we got actual results HTML
-                    let has_results =
-                        body.contains("result-default") || body.contains("class=\"result");
-                    println!(
-                        "HTTP {status}, has_results={has_results}, body[..80]: {:?}",
-                        &body[..body.len().min(80)]
-                    );
-                }
-                Err(e) => println!("ERR: {e}"),
-            }
-        }
     }
 
     #[test]
@@ -85609,7 +73500,7 @@ summarise this");
 
     #[test]
     fn google_pkce_verifier_has_desktop_safe_length() {
-        let verifier = generate_google_pkce_verifier();
+        let verifier = crate::oauth::random_verifier("gc");
         assert!(verifier.len() >= 43);
         assert!(verifier.len() <= 128);
     }
@@ -85967,11 +73858,6 @@ mod backup_source_tests {
     }
 }
 
-
-/// The message the engine reads after spelling repair. For probes.
-pub fn repaired_spelling_for_bench(backend: &LlamaBackend, model: &LlamaModel, model_path: &str, text: &str) -> String {
-    crate::spelling::repair(backend, model, model_path, text)
-}
 
 #[cfg(test)]
 mod knows_what_it_can_do {

@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use quick_xml::events::Event;
-use reqwest::blocking::{Client, Response};
+use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::Method;
 
 const MAX_REDIRECTS: u8 = 5;
@@ -73,32 +73,30 @@ pub fn dav_request(
     depth: &str,
     body: &str,
 ) -> Result<Response, String> {
-    let mut current_url = validate_icloud_url(url)?.to_string();
-    for _ in 0..MAX_REDIRECTS {
-        let response = client
-            .request(method.clone(), &current_url)
+    follow_redirects(url, |url| {
+        client
+            .request(method.clone(), url)
             .basic_auth(apple_id, Some(app_password))
             .header("Depth", depth)
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                "application/xml; charset=utf-8",
-            )
+            .header(reqwest::header::CONTENT_TYPE, "application/xml; charset=utf-8")
             .body(body.to_string())
-            .send()
-            .map_err(|e| format!("Could not reach iCloud: {e}"))?;
+    })
+}
 
-        if response.status().is_redirection() {
-            let Some(location) = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-            else {
-                return Err("iCloud redirected without saying where to.".to_string());
-            };
-            current_url = resolve_href(&current_url, location)?;
-            continue;
+fn follow_redirects(url: &str, request: impl Fn(&str) -> RequestBuilder) -> Result<Response, String> {
+    let mut current_url = validate_icloud_url(url)?.to_string();
+    for _ in 0..MAX_REDIRECTS {
+        let response =
+            request(&current_url).send().map_err(|e| format!("Could not reach iCloud: {e}"))?;
+        if !response.status().is_redirection() {
+            return Ok(response);
         }
-        return Ok(response);
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or("iCloud redirected without saying where to.")?;
+        current_url = resolve_href(&current_url, location)?;
     }
     Err("Too many redirects while reaching iCloud.".to_string())
 }
@@ -116,31 +114,14 @@ pub fn dav_put(
     content_type: &str,
     body: &str,
 ) -> Result<Response, String> {
-    let mut current_url = validate_icloud_url(url)?.to_string();
-    for _ in 0..MAX_REDIRECTS {
-        let response = client
-            .request(Method::PUT, &current_url)
+    follow_redirects(url, |url| {
+        client
+            .request(Method::PUT, url)
             .basic_auth(apple_id, Some(app_password))
             .header(reqwest::header::CONTENT_TYPE, content_type)
             .header(reqwest::header::IF_NONE_MATCH, "*")
             .body(body.to_string())
-            .send()
-            .map_err(|e| format!("Could not reach iCloud: {e}"))?;
-
-        if response.status().is_redirection() {
-            let Some(location) = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-            else {
-                return Err("iCloud redirected without saying where to.".to_string());
-            };
-            current_url = resolve_href(&current_url, location)?;
-            continue;
-        }
-        return Ok(response);
-    }
-    Err("Too many redirects while reaching iCloud.".to_string())
+    })
 }
 
 pub fn friendly_status_error(status: reqwest::StatusCode) -> Option<String> {
@@ -371,25 +352,115 @@ pub fn discover_principal_url(
     apple_id: &str,
     app_password: &str,
 ) -> Result<String, String> {
-    let response = dav_request(
-        client,
-        Method::from_bytes(b"PROPFIND").unwrap(),
-        root,
-        apple_id,
-        app_password,
-        "0",
-        PRINCIPAL_PROPFIND_BODY,
-    )?;
+    let (base, body) = propfind(client, root, apple_id, app_password, "0", PRINCIPAL_PROPFIND_BODY)?;
+    let href = extract_property_href(&body, b"current-user-principal")
+        .ok_or_else(|| "Could not find your iCloud account's principal.".to_string())?;
+    resolve_href(&base, &href)
+}
+
+/// The address that answered and its reply.
+fn propfind(
+    client: &Client,
+    url: &str,
+    apple_id: &str,
+    app_password: &str,
+    depth: &str,
+    body: &str,
+) -> Result<(String, String), String> {
+    let method = Method::from_bytes(b"PROPFIND").unwrap();
+    let response = dav_request(client, method, url, apple_id, app_password, depth, body)?;
     if let Some(message) = friendly_status_error(response.status()) {
         return Err(message);
     }
     let base = response.url().to_string();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read iCloud's response: {e}"))?;
-    let href = extract_property_href(&body, b"current-user-principal")
-        .ok_or_else(|| "Could not find your iCloud account's principal.".to_string())?;
-    resolve_href(&base, &href)
+    let reply = response.text().map_err(|e| format!("Failed to read iCloud's response: {e}"))?;
+    Ok((base, reply))
+}
+
+/// Where an account keeps its calendars or its address books, and how to ask for them.
+pub struct Home {
+    pub root: &'static str,
+    pub home_query: &'static str,
+    pub home_tag: &'static [u8],
+    pub list_query: &'static str,
+    pub resourcetype: &'static [u8],
+    pub no_home: &'static str,
+    pub no_collections: &'static str,
+}
+
+/// The account's calendars or address books, and the address each `href` resolves against.
+pub fn discover_collections(
+    home: &Home,
+    apple_id: &str,
+    app_password: &str,
+) -> Result<(Client, String, Vec<DiscoveredCollection>), String> {
+    let client = dav_client()?;
+    let principal_url = discover_principal_url(&client, home.root, apple_id, app_password)?;
+    let (base, reply) = propfind(&client, &principal_url, apple_id, app_password, "0", home.home_query)?;
+    let home_href = extract_property_href(&reply, home.home_tag).ok_or(home.no_home)?;
+    let home_url = resolve_href(&base, &home_href)?;
+    let (base, reply) = propfind(&client, &home_url, apple_id, app_password, "1", home.list_query)?;
+    let collections = extract_collections(&reply, home.resourcetype);
+    if collections.is_empty() {
+        return Err(home.no_collections.to_string());
+    }
+    Ok((client, base, collections))
+}
+
+/// What one collection answers to a REPORT, a block per item. Nothing when it doesn't answer: one
+/// failing shouldn't blank out the others.
+pub fn report_blocks(
+    client: &Client,
+    base: &str,
+    collection: &DiscoveredCollection,
+    apple_id: &str,
+    app_password: &str,
+    query: &str,
+    tag: &[u8],
+) -> Vec<String> {
+    let method = Method::from_bytes(b"REPORT").unwrap();
+    resolve_href(base, &collection.href)
+        .and_then(|url| dav_request(client, method, &url, apple_id, app_password, "1", query))
+        .ok()
+        .filter(|response| response.status().is_success())
+        .and_then(|response| response.text().ok())
+        .map(|reply| extract_data_blocks(&reply, tag))
+        .unwrap_or_default()
+}
+
+/// Un-fold RFC 5545 line continuations (vCard folds the same way): a line beginning with a space or tab
+/// is a continuation of the previous line, with that one leading whitespace
+/// character removed. Long SUMMARY/description lines are routinely wrapped
+/// this way — without unfolding, a summary can be truncated mid-word at 75
+/// octets.
+pub fn unfold_lines(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for raw_line in text.split(['\r', '\n']) {
+        if raw_line.is_empty() {
+            continue;
+        }
+        if (raw_line.starts_with(' ') || raw_line.starts_with('\t')) && !lines.is_empty() {
+            if let Some(last) = lines.last_mut() {
+                last.push_str(&raw_line[1..]);
+            }
+        } else {
+            lines.push(raw_line.to_string());
+        }
+    }
+    lines
+}
+
+/// iCalendar and vCard text as it reads, on one line.
+pub fn unescape_text(value: &str) -> String {
+    value
+        .replace("\\N", "\n")
+        .replace("\\n", "\n")
+        .replace("\\,", ",")
+        .replace("\\;", ";")
+        .replace("\\\\", "\\")
+        .replace('\n', " ")
+        .trim()
+        .to_string()
 }
 
 #[cfg(test)]

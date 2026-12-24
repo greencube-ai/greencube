@@ -283,6 +283,62 @@ pub fn live_fallback_note(lang: Lang, what: Unchecked) -> String {
     }
 }
 
+/// What the engine remembers of it is old by the time it is asked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stale {
+    Officeholder,
+    News,
+}
+
+/// The whole reply when a live search found nothing about something that goes stale: no guess, and
+/// what to do instead.
+pub fn not_guessed(lang: Lang, what: Stale) -> String {
+    let office = what == Stale::Officeholder;
+    let pick = |holder: &'static str, news: &'static str| if office { holder } else { news };
+    match lang {
+        Lang::Es => pick(
+            "No he podido comprobar quién ocupa este cargo ahora, y prefiero no darte un nombre que puede estar desactualizado. Míralo en la web oficial o vuelve a preguntármelo en unos minutos.",
+            "No he podido comprobar las últimas noticias sobre esto, y lo que ya sé puede ser antiguo. Míralo en un medio de noticias o vuelve a preguntármelo en unos minutos.",
+        ),
+        Lang::Ca => pick(
+            "No he pogut comprovar qui ocupa aquest càrrec ara, i prefereixo no donar-te un nom que pot estar desactualitzat. Mira-ho al web oficial o torna-m'ho a preguntar d'aquí a uns minuts.",
+            "No he pogut comprovar les últimes notícies sobre això, i el que ja sé pot ser antic. Mira-ho en un mitjà de notícies o torna-m'ho a preguntar d'aquí a uns minuts.",
+        ),
+        Lang::Fr => pick(
+            "Je n'ai pas pu vérifier qui occupe ce poste aujourd'hui, et je préfère ne pas donner un nom peut-être dépassé. Regarde sur le site officiel ou repose-moi la question dans quelques minutes.",
+            "Je n'ai pas pu vérifier les dernières nouvelles à ce sujet, et ce que je sais déjà peut être ancien. Regarde sur un site d'actualités ou repose-moi la question dans quelques minutes.",
+        ),
+        Lang::Pt => pick(
+            "Não consegui verificar quem ocupa este cargo agora, e prefiro não dar um nome que pode estar desatualizado. Vê no site oficial ou pergunta-me outra vez daqui a uns minutos.",
+            "Não consegui verificar as últimas notícias sobre isto, e o que já sei pode ser antigo. Vê num site de notícias ou pergunta-me outra vez daqui a uns minutos.",
+        ),
+        Lang::It => pick(
+            "Non sono riuscito a verificare chi ricopre questa carica ora, e preferisco non dare un nome che potrebbe non essere aggiornato. Guarda sul sito ufficiale o richiedimelo tra qualche minuto.",
+            "Non sono riuscito a verificare le ultime notizie su questo, e quello che so già può essere vecchio. Guarda su un sito di notizie o richiedimelo tra qualche minuto.",
+        ),
+        Lang::De => pick(
+            "Ich konnte mit der Live-Suche nicht prüfen, wer dieses Amt gerade innehat, und nenne lieber keinen Namen, der veraltet sein kann. Schau auf der offiziellen Website nach oder frag mich in ein paar Minuten noch einmal.",
+            "Ich konnte mit der Live-Suche nicht prüfen, was es dazu Neues gibt, und was ich schon weiß, kann alt sein. Schau auf einer Nachrichtenseite nach oder frag mich in ein paar Minuten noch einmal.",
+        ),
+        Lang::Nl => pick(
+            "Ik kon niet controleren met live zoeken wie deze functie nu bekleedt, en ik noem liever geen naam die verouderd kan zijn. Kijk op de officiële website of vraag het me over een paar minuten opnieuw.",
+            "Ik kon niet controleren met live zoeken wat het laatste nieuws hierover is, en wat ik al weet kan oud zijn. Kijk op een nieuwssite of vraag het me over een paar minuten opnieuw.",
+        ),
+        Lang::En => pick(
+            "I couldn't verify who holds this position now, and I'd rather not give you a name that may be out of date. Check the official website, or ask me again in a few minutes.",
+            "I couldn't verify the latest news on this, and what I already know may be old. Check a news site, or ask me again in a few minutes.",
+        ),
+    }
+    .to_string()
+}
+
+pub fn is_not_guessed(answer: &str) -> bool {
+    let answer = answer.trim();
+    [Lang::En, Lang::Es, Lang::Ca, Lang::Fr, Lang::Pt, Lang::It, Lang::De, Lang::Nl]
+        .into_iter()
+        .any(|lang| [Stale::Officeholder, Stale::News].into_iter().any(|what| answer == not_guessed(lang, what)))
+}
+
 /// The source of an answer that has none, asked for: said by the app.
 pub fn no_source_note(lang: Lang) -> &'static str {
     match lang {
