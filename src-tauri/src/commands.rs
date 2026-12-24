@@ -72536,17 +72536,35 @@ fn run_download(
     Ok(())
 }
 
+/// Whether both paths lead to the same file, however each is written (Windows ignores case).
+fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Delete an engine's file. An engine reads from its file while it is loaded, and until it lets
+/// go the disk space does not come back (Windows 11, 24 Dec) and its memory stays taken: if this
+/// one is in memory it goes first, and nothing can load it again until the file is gone. Waits
+/// for an answer that is being written.
+fn delete_engine_file(loaded: &Mutex<Option<LoadedState>>, path: &std::path::Path) -> Result<(), String> {
+    let mut engine = loaded.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if engine.as_ref().is_some_and(|resident| is_same_file(std::path::Path::new(&resident.path), path)) {
+        log::info!("Letting go of the engine in memory: its file is being removed");
+        *engine = None;
+    }
+    std::fs::remove_file(path).map_err(|e| format!("Failed to delete model file: {e}"))
+}
+
 /// Delete a downloaded model from disk (GGUF file, any split parts, and mmproj if present).
-#[tauri::command]
-pub fn delete_model(model_id: String) -> Result<(), String> {
+/// Off the window's own thread: it may have to wait for an answer to end.
+#[tauri::command(async)]
+pub fn delete_model(model_id: String, state: State<AppState>) -> Result<(), String> {
     if model_id.starts_with("custom:") {
         let (path, _) = crate::models::resolve_model_by_id(&model_id)
             .ok_or_else(|| format!("Custom model '{model_id}' is not installed"))?;
         if !path.starts_with(crate::models::models_dir()) {
             return Err("Custom models outside GreenCube's folder are never deleted automatically.".to_string());
         }
-        std::fs::remove_file(&path).map_err(|e| format!("Failed to delete model file: {e}"))?;
-        return Ok(());
+        return delete_engine_file(&state.loaded, &path);
     }
     let model = crate::models::MODELS
         .iter()
@@ -72556,7 +72574,7 @@ pub fn delete_model(model_id: String) -> Result<(), String> {
     let path = crate::models::installed_path(model)
         .ok_or_else(|| format!("Model '{}' is not installed", model_id))?;
 
-    std::fs::remove_file(&path).map_err(|e| format!("Failed to delete model file: {e}"))?;
+    delete_engine_file(&state.loaded, &path)?;
 
     for (part_name, _, _) in crate::models::extra_split_parts(model) {
         let part_path = path
@@ -72576,6 +72594,68 @@ pub fn delete_model(model_id: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod remove_engine_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_the_same_however_its_path_is_written() {
+        let folder = std::env::temp_dir().join(format!("greencube-same-file-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (one, other) = (folder.join("one.gguf"), folder.join("other.gguf"));
+        std::fs::write(&one, b"1").unwrap();
+        std::fs::write(&other, b"1").unwrap();
+        assert!(is_same_file(&one, &folder.join(".").join("one.gguf")));
+        #[cfg(windows)]
+        assert!(is_same_file(&one, &folder.join("ONE.GGUF")));
+        assert!(!is_same_file(&one, &other), "same content, another file");
+        assert!(!is_same_file(&one, &folder.join("gone.gguf")));
+        // With no engine in memory only the file asked for goes.
+        let nothing = Mutex::new(None);
+        delete_engine_file(&nothing, &one).unwrap();
+        assert!(!one.exists() && other.exists());
+        assert!(delete_engine_file(&nothing, &one).is_err(), "nothing left to delete");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// GC_ENGINE_TO_REMOVE: a COPY of an engine's file. It is deleted.
+    /// GC_ENGINE_TO_KEEP: another engine's file. It stays, and stays loaded.
+    #[test]
+    #[ignore]
+    fn the_engine_in_memory_can_be_removed() {
+        let (Ok(copy), Ok(keep)) = (std::env::var("GC_ENGINE_TO_REMOVE"), std::env::var("GC_ENGINE_TO_KEEP")) else { return };
+        let loaded = Arc::new(Mutex::new(None));
+        ensure_model_loaded(&loaded, &copy).unwrap();
+        let free = || {
+            let disks = sysinfo::Disks::new_with_refreshed_list();
+            let on = disks.iter().filter(|disk| std::path::Path::new(&copy).starts_with(disk.mount_point()));
+            on.map(|disk| disk.available_space()).max().unwrap_or(0)
+        };
+        let (size, before) = (std::fs::metadata(&copy).unwrap().len(), free());
+        // An answer is being written: the removal waits for it.
+        let answering = loaded.lock().unwrap();
+        let (engine, path) = (loaded.clone(), copy.to_uppercase());
+        let removal = std::thread::spawn(move || delete_engine_file(&engine, std::path::Path::new(&path)));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!removal.is_finished() && std::path::Path::new(&copy).exists(), "it did not wait");
+        drop(answering);
+        removal.join().unwrap().unwrap();
+        assert!(!std::path::Path::new(&copy).exists());
+        assert!(loaded.lock().unwrap().is_none());
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let back = free().saturating_sub(before);
+        println!("disk space back: {} of {} MB", back >> 20, size >> 20);
+        assert!(back > size / 2, "the disk space did not come back");
+
+        // Removing another engine's file leaves the one in memory alone.
+        ensure_model_loaded(&loaded, &keep).unwrap();
+        std::fs::write(&copy, b"another engine").unwrap();
+        delete_engine_file(&loaded, std::path::Path::new(&copy)).unwrap();
+        assert!(!std::path::Path::new(&copy).exists());
+        assert!(loaded.lock().unwrap().as_ref().is_some_and(|engine| engine.path == keep));
+    }
 }
 
 /// Safely upgrade and replace an older model with a newer recommended one:
