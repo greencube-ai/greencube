@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use reqwest::blocking::{Client, RequestBuilder};
+use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -149,17 +149,67 @@ impl From<Failed> for String {
 /// Sends a request and reads its JSON. `action` ("Google token exchange") and `reply` ("Google
 /// token response") name it in the errors.
 pub fn json_reply(request: RequestBuilder, action: &str, reply: &str) -> Result<Value, Failed> {
-    let response = request
+    json_of(send(request, action)?, action, reply)
+}
+
+fn send(request: RequestBuilder, action: &str) -> Result<Response, Failed> {
+    request
         .header(reqwest::header::USER_AGENT, crate::browser::USER_AGENT_BROWSER)
         .send()
-        .map_err(|e| Failed::Send(format!("{action} failed: {e}")))?;
+        .map_err(|e| Failed::Send(format!("{action} failed: {e}")))
+}
+
+/// The text of a reply that isn't an error.
+fn text_of(response: Response, action: &str, reply: &str) -> Result<String, Failed> {
     let status = response.status();
     let body = response.text().map_err(|e| Failed::Read(format!("Failed to read {reply}: {e}")))?;
     if !status.is_success() {
         let summary = crate::commands::extract_google_api_error_summary(&body);
         return Err(Failed::Refused(format!("{action} failed ({}): {summary}", status.as_u16())));
     }
-    serde_json::from_str(&body).map_err(|e| Failed::Parse(format!("Failed to parse {reply}: {e}")))
+    Ok(body)
+}
+
+pub fn json_of(response: Response, action: &str, reply: &str) -> Result<Value, Failed> {
+    serde_json::from_str(&text_of(response, action, reply)?)
+        .map_err(|e| Failed::Parse(format!("Failed to parse {reply}: {e}")))
+}
+
+/// `json_reply` for a reply that is read some other way.
+pub fn text_reply(request: RequestBuilder, action: &str, reply: &str) -> Result<String, Failed> {
+    text_of(send(request, action)?, action, reply)
+}
+
+/// Sends a request with the saved token. If the token is refused: with a refreshed one, once.
+pub fn send_refreshing(
+    service: &str,
+    token: &str,
+    refresh: impl FnOnce() -> Result<String, String>,
+    request: impl Fn(&str) -> RequestBuilder,
+) -> Result<Response, String> {
+    let first = send(request(token), &format!("{service} request"))?;
+    if first.status() != reqwest::StatusCode::UNAUTHORIZED {
+        return Ok(first);
+    }
+    let refreshed = refresh()?;
+    request(&refreshed)
+        .header(reqwest::header::USER_AGENT, crate::browser::USER_AGENT_BROWSER)
+        .send()
+        .map_err(|e| format!("{service} request failed after token refresh: {e}"))
+}
+
+/// The saved token, or a refreshed one when it is gone and there is what it takes to refresh it.
+pub fn token_or_refresh(
+    saved: Option<String>,
+    can_refresh: bool,
+    refresh: impl FnOnce() -> Result<String, String>,
+    not_connected: &str,
+) -> Result<String, String> {
+    match saved {
+        Some(token) => Ok(token),
+        None if can_refresh => refresh(),
+        None => Err(not_connected.to_string()),
+    }
 }
 
 /// A text field of a reply, trimmed; None when it is missing or empty.

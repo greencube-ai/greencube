@@ -197,7 +197,7 @@ fn items_in(list: &Value, limit: usize, read: impl Fn(&Value) -> [Option<&str>; 
 pub(crate) fn run_firecrawl_search(query: &str, limit: usize) -> ProviderSearchRun {
     let address = format!("{}/search", configured_firecrawl_base_url().trim_end_matches('/'));
     run("Firecrawl", &address, query, |at| {
-        let key = configured_firecrawl_api_key().ok_or("Firecrawl API key not configured")?;
+        let key = crate::connections::from_env("FIRECRAWL_API_KEY").ok_or("Firecrawl API key not configured")?;
         let request = wants_json(client(8)?.post(&address)).bearer_auth(key);
         let body = json!({
             "query": query, "limit": limit.clamp(1, 10), "sources": ["web"], "ignoreInvalidURLs": true, "timeout": 30_000,
@@ -221,7 +221,7 @@ pub(crate) fn parse_firecrawl_results(value: &Value, limit: usize) -> Vec<Operat
 pub(crate) fn run_tavily_search(query: &str, limit: usize) -> ProviderSearchRun {
     const ADDRESS: &str = "https://api.tavily.com/search";
     run("Tavily", ADDRESS, query, |at| {
-        let key = configured_tavily_api_key().ok_or("Tavily API key not configured")?;
+        let key = crate::connections::from_env("TAVILY_API_KEY").ok_or("Tavily API key not configured")?;
         let body = json!({
             "api_key": key, "query": query, "max_results": limit.clamp(1, 10), "search_depth": "advanced",
             "include_answer": false, "include_raw_content": false, "topic": "general",
@@ -237,7 +237,7 @@ pub(crate) fn run_tavily_search(query: &str, limit: usize) -> ProviderSearchRun 
 pub(crate) fn run_exa_search(query: &str, limit: usize) -> ProviderSearchRun {
     const ADDRESS: &str = "https://api.exa.ai/search";
     run("Exa", ADDRESS, query, |at| {
-        let key = configured_exa_api_key().ok_or("Exa API key not configured")?;
+        let key = crate::connections::from_env("EXA_API_KEY").ok_or("Exa API key not configured")?;
         let body = json!({
             "query": query, "numResults": limit.clamp(1, 10), "type": "auto", "contents": {"text": {"maxCharacters": 400}},
         });
@@ -252,7 +252,7 @@ pub(crate) fn run_exa_search(query: &str, limit: usize) -> ProviderSearchRun {
 pub(crate) fn run_brave_api_search(query: &str, limit: usize) -> ProviderSearchRun {
     const ADDRESS: &str = "https://api.search.brave.com/res/v1/web/search";
     run("Brave API", ADDRESS, query, |at| {
-        let key = configured_brave_search_api_key().ok_or("Brave Search API key not configured")?;
+        let key = crate::connections::from_env("BRAVE_SEARCH_API_KEY").ok_or("Brave Search API key not configured")?;
         let client = client(5)?;
         let count = limit.clamp(1, 10).to_string();
         let params = [("q", query), ("count", &count), ("search_lang", "en"), ("country", "US"), ("safesearch", "off")];

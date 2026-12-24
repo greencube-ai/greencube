@@ -21593,7 +21593,7 @@ fn strip_latex_artifacts(text: &str) -> String {
 
 #[allow(dead_code)]
 fn try_firecrawl_page_text(url: &str) -> Option<String> {
-    let api_key = configured_firecrawl_api_key()?;
+    let api_key = from_env("FIRECRAWL_API_KEY")?;
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return None;
     }
@@ -21653,7 +21653,7 @@ fn try_firecrawl_page_text(url: &str) -> Option<String> {
 
 #[allow(dead_code)]
 fn try_browserless_page_text(url: &str) -> Option<String> {
-    let token = configured_browserless_token()?;
+    let token = from_env("BROWSERLESS_TOKEN")?;
     let client = crate::browser::make_http_client(12).ok()?;
     let mut endpoint = reqwest::Url::parse(&configured_browserless_base_url()).ok()?;
     endpoint
@@ -22593,14 +22593,13 @@ fn refresh_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
 }
 
 fn ensure_notion_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = from_saved(db_arc, load_notion_credentials_from_db)?;
-    if let Some(access_token) = credentials.access_token {
-        return Ok(access_token);
-    }
-    if credentials.refresh_token.is_some() {
-        return refresh_notion_access_token(db_arc);
-    }
-    Err("Notion is not connected yet. Connect it in Settings > Admin first.".to_string())
+    let saved = from_saved(db_arc, load_notion_credentials_from_db)?;
+    oauth::token_or_refresh(
+        saved.access_token,
+        saved.refresh_token.is_some(),
+        || refresh_notion_access_token(db_arc),
+        "Notion is not connected yet. Connect it in Settings > Admin first.",
+    )
 }
 
 fn begin_notion_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
@@ -22652,30 +22651,24 @@ fn begin_notion_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHan
     })
 }
 
-fn notion_request_with_possible_refresh(
+/// `request` gets the address, the saved token and "application/json" as what it accepts.
+fn notion_reply(
     db_arc: &Arc<Mutex<db::Db>>,
-    build_request: impl Fn(
-        &reqwest::blocking::Client,
-        &str,
-    ) -> Result<reqwest::blocking::RequestBuilder, String>,
-) -> Result<reqwest::blocking::Response, String> {
+    url: &str,
+    action: &str,
+    reply: &str,
+    request: impl Fn(reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder,
+) -> Result<serde_json::Value, String> {
     let client = crate::browser::make_http_client(12)?;
-    let access_token = ensure_notion_access_token(db_arc)?;
-    let first = build_request(&client, &access_token)?
-        .send()
-        .map_err(|e| format!("Notion request failed: {e}"))?;
-    if first.status() != reqwest::StatusCode::UNAUTHORIZED {
-        return Ok(first);
-    }
-
-    let refreshed_token = refresh_notion_access_token(db_arc)?;
-    build_request(&client, &refreshed_token)?
-        .send()
-        .map_err(|e| format!("Notion request failed after token refresh: {e}"))
+    let token = ensure_notion_access_token(db_arc)?;
+    let response = oauth::send_refreshing("Notion", &token, || refresh_notion_access_token(db_arc), |token| {
+        request(client.post(url).bearer_auth(token).header(reqwest::header::ACCEPT, "application/json"))
+    })?;
+    Ok(oauth::json_of(response, action, reply)?)
 }
 
 fn notion_page_title_from_value(value: &serde_json::Value) -> Option<String> {
-    if let Some(title) = trim_optional_nonempty_string(value["title"].as_str()) {
+    if let Some(title) = oauth::text(&value["title"]) {
         return Some(title);
     }
     let properties = value["properties"].as_object()?;
@@ -22712,47 +22705,24 @@ fn search_notion_pages_internal(
         }
     }))
     .map_err(|e| format!("Failed to build Notion search request: {e}"))?;
-    let response = notion_request_with_possible_refresh(db_arc, |client, access_token| {
-        Ok(client
-            .post("https://api.notion.com/v1/search")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
+    let url = "https://api.notion.com/v1/search";
+    let value = notion_reply(db_arc, url, "Notion search", "Notion search response", |request| {
+        request
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header("Notion-Version", notion_version_header_value())
-            .body(payload.clone()))
+            .body(payload.clone())
     })?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Notion search response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Notion search failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Notion search response: {e}"))?;
     let mut results = Vec::new();
     for item in value["results"].as_array().into_iter().flatten() {
-        let Some(id) = trim_optional_nonempty_string(item["id"].as_str()) else {
+        let Some(id) = oauth::text(&item["id"]) else {
             continue;
         };
         let title =
             notion_page_title_from_value(item).unwrap_or_else(|| "Untitled page".to_string());
-        let url = trim_optional_nonempty_string(item["url"].as_str())
+        let url = oauth::text(&item["url"])
             .unwrap_or_else(|| format!("https://www.notion.so/{}", id.replace('-', "")));
-        let object_type = trim_optional_nonempty_string(item["object"].as_str())
-            .unwrap_or_else(|| "page".to_string());
-        let last_edited_time = trim_optional_nonempty_string(item["last_edited_time"].as_str());
+        let object_type = oauth::text(&item["object"]).unwrap_or_else(|| "page".to_string());
+        let last_edited_time = oauth::text(&item["last_edited_time"]);
         results.push(NotionPageSearchItem {
             id,
             title,
@@ -22794,38 +22764,16 @@ fn create_notion_page_internal(
         "markdown": markdown,
     }))
     .map_err(|e| format!("Failed to build Notion page creation request: {e}"))?;
-    let response = notion_request_with_possible_refresh(db_arc, |client, access_token| {
-        Ok(client
-            .post("https://api.notion.com/v1/pages")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
+    let url = "https://api.notion.com/v1/pages";
+    let value = notion_reply(db_arc, url, "Notion page creation", "Notion page creation response", |request| {
+        request
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header("Notion-Version", notion_version_header_value())
-            .body(payload.clone()))
+            .body(payload.clone())
     })?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Notion page creation response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Notion page creation failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Notion page creation response: {e}"))?;
-    let id = trim_optional_nonempty_string(value["id"].as_str())
+    let id = oauth::text(&value["id"])
         .ok_or_else(|| "Notion page creation returned no page ID".to_string())?;
-    let url = trim_optional_nonempty_string(value["url"].as_str())
+    let url = oauth::text(&value["url"])
         .unwrap_or_else(|| format!("https://www.notion.so/{}", id.replace('-', "")));
     let result_title = notion_page_title_from_value(&value).unwrap_or_else(|| title.to_string());
     Ok(NotionPageCreateResult {
@@ -22887,14 +22835,13 @@ fn refresh_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, S
 }
 
 fn ensure_dropbox_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = from_saved(db_arc, load_dropbox_credentials_from_db)?;
-    if let Some(access_token) = credentials.access_token {
-        return Ok(access_token);
-    }
-    if credentials.refresh_token.is_some() {
-        return refresh_dropbox_access_token(db_arc);
-    }
-    Err("Dropbox is not connected yet. Connect it in Settings > Admin first.".to_string())
+    let saved = from_saved(db_arc, load_dropbox_credentials_from_db)?;
+    oauth::token_or_refresh(
+        saved.access_token,
+        saved.refresh_token.is_some(),
+        || refresh_dropbox_access_token(db_arc),
+        "Dropbox is not connected yet. Connect it in Settings > Admin first.",
+    )
 }
 
 fn begin_dropbox_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHandle) -> Result<oauth::Started, String> {
@@ -22942,44 +22889,37 @@ fn begin_dropbox_oauth_connect_internal(db_arc: &Arc<Mutex<db::Db>>, app: &AppHa
     })
 }
 
-fn dropbox_request_with_possible_refresh(
+/// `request` gets the address, the saved token and "application/json" as what it accepts.
+fn dropbox_reply(
     db_arc: &Arc<Mutex<db::Db>>,
-    build_request: impl Fn(
-        &reqwest::blocking::Client,
-        &str,
-    ) -> Result<reqwest::blocking::RequestBuilder, String>,
-) -> Result<reqwest::blocking::Response, String> {
+    url: &str,
+    action: &str,
+    reply: &str,
+    request: impl Fn(reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder,
+) -> Result<serde_json::Value, String> {
     let client = crate::browser::make_http_client(12)?;
-    let access_token = ensure_dropbox_access_token(db_arc)?;
-    let first = build_request(&client, &access_token)?
-        .send()
-        .map_err(|e| format!("Dropbox request failed: {e}"))?;
-    if first.status() != reqwest::StatusCode::UNAUTHORIZED {
-        return Ok(first);
-    }
-
-    let refreshed_token = refresh_dropbox_access_token(db_arc)?;
-    build_request(&client, &refreshed_token)?
-        .send()
-        .map_err(|e| format!("Dropbox request failed after token refresh: {e}"))
+    let token = ensure_dropbox_access_token(db_arc)?;
+    let response = oauth::send_refreshing("Dropbox", &token, || refresh_dropbox_access_token(db_arc), |token| {
+        request(client.post(url).bearer_auth(token).header(reqwest::header::ACCEPT, "application/json"))
+    })?;
+    Ok(oauth::json_of(response, action, reply)?)
 }
 
 fn parse_dropbox_file_item(item: &serde_json::Value) -> Option<DropboxFileItem> {
-    let kind = trim_optional_nonempty_string(item[".tag"].as_str())?;
-    let id = trim_optional_nonempty_string(item["id"].as_str())
+    let kind = oauth::text(&item[".tag"])?;
+    let id = oauth::text(&item["id"])
         .unwrap_or_else(|| item["path_display"].as_str().unwrap_or("").to_string());
     if id.trim().is_empty() {
         return None;
     }
-    let name = trim_optional_nonempty_string(item["name"].as_str())
-        .unwrap_or_else(|| "Unnamed item".to_string());
+    let name = oauth::text(&item["name"]).unwrap_or_else(|| "Unnamed item".to_string());
     Some(DropboxFileItem {
         id,
         name,
-        path_display: trim_optional_nonempty_string(item["path_display"].as_str()),
+        path_display: oauth::text(&item["path_display"]),
         kind,
         size_bytes: item["size"].as_u64(),
-        client_modified: trim_optional_nonempty_string(item["client_modified"].as_str()),
+        client_modified: oauth::text(&item["client_modified"]),
     })
 }
 
@@ -22995,34 +22935,12 @@ fn list_dropbox_files_internal(
         "limit": 50,
     }))
     .map_err(|e| format!("Failed to build Dropbox list request: {e}"))?;
-    let response = dropbox_request_with_possible_refresh(db_arc, |client, access_token| {
-        Ok(client
-            .post("https://api.dropboxapi.com/2/files/list_folder")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
+    let url = "https://api.dropboxapi.com/2/files/list_folder";
+    let value = dropbox_reply(db_arc, url, "Dropbox file listing", "Dropbox file list response", |request| {
+        request
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(payload.clone()))
+            .body(payload.clone())
     })?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Dropbox file list response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Dropbox file listing failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Dropbox file list response: {e}"))?;
     let query_lower = query
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -23115,43 +23033,19 @@ fn upload_dropbox_text_file_internal(
     })
     .to_string();
     let bytes = content.as_bytes().to_vec();
-    let response = dropbox_request_with_possible_refresh(db_arc, |client, access_token| {
-        Ok(client
-            .post("https://content.dropboxapi.com/2/files/upload")
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
+    let url = "https://content.dropboxapi.com/2/files/upload";
+    let value = dropbox_reply(db_arc, url, "Dropbox upload", "Dropbox upload response", |request| {
+        request
             .header("Dropbox-API-Arg", api_arg.clone())
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .body(bytes.clone()))
+            .body(bytes.clone())
     })?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Dropbox upload response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Dropbox upload failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Dropbox upload response: {e}"))?;
-    let id = trim_optional_nonempty_string(value["id"].as_str())
-        .ok_or_else(|| "Dropbox upload returned no file ID".to_string())?;
-    let name =
-        trim_optional_nonempty_string(value["name"].as_str()).unwrap_or_else(|| title.to_string());
+    let id = oauth::text(&value["id"]).ok_or_else(|| "Dropbox upload returned no file ID".to_string())?;
+    let name = oauth::text(&value["name"]).unwrap_or_else(|| title.to_string());
     Ok(DropboxTextUploadResult {
         id,
         name,
-        path_display: trim_optional_nonempty_string(value["path_display"].as_str()),
+        path_display: oauth::text(&value["path_display"]),
     })
 }
 
@@ -23165,44 +23059,24 @@ fn list_github_repositories_internal(
         .append_pair("sort", "updated")
         .append_pair("per_page", "100")
         .append_pair("affiliation", "owner,collaborator,organization_member");
-    let response = client
+    let call = client
         .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .map_err(|e| format!("GitHub repository lookup failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read GitHub repository response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "GitHub repository lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
+        .bearer_auth(&access_token)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+    let body = oauth::text_reply(call, "GitHub repository lookup", "GitHub repository response")?;
     let items: Vec<serde_json::Value> = serde_json::from_str(&body)
         .map_err(|e| format!("Failed to parse GitHub repository response: {e}"))?;
     let mut repos = Vec::new();
     for item in items {
-        let Some(full_name) = trim_optional_nonempty_string(item["full_name"].as_str()) else {
+        let Some(full_name) = oauth::text(&item["full_name"]) else {
             continue;
         };
-        let html_url = trim_optional_nonempty_string(item["html_url"].as_str())
-            .unwrap_or_else(|| format!("https://github.com/{full_name}"));
+        let html_url = oauth::text(&item["html_url"]).unwrap_or_else(|| format!("https://github.com/{full_name}"));
         repos.push(GitHubRepo {
             full_name,
             private: item["private"].as_bool().unwrap_or(false),
             html_url,
-            description: trim_optional_nonempty_string(item["description"].as_str()),
+            description: oauth::text(&item["description"]),
         });
     }
     Ok(GitHubRepoListResult {
@@ -23226,16 +23100,9 @@ fn create_github_issue_internal(
 
     let access_token = ensure_github_access_token(db_arc)?;
     let client = crate::browser::make_http_client(12)?;
-    let response = client
+    let call = client
         .post(github_api_url(&format!("repos/{repo}/issues"))?)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(
@@ -23244,29 +23111,12 @@ fn create_github_issue_internal(
                 "body": request.body.as_deref().map(str::trim).filter(|value| !value.is_empty()),
             })
             .to_string(),
-        )
-        .send()
-        .map_err(|e| format!("GitHub issue creation failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read GitHub issue response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "GitHub issue creation failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse GitHub issue response: {e}"))?;
+        );
+    let value = oauth::json_reply(call, "GitHub issue creation", "GitHub issue response")?;
     Ok(GitHubIssueCreateResult {
         number: value["number"].as_i64().unwrap_or_default(),
-        title: trim_optional_nonempty_string(value["title"].as_str())
-            .unwrap_or_else(|| title.to_string()),
-        html_url: trim_optional_nonempty_string(value["html_url"].as_str())
-            .unwrap_or_else(|| format!("https://github.com/{repo}/issues")),
+        title: oauth::text(&value["title"]).unwrap_or_else(|| title.to_string()),
+        html_url: oauth::text(&value["html_url"]).unwrap_or_else(|| format!("https://github.com/{repo}/issues")),
         repo: repo.to_string(),
     })
 }
@@ -23326,35 +23176,13 @@ fn fetch_slack_workspace_identity(
     bot_token: &str,
 ) -> Result<(Option<String>, Option<String>), String> {
     let client = crate::browser::make_http_client(10)?;
-    let response = client
+    let call = client
         .post(slack_api_url("auth.test")?)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {bot_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .map_err(|e| format!("Slack auth test failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Slack auth response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Slack auth test failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
+        .bearer_auth(bot_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let body = oauth::text_reply(call, "Slack auth test", "Slack auth response")?;
     let value = parse_slack_api_success(&body, "Slack auth response")?;
-    Ok((
-        trim_optional_nonempty_string(value["team"].as_str()),
-        trim_optional_nonempty_string(value["team_id"].as_str()),
-    ))
+    Ok((oauth::text(&value["team"]), oauth::text(&value["team_id"])))
 }
 
 fn connect_slack_workspace_internal(db_arc: &Arc<Mutex<db::Db>>) -> Result<SlackStatus, String> {
@@ -23393,38 +23221,18 @@ fn list_slack_conversations_internal(
             }
         }
 
-        let response = client
+        let call = client
             .get(url)
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {bot_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-            .map_err(|e| format!("Slack channel lookup failed: {e}"))?;
-        let status = response.status();
-        let body = response
-            .text()
-            .map_err(|e| format!("Failed to read Slack channel lookup response: {e}"))?;
-        if !status.is_success() {
-            return Err(format!(
-                "Slack channel lookup failed ({}): {}",
-                status.as_u16(),
-                extract_google_api_error_summary(&body)
-            ));
-        }
+            .bearer_auth(&bot_token)
+            .header(reqwest::header::ACCEPT, "application/json");
+        let body = oauth::text_reply(call, "Slack channel lookup", "Slack channel lookup response")?;
 
         let value = parse_slack_api_success(&body, "Slack conversations response")?;
         for item in value["channels"].as_array().cloned().unwrap_or_default() {
-            let Some(id) = trim_optional_nonempty_string(item["id"].as_str()) else {
+            let Some(id) = oauth::text(&item["id"]) else {
                 continue;
             };
-            let name =
-                trim_optional_nonempty_string(item["name"].as_str()).unwrap_or_else(|| id.clone());
+            let name = oauth::text(&item["name"]).unwrap_or_else(|| id.clone());
             conversations.push(SlackConversation {
                 id,
                 name,
@@ -23433,11 +23241,7 @@ fn list_slack_conversations_internal(
             });
         }
 
-        cursor = value["response_metadata"]["next_cursor"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        cursor = oauth::text(&value["response_metadata"]["next_cursor"]);
         if cursor.is_none() || conversations.len() >= 200 {
             break;
         }
@@ -23496,16 +23300,9 @@ fn send_slack_message_internal(
     let bot_token = ensure_slack_bot_token(db_arc)?;
     let (channel_id, channel_name) = resolve_slack_channel_identifier(db_arc, &request.channel)?;
     let client = crate::browser::make_http_client(12)?;
-    let response = client
+    let call = client
         .post(slack_api_url("chat.postMessage")?)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {bot_token}"),
-        )
+        .bearer_auth(&bot_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(
@@ -23514,26 +23311,13 @@ fn send_slack_message_internal(
                 "text": text,
             })
             .to_string(),
-        )
-        .send()
-        .map_err(|e| format!("Slack message send failed: {e}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Slack message response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Slack message send failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
+        );
+    let body = oauth::text_reply(call, "Slack message send", "Slack message response")?;
 
     let value = parse_slack_api_success(&body, "Slack message response")?;
-    let message_ts = trim_optional_nonempty_string(value["ts"].as_str())
+    let message_ts = oauth::text(&value["ts"])
         .ok_or_else(|| "Slack sent the message but did not return a timestamp".to_string())?;
-    let resolved_channel = trim_optional_nonempty_string(value["channel"].as_str())
-        .unwrap_or_else(|| channel_id.clone());
+    let resolved_channel = oauth::text(&value["channel"]).unwrap_or_else(|| channel_id.clone());
 
     Ok(SlackSendMessageResult {
         channel_id: resolved_channel,
@@ -23757,12 +23541,8 @@ fn refresh_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
 
     let value: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| format!("Failed to parse Google token response: {e}"))?;
-    let access_token = value["access_token"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Google token response did not include an access token".to_string())?
-        .to_string();
+    let access_token = oauth::text(&value["access_token"])
+        .ok_or_else(|| "Google token response did not include an access token".to_string())?;
     let expires_in = value["expires_in"].as_i64().unwrap_or(3600).max(60);
     let expires_at = current_unix_seconds() + expires_in - 30;
     let refreshed_at = current_unix_seconds();
@@ -23796,24 +23576,14 @@ fn refresh_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, St
 }
 
 fn ensure_google_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = from_saved(db_arc, load_google_workspace_credentials_from_db)?;
-    let now = current_unix_seconds();
-
-    if let Some(access_token) = credentials.access_token {
-        let still_valid = credentials
-            .access_token_expires_at
-            .map(|expires_at| expires_at > now + 30)
-            .unwrap_or(true);
-        if still_valid {
-            return Ok(access_token);
-        }
-    }
-
-    if credentials.refresh_token.is_some() {
-        return refresh_google_access_token(db_arc);
-    }
-
-    Err("Google access token is not configured".to_string())
+    let saved = from_saved(db_arc, load_google_workspace_credentials_from_db)?;
+    let soon = current_unix_seconds() + 30;
+    oauth::token_or_refresh(
+        saved.access_token.filter(|_| saved.access_token_expires_at.is_none_or(|expires_at| expires_at > soon)),
+        saved.refresh_token.is_some(),
+        || refresh_google_access_token(db_arc),
+        "Google access token is not configured",
+    )
 }
 
 fn sanitize_email_header_value(value: &str) -> String {
@@ -24012,47 +23782,16 @@ fn send_gmail_message_internal(
     let body = serde_json::to_string(&payload)
         .map_err(|e| format!("Failed to serialize Gmail request: {e}"))?;
 
-    let response = client
+    let call = client
         .post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .map_err(|e| format!("Gmail send failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Gmail response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Gmail send failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value =
-        serde_json::from_str(&body).map_err(|e| format!("Failed to parse Gmail response: {e}"))?;
-    let id = value["id"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Gmail response did not include a message id".to_string())?
-        .to_string();
-    let thread_id = value["threadId"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+        .body(body);
+    let value = oauth::json_reply(call, "Gmail send", "Gmail response")?;
+    let id = oauth::text(&value["id"])
+        .ok_or_else(|| "Gmail response did not include a message id".to_string())?;
+    let thread_id = oauth::text(&value["threadId"]);
     let recipient_count = sanitize_email_addresses(&request.to).len()
         + sanitize_email_addresses(request.cc.as_deref().unwrap_or(&[])).len()
         + sanitize_email_addresses(request.bcc.as_deref().unwrap_or(&[])).len();
@@ -24085,34 +23824,11 @@ fn list_gmail_messages_internal(
         .append_pair("maxResults", &max_results.to_string())
         .append_pair("q", "in:inbox");
 
-    let response = client
+    let call = client
         .get(list_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .map_err(|e| format!("Gmail list failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Gmail list response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Gmail list failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Gmail list response: {e}"))?;
+        .bearer_auth(&access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let value = oauth::json_reply(call, "Gmail list", "Gmail list response")?;
     let ids: Vec<String> = value["messages"]
         .as_array()
         .into_iter()
@@ -24134,29 +23850,9 @@ fn list_gmail_messages_internal(
             .append_pair("metadataHeaders", "Subject")
             .append_pair("metadataHeaders", "From");
 
-        let Ok(detail_response) = client
-            .get(detail_url)
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::browser::USER_AGENT_BROWSER,
-            )
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {access_token}"),
-            )
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-        else {
+        let call = client.get(detail_url).bearer_auth(&access_token).header(reqwest::header::ACCEPT, "application/json");
+        let Ok(detail_value) = oauth::json_reply(call, "Gmail message lookup", "Gmail message") else {
             continue; // Best-effort: one failed message fetch shouldn't drop the rest.
-        };
-        if !detail_response.status().is_success() {
-            continue;
-        }
-        let Ok(detail_body) = detail_response.text() else {
-            continue;
-        };
-        let Ok(detail_value) = serde_json::from_str::<serde_json::Value>(&detail_body) else {
-            continue;
         };
 
         let headers = detail_value["payload"]["headers"]
@@ -24300,34 +23996,11 @@ fn list_google_calendar_events_internal(
         }
     }
 
-    let response = client
+    let call = client
         .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .map_err(|e| format!("Calendar event lookup failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Calendar event response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Calendar event lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Calendar event response: {e}"))?;
+        .bearer_auth(&access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let value = oauth::json_reply(call, "Calendar event lookup", "Calendar event response")?;
     let items = value["items"].as_array().cloned().unwrap_or_default();
     let mut events = Vec::with_capacity(items.len());
 
@@ -24335,27 +24008,12 @@ fn list_google_calendar_events_internal(
         let (start, all_day) = extract_google_calendar_event_time_value(&item, "start");
         let (end, _) = extract_google_calendar_event_time_value(&item, "end");
         events.push(GoogleCalendarListEvent {
-            id: item["id"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or_default()
-                .to_string(),
-            status: item["status"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("confirmed")
-                .to_string(),
-            summary: item["summary"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("(untitled event)")
-                .to_string(),
-            description: trim_optional_nonempty_string(item["description"].as_str()),
-            location: trim_optional_nonempty_string(item["location"].as_str()),
-            html_link: trim_optional_nonempty_string(item["htmlLink"].as_str()),
+            id: oauth::text(&item["id"]).unwrap_or_default(),
+            status: oauth::text(&item["status"]).unwrap_or_else(|| "confirmed".to_string()),
+            summary: oauth::text(&item["summary"]).unwrap_or_else(|| "(untitled event)".to_string()),
+            description: oauth::text(&item["description"]),
+            location: oauth::text(&item["location"]),
+            html_link: oauth::text(&item["htmlLink"]),
             start,
             end,
             all_day,
@@ -24442,47 +24100,16 @@ fn create_google_calendar_event_internal(
     let body = serde_json::to_string(&payload)
         .map_err(|e| format!("Failed to serialize Calendar request: {e}"))?;
 
-    let response = client
+    let call = client
         .post(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .map_err(|e| format!("Calendar event creation failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Calendar response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Calendar event creation failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Calendar response: {e}"))?;
-    let id = value["id"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Calendar response did not include an event id".to_string())?
-        .to_string();
-    let html_link = value["htmlLink"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+        .body(body);
+    let value = oauth::json_reply(call, "Calendar event creation", "Calendar response")?;
+    let id = oauth::text(&value["id"])
+        .ok_or_else(|| "Calendar response did not include an event id".to_string())?;
+    let html_link = oauth::text(&value["htmlLink"]);
 
     Ok(GoogleCalendarEventResult {
         id,
@@ -24614,24 +24241,14 @@ fn refresh_microsoft_365_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<Str
 }
 
 fn ensure_microsoft_365_access_token(db_arc: &Arc<Mutex<db::Db>>) -> Result<String, String> {
-    let credentials = from_saved(db_arc, load_microsoft_365_credentials_from_db)?;
-    let now = current_unix_seconds();
-
-    if let Some(access_token) = credentials.access_token {
-        let still_valid = credentials
-            .access_token_expires_at
-            .map(|expires_at| expires_at > now + 30)
-            .unwrap_or(true);
-        if still_valid {
-            return Ok(access_token);
-        }
-    }
-
-    if credentials.refresh_token.is_some() {
-        return refresh_microsoft_365_access_token(db_arc);
-    }
-
-    Err("Microsoft 365 access token is not configured".to_string())
+    let saved = from_saved(db_arc, load_microsoft_365_credentials_from_db)?;
+    let soon = current_unix_seconds() + 30;
+    oauth::token_or_refresh(
+        saved.access_token.filter(|_| saved.access_token_expires_at.is_none_or(|expires_at| expires_at > soon)),
+        saved.refresh_token.is_some(),
+        || refresh_microsoft_365_access_token(db_arc),
+        "Microsoft 365 access token is not configured",
+    )
 }
 
 fn send_microsoft_365_mail_internal(
@@ -24684,33 +24301,13 @@ fn send_microsoft_365_mail_internal(
         "saveToSentItems": true,
     });
 
-    let response = client
+    let call = client
         .post("https://graph.microsoft.com/v1.0/me/sendMail")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(payload.to_string())
-        .send()
-        .map_err(|e| format!("Outlook mail send failed: {e}"))?;
-
-    let status = response.status();
-    let body_text = response
-        .text()
-        .map_err(|e| format!("Failed to read Outlook mail response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Outlook mail send failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body_text)
-        ));
-    }
+        .body(payload.to_string());
+    oauth::text_reply(call, "Outlook mail send", "Outlook mail response")?;
 
     let recipient_count = to.len() + cc.len() + bcc.len();
     Ok(GmailSendResult {
@@ -24872,78 +24469,26 @@ fn list_microsoft_365_calendar_events_internal(
         )
         .append_pair("$orderby", "start/dateTime");
 
-    let response = client
+    let call = client
         .get(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .map_err(|e| format!("Microsoft 365 calendar lookup failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Microsoft 365 calendar response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Microsoft 365 calendar lookup failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Microsoft 365 calendar response: {e}"))?;
+        .bearer_auth(&access_token)
+        .header(reqwest::header::ACCEPT, "application/json");
+    let value = oauth::json_reply(call, "Microsoft 365 calendar lookup", "Microsoft 365 calendar response")?;
     let items = value["value"].as_array().cloned().unwrap_or_default();
     let mut events = Vec::with_capacity(items.len());
 
     for item in items {
-        let start = item["start"]["dateTime"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or_default()
-            .to_string();
-        let end = item["end"]["dateTime"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or_default()
-            .to_string();
-        let location = item["location"]["displayName"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        let start = oauth::text(&item["start"]["dateTime"]).unwrap_or_default();
+        let end = oauth::text(&item["end"]["dateTime"]).unwrap_or_default();
+        let location = oauth::text(&item["location"]["displayName"]);
 
         events.push(GoogleCalendarListEvent {
-            id: item["id"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or_default()
-                .to_string(),
-            status: item["showAs"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("busy")
-                .to_string(),
-            summary: item["subject"]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("(untitled event)")
-                .to_string(),
-            description: trim_optional_nonempty_string(item["bodyPreview"].as_str()),
+            id: oauth::text(&item["id"]).unwrap_or_default(),
+            status: oauth::text(&item["showAs"]).unwrap_or_else(|| "busy".to_string()),
+            summary: oauth::text(&item["subject"]).unwrap_or_else(|| "(untitled event)".to_string()),
+            description: oauth::text(&item["bodyPreview"]),
             location,
-            html_link: trim_optional_nonempty_string(item["webLink"].as_str()),
+            html_link: oauth::text(&item["webLink"]),
             start,
             end,
             all_day: item["isAllDay"].as_bool().unwrap_or(false),
@@ -25205,43 +24750,16 @@ fn create_microsoft_365_calendar_event_internal(
         "isAllDay": all_day,
     });
 
-    let response = client
+    let call = client
         .post("https://graph.microsoft.com/v1.0/me/calendar/events")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::browser::USER_AGENT_BROWSER,
-        )
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {access_token}"),
-        )
+        .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(payload.to_string())
-        .send()
-        .map_err(|e| format!("Microsoft 365 calendar event creation failed: {e}"))?;
-
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| format!("Failed to read Microsoft 365 calendar response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Microsoft 365 calendar event creation failed ({}): {}",
-            status.as_u16(),
-            extract_google_api_error_summary(&body)
-        ));
-    }
-
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse Microsoft 365 calendar response: {e}"))?;
-    let id = value["id"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Microsoft 365 calendar response did not include an event id".to_string())?
-        .to_string();
-    let html_link = trim_optional_nonempty_string(value["webLink"].as_str());
+        .body(payload.to_string());
+    let value = oauth::json_reply(call, "Microsoft 365 calendar event creation", "Microsoft 365 calendar response")?;
+    let id = oauth::text(&value["id"])
+        .ok_or_else(|| "Microsoft 365 calendar response did not include an event id".to_string())?;
+    let html_link = oauth::text(&value["webLink"]);
 
     Ok(GoogleCalendarEventResult {
         id,
@@ -28963,63 +28481,20 @@ fn execute_restaurant_outreach_request(
 }
 
 #[allow(dead_code)]
-pub(crate) fn configured_brave_search_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_BRAVE_SEARCH_API_KEY", "BRAVE_SEARCH_API_KEY"])
-}
-
-#[allow(dead_code)]
-pub(crate) fn configured_tavily_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_TAVILY_API_KEY", "TAVILY_API_KEY"])
-}
-
-#[allow(dead_code)]
-pub(crate) fn configured_exa_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_EXA_API_KEY", "EXA_API_KEY"])
-}
-
-#[allow(dead_code)]
-pub(crate) fn configured_firecrawl_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY"])
-}
-
-#[allow(dead_code)]
 pub(crate) fn configured_firecrawl_base_url() -> String {
-    configured_nonempty_env(&["GREENCUBE_FIRECRAWL_BASE_URL", "FIRECRAWL_BASE_URL"])
+    from_env("FIRECRAWL_BASE_URL")
         .unwrap_or_else(|| "https://api.firecrawl.dev/v2".to_string())
 }
 
 #[allow(dead_code)]
-fn configured_cohere_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_COHERE_API_KEY", "COHERE_API_KEY"])
-}
-
-#[allow(dead_code)]
 fn configured_cohere_rerank_model() -> String {
-    configured_nonempty_env(&["GREENCUBE_COHERE_RERANK_MODEL", "COHERE_RERANK_MODEL"])
+    from_env("COHERE_RERANK_MODEL")
         .unwrap_or_else(|| "rerank-v4.0-fast".to_string())
-}
-
-#[allow(dead_code)]
-fn configured_news_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_NEWS_API_KEY", "NEWS_API_KEY"])
 }
 
 #[allow(dead_code)]
 fn configured_twelve_data_api_key() -> Option<String> {
     configured_nonempty_env(&["GREENCUBE_TWELVE_DATA_API_KEY", "TWELVEDATA_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_polygon_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_POLYGON_API_KEY", "POLYGON_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_open_exchange_rates_app_id() -> Option<String> {
-    configured_nonempty_env(&[
-        "GREENCUBE_OPEN_EXCHANGE_RATES_APP_ID",
-        "OPEN_EXCHANGE_RATES_APP_ID",
-    ])
 }
 
 fn configured_foursquare_api_key() -> Option<String> {
@@ -29032,41 +28507,16 @@ fn configured_foursquare_api_key() -> Option<String> {
 }
 
 #[allow(dead_code)]
-fn configured_sportmonks_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_SPORTMONKS_API_KEY", "SPORTMONKS_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_odds_api_key() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_THE_ODDS_API_KEY", "THE_ODDS_API_KEY"])
-}
-
-#[allow(dead_code)]
-fn configured_browserless_token() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_BROWSERLESS_TOKEN", "BROWSERLESS_TOKEN"])
-}
-
-#[allow(dead_code)]
 fn configured_browserless_base_url() -> String {
-    configured_nonempty_env(&["GREENCUBE_BROWSERLESS_BASE_URL", "BROWSERLESS_BASE_URL"])
+    from_env("BROWSERLESS_BASE_URL")
         .unwrap_or_else(|| "https://production-sfo.browserless.io/content".to_string())
-}
-
-#[allow(dead_code)]
-fn configured_amadeus_client_id() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_AMADEUS_CLIENT_ID", "AMADEUS_CLIENT_ID"])
-}
-
-#[allow(dead_code)]
-fn configured_amadeus_client_secret() -> Option<String> {
-    configured_nonempty_env(&["GREENCUBE_AMADEUS_CLIENT_SECRET", "AMADEUS_CLIENT_SECRET"])
 }
 
 #[allow(dead_code)]
 fn configured_amadeus_credentials() -> Option<(String, String)> {
     Some((
-        configured_amadeus_client_id()?,
-        configured_amadeus_client_secret()?,
+        from_env("AMADEUS_CLIENT_ID")?,
+        from_env("AMADEUS_CLIENT_SECRET")?,
     ))
 }
 
@@ -29179,7 +28629,7 @@ fn try_brave_answers_direct_answer(prompt: &str) -> Option<String> {
         return None;
     }
 
-    let Some(api_key) = configured_brave_search_api_key() else {
+    let Some(api_key) = from_env("BRAVE_SEARCH_API_KEY") else {
         return None;
     };
 
@@ -32048,7 +31498,7 @@ fn try_polygon_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchResul
         return None;
     }
 
-    let api_key = configured_polygon_api_key()?;
+    let api_key = from_env("POLYGON_API_KEY")?;
     let (symbol, label, kind) = extract_market_quote_target(query)?;
     let polygon_symbol = polygon_supported_equity_symbol(&symbol, kind)?;
     let requested_url = address_with(
@@ -32157,7 +31607,7 @@ fn try_twelve_data_quote_lookup(query: &str) -> Option<OperatorBrowserWebSearchR
 
 #[allow(dead_code)]
 fn try_open_exchange_rates_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
-    let app_id = configured_open_exchange_rates_app_id()?;
+    let app_id = from_env("OPEN_EXCHANGE_RATES_APP_ID")?;
     let (from, to, amount) = extract_exchange_rate_target(query)?;
     let requested_url = address_with(
         "https://openexchangerates.org/api/latest.json",
@@ -32208,7 +31658,7 @@ fn try_newsapi_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult> {
         return None;
     }
 
-    let api_key = configured_news_api_key()?;
+    let api_key = from_env("NEWS_API_KEY")?;
     let topic = extract_news_topic(query).unwrap_or_else(|| "world".to_string());
     let requested_url = address_with(
         "https://newsapi.org/v2/everything",
@@ -32317,7 +31767,7 @@ fn try_the_odds_api_lookup(query: &str) -> Option<OperatorBrowserWebSearchResult
         return None;
     }
 
-    let api_key = configured_odds_api_key()?;
+    let api_key = from_env("THE_ODDS_API_KEY")?;
     let sport_key = detect_odds_sport(query);
     let endpoint = format!("https://api.the-odds-api.com/v4/sports/{sport_key}/odds/");
     let requested_url = address_with(
@@ -32424,7 +31874,7 @@ fn try_sportmonks_livescore_lookup(query: &str) -> Option<OperatorBrowserWebSear
         return None;
     }
 
-    let api_key = configured_sportmonks_api_key()?;
+    let api_key = from_env("SPORTMONKS_API_KEY")?;
     let requested_url = address_with("https://api.sportmonks.com/v3/football/livescores", &[("api_token", &api_key)])?;
 
     log::info!("[search] trying Sportmonks livescores");
@@ -34192,7 +33642,7 @@ fn try_rerank_search_items_with_cohere(
         return None;
     }
 
-    let api_key = configured_cohere_api_key()?;
+    let api_key = from_env("COHERE_API_KEY")?;
     let client = crate::browser::make_http_client(8).ok()?;
     let documents = items
         .iter()
@@ -34797,7 +34247,7 @@ fn run_operator_web_search_query_live(
     // that is asked first.
     let mut primary_providers: Vec<fn(&str, usize) -> ProviderSearchRun> =
         vec![run_youcom_keyless_search, run_yahoo_html_search];
-    if configured_brave_search_api_key().is_some() {
+    if from_env("BRAVE_SEARCH_API_KEY").is_some() {
         primary_providers.insert(0, run_brave_api_search);
     }
     // Wikipedia beside them on every general question, not only when all else
