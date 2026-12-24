@@ -11,6 +11,7 @@ on:
     branches: ["**"]
     paths:
       - .github/workflows/build-check-vulkan.yml
+      - scripts/install-llvm.ps1
       - scripts/stage-engine.mjs
       - src-tauri/tauri.engine.conf.json
 
@@ -35,6 +36,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: LLVM (the machine's own is too old for its Visual Studio)
+        shell: pwsh
+        run: ./scripts/install-llvm.ps1
+
       - name: Rust toolchain (stable)
         uses: dtolnay/rust-toolchain@stable
 
@@ -46,14 +51,6 @@ jobs:
 
       - name: Install Ninja
         run: choco install ninja -y --no-progress
-
-      - name: LLVM first on PATH (Visual Studio has a clang-cl of its own)
-        shell: pwsh
-        run: |
-          $llvm = 'C:\Program Files\LLVM\bin'
-          if (-not (Test-Path "$llvm\clang-cl.exe") -or -not (Test-Path "$llvm\libomp.dll")) { throw "LLVM with libomp.dll is not at $llvm" }
-          $llvm | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-          & "$llvm\clang-cl.exe" --version
 
       - name: Install Vulkan SDK
         uses: jakoch/install-vulkan-sdk-action@v1
