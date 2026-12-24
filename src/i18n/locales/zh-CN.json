@@ -975,6 +975,7 @@
   "Remove project": "移除项目",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "“{name}”将从此列表中移除。文件夹及其中的文件仍保留在这台电脑上。",
   "Remove": "移除",
+  "Removing…": "正在移除…",
   "Connected": "已连接",
   "Forget": "忘记",
   "Connect": "连接",
