@@ -32202,19 +32202,30 @@ fn operator_web_answer_query_attempt_limit(prompt: &str) -> usize {
     }
 }
 
-fn push_unique_operator_web_search_query(
-    queries: &mut Vec<String>,
-    seen: &mut HashSet<String>,
-    candidate: impl Into<String>,
-) {
-    let candidate = normalize_auto_web_lookup_text(&candidate.into());
-    if candidate.is_empty() {
-        return;
+/// The searches to try, in order, each one once.
+#[derive(Default)]
+struct SearchQueries {
+    list: Vec<String>,
+    seen: HashSet<String>,
+}
+
+impl SearchQueries {
+    /// The search as it would be sent, unless it is empty or was there before.
+    fn fresh(&mut self, candidate: impl Into<String>) -> Option<String> {
+        let candidate = normalize_auto_web_lookup_text(&candidate.into());
+        (!candidate.is_empty() && self.seen.insert(candidate.to_lowercase())).then_some(candidate)
     }
 
-    let key = candidate.to_lowercase();
-    if seen.insert(key) {
-        queries.push(candidate);
+    fn add(&mut self, candidate: impl Into<String>) {
+        let candidate = self.fresh(candidate);
+        self.list.extend(candidate);
+    }
+
+    /// One search per ending: "{subject} roster", "{subject} squad".
+    fn add_each(&mut self, subject: &str, endings: &[&str]) {
+        for ending in endings {
+            self.add(format!("{subject} {ending}"));
+        }
     }
 }
 
@@ -32284,161 +32295,52 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
     let normalized = normalize_auto_web_lookup_text(prompt);
     let search_seed = normalized.as_str();
     let lower = crate::text_safe::lower(&search_seed);
-    let mut queries = Vec::new();
-    let mut seen = HashSet::new();
+    let mut queries = SearchQueries::default();
 
     // Multi-part current questions need one strong query per requested fact
     // before generic expansion. Otherwise the first classifier (for example
     // "next launch") can consume the whole attempt budget and starve the
     // second part (for example "what went wrong on the previous launch").
     for query in build_compound_live_lookup_queries(search_seed) {
-        push_unique_operator_web_search_query(&mut queries, &mut seen, query);
+        queries.add(query);
     }
 
     let current_year = current_operator_web_lookup_year();
     if let Some(subject) = extract_next_fixture_subject(search_seed) {
         if let Some(year) = current_year {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} next match official {year}"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} fixtures {year} official"),
-            );
+            queries.add(format!("{subject} next match official {year}"));
+            queries.add(format!("{subject} fixtures {year} official"));
         }
-
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} next match official"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} next match"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} fixtures"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} next game"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} schedule"),
-        );
+        queries.add_each(&subject, &["next match official", "next match", "fixtures", "next game", "schedule"]);
     }
 
     if looks_like_roster_lookup(search_seed) {
         if let Some(subject) = build_roster_search_subject(search_seed) {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} roster"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} squad"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} current roster"),
-            );
+            queries.add_each(&subject, &["roster", "squad", "current roster"]);
             if subject.contains("basketball") {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} euroleague roster"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} baloncesto roster"),
-                );
+                queries.add_each(&subject, &["euroleague roster", "baloncesto roster"]);
             }
             if let Some((season_start, season_end)) = current_operator_team_season_years() {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} roster {season_start}-{season_end}"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} roster {season_start}/{season_end}"),
-                );
+                queries.add(format!("{subject} roster {season_start}-{season_end}"));
+                queries.add(format!("{subject} roster {season_start}/{season_end}"));
             }
         }
     }
 
     if let Some(window) = current_events_time_window(search_seed) {
         if looks_like_broad_current_events_lookup(search_seed) {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("major events {window}"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("important events {window}"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("major news {window}"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("upcoming events {window}"),
-            );
+            for what in ["major events", "important events", "major news", "upcoming events"] {
+                queries.add(format!("{what} {window}"));
+            }
         }
     }
 
     if looks_like_current_event_outcome_lookup(search_seed) {
         if let Some(subject) = build_current_event_outcome_subject(search_seed) {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} result"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} outcome"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} what happened"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} recap"),
-            );
+            queries.add_each(&subject, &["result", "outcome", "what happened", "recap"]);
             if let Some(window) = current_events_time_window(&normalized) {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} {window} result"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} {window} outcome"),
-                );
+                queries.add(format!("{subject} {window} result"));
+                queries.add(format!("{subject} {window} outcome"));
             }
         }
     }
@@ -32450,169 +32352,55 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
                 || search_seed.starts_with("at what time")
                 || search_seed.contains(" time ");
             if wants_time {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} next launch time"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} scheduled time"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("next {subject} exact time"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} time"),
-                );
+                queries.add_each(&subject, &["next launch time", "scheduled time"]);
+                queries.add(format!("next {subject} exact time"));
+                queries.add_each(&subject, &["time"]);
             }
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} next launch date"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} next date"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} target date"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} net"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("next {subject} exact date"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} schedule"),
-            );
+            queries.add_each(&subject, &["next launch date", "next date", "target date", "net"]);
+            queries.add(format!("next {subject} exact date"));
+            queries.add_each(&subject, &["schedule"]);
         }
     }
 
     if looks_like_price_lookup(search_seed) {
         if let Some(subject) = extract_price_subject_label(search_seed) {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} price"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} current price"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} price today"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} spot price"),
-            );
+            queries.add_each(&subject, &["price", "current price", "price today", "spot price"]);
         }
     }
 
     if let Some(subject) = extract_capital_subject(search_seed) {
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("capital of {subject}"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} capital city"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} capital"),
-        );
+        queries.add(format!("capital of {subject}"));
+        queries.add_each(&subject, &["capital city", "capital"]);
     }
 
     if let Some(subject) = extract_authorship_subject(search_seed) {
-        push_unique_operator_web_search_query(&mut queries, &mut seen, format!("{subject} author"));
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} written by"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} novel author"),
-        );
+        queries.add_each(&subject, &["author", "written by", "novel author"]);
     }
 
     if let Some((role, subject)) = extract_public_figure_target(search_seed) {
-        let role_label = role.label();
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("current {role_label} of {subject}"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("who is the {role_label} of {subject}"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} {role_label} current"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} {role_label} incumbent"),
-        );
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{subject} {role_label} officeholder"),
-        );
+        let role = role.label();
+        queries.add(format!("current {role} of {subject}"));
+        queries.add(format!("who is the {role} of {subject}"));
+        queries.add_each(&format!("{subject} {role}"), &["current", "incumbent", "officeholder"]);
     }
 
     if looks_like_pope_lookup(search_seed) {
-        push_unique_operator_web_search_query(&mut queries, &mut seen, "current pope");
-        push_unique_operator_web_search_query(&mut queries, &mut seen, "who is the pope now");
-        push_unique_operator_web_search_query(&mut queries, &mut seen, "current pope biography");
+        queries.add("current pope");
+        queries.add("who is the pope now");
+        queries.add("current pope biography");
         if lower.contains("last") || lower.contains("previous") || lower.contains("10") {
-            push_unique_operator_web_search_query(&mut queries, &mut seen, "last 10 popes list");
-            push_unique_operator_web_search_query(&mut queries, &mut seen, "recent popes in order");
-            push_unique_operator_web_search_query(&mut queries, &mut seen, "list of popes recent");
+            queries.add("last 10 popes list");
+            queries.add("recent popes in order");
+            queries.add("list of popes recent");
         }
     }
 
     if looks_like_compound_live_lookup(search_seed) {
         let stripped = strip_question_prefix(search_seed);
-        if !stripped.is_empty() {
-            for separator in [" and also ", " and ", " also ", " plus "] {
-                if stripped.to_lowercase().contains(separator.trim()) {
-                    for part in stripped
-                        .split(separator)
-                        .map(str::trim)
-                        .filter(|part| !part.is_empty())
-                    {
-                        push_unique_operator_web_search_query(&mut queries, &mut seen, part);
-                    }
+        for separator in [" and also ", " and ", " also ", " plus "] {
+            if stripped.to_lowercase().contains(separator.trim()) {
+                for part in stripped.split(separator) {
+                    queries.add(part.trim());
                 }
             }
         }
@@ -32621,55 +32409,24 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
     if looks_like_general_factual_lookup(search_seed) {
         let stripped = strip_question_prefix(search_seed);
         if !stripped.is_empty() && stripped != lower {
-            push_unique_operator_web_search_query(&mut queries, &mut seen, stripped.clone());
+            queries.add(stripped.as_str());
             if !stripped.contains("facts about") && !stripped.contains("information about") {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{stripped} facts"),
-                );
+                queries.add_each(&stripped, &["facts"]);
             }
         }
     }
 
     if looks_like_book_lookup(search_seed) {
         if let Some(subject) = extract_book_lookup_subject(search_seed) {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} book"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{subject} novel"),
-            );
+            queries.add_each(&subject, &["book", "novel"]);
         }
     }
 
     if looks_like_research_lookup(search_seed) {
         if let Some(topic) = extract_research_topic(search_seed) {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{topic} research paper"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{topic} study"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{topic} scholarly article"),
-            );
+            queries.add_each(&topic, &["research paper", "study", "scholarly article"]);
             if looks_like_pubmed_query(search_seed) {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{topic} pubmed"),
-                );
+                queries.add_each(&topic, &["pubmed"]);
             }
         }
     }
@@ -32678,52 +32435,26 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
         if let Some((subject, location)) = extract_place_lookup_subject(search_seed) {
             let subject = clean_nominatim_place_subject(&subject);
             if let Some(location) = location {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("{subject} in {location}"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("best {subject} in {location}"),
-                );
+                queries.add(format!("{subject} in {location}"));
+                queries.add(format!("best {subject} in {location}"));
             } else {
-                push_unique_operator_web_search_query(
-                    &mut queries,
-                    &mut seen,
-                    format!("best {subject}"),
-                );
+                queries.add(format!("best {subject}"));
             }
         }
     }
 
     if looks_like_flight_lookup(search_seed) {
-        if let Some((origin, destination, departure_date)) =
-            extract_flight_route_search(search_seed)
-        {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{origin} to {destination} flights {departure_date}"),
-            );
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{origin} {destination} airfare {departure_date}"),
-            );
+        if let Some((origin, destination, departure_date)) = extract_flight_route_search(search_seed) {
+            queries.add(format!("{origin} to {destination} flights {departure_date}"));
+            queries.add(format!("{origin} {destination} airfare {departure_date}"));
         }
     }
 
     if looks_like_odds_lookup(search_seed) && !lower.contains("odds") {
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{search_seed} odds"),
-        );
+        queries.add(format!("{search_seed} odds"));
     }
 
-    push_unique_operator_web_search_query(&mut queries, &mut seen, normalized.clone());
+    queries.add(search_seed);
 
     // "What is CRISPR? 2026" finds this year's news, not what CRISPR is: the
     // year only helps a question about something that changes.
@@ -32734,31 +32465,17 @@ fn build_operator_web_answer_query_candidates(prompt: &str) -> Vec<String> {
         || looks_like_current_event_outcome_lookup(&normalized);
     if about_now && !contains_four_digit_year(&normalized) {
         if let Some(year) = current_year {
-            push_unique_operator_web_search_query(
-                &mut queries,
-                &mut seen,
-                format!("{normalized} {year}"),
-            );
+            queries.add(format!("{normalized} {year}"));
         }
     }
-
     if lower.contains("news") && !lower.contains("latest") {
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("latest {normalized}"),
-        );
+        queries.add(format!("latest {normalized}"));
     }
-
     if lower.contains("weather") && !lower.contains("forecast") {
-        push_unique_operator_web_search_query(
-            &mut queries,
-            &mut seen,
-            format!("{normalized} forecast"),
-        );
+        queries.add(format!("{normalized} forecast"));
     }
 
-    queries
+    queries.list
 }
 
 fn normalize_search_query_candidate(text: &str) -> Option<String> {
@@ -33094,27 +32811,20 @@ fn build_operator_web_answer_query_candidates_with_extra(
     prompt: &str,
     extra_queries: &[String],
 ) -> Vec<String> {
-    let mut queries = Vec::new();
-    let mut seen = HashSet::new();
-
-    for query in extra_queries {
-        if let Some(normalized) = normalize_search_query_candidate(query) {
-            push_unique_operator_web_search_query(&mut queries, &mut seen, normalized);
-        }
+    let mut queries = SearchQueries::default();
+    for query in extra_queries.iter().filter_map(|query| normalize_search_query_candidate(query)) {
+        queries.add(query);
     }
     // Second, where it always runs: news searched with today's date.
-    if let Some(dated) = dated_news_query(prompt, queries.first().map(String::as_str)) {
-        if !seen.contains(&dated.to_lowercase()) {
-            seen.insert(dated.to_lowercase());
-            queries.insert(queries.len().min(1), dated);
+    if let Some(dated) = dated_news_query(prompt, queries.list.first().map(String::as_str)) {
+        if queries.seen.insert(dated.to_lowercase()) {
+            queries.list.insert(queries.list.len().min(1), dated);
         }
     }
-
     for query in build_operator_web_answer_query_candidates(prompt) {
-        push_unique_operator_web_search_query(&mut queries, &mut seen, query);
+        queries.add(query);
     }
-
-    queries
+    queries.list
 }
 
 /// Words a web question uses to ask, not what it asks about, in both
@@ -33635,80 +33345,36 @@ fn shared_compound_live_lookup_subject(clauses: &[String]) -> Option<String> {
 }
 
 fn build_compound_live_lookup_queries(prompt: &str) -> Vec<String> {
+    const PRIOR_SUBJECT: &[&str] = &[" it ", " one ", " that ", " its ", "last one", "previous one", "latest one"];
     let clauses = split_compound_live_lookup_clauses(prompt);
     if clauses.len() < 2 {
         return Vec::new();
     }
 
     let subject = shared_compound_live_lookup_subject(&clauses);
-    let mut primary = Vec::new();
+    let mut queries = SearchQueries::default();
     let mut secondary = Vec::new();
-    let mut seen = HashSet::new();
-
     for clause in &clauses {
-        if looks_like_upcoming_event_lookup(clause) {
-            if let Some(subject) = subject.as_deref() {
-                push_unique_operator_web_search_query(
-                    &mut primary,
-                    &mut seen,
-                    format!("{subject} next launch date official"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut secondary,
-                    &mut seen,
-                    format!("{subject} target date schedule"),
-                );
-            } else {
-                push_unique_operator_web_search_query(&mut primary, &mut seen, clause);
+        let spoken = format!(" {} ", crate::text_safe::lower(&clause));
+        let speaks_of_it = PRIOR_SUBJECT.iter().any(|term| spoken.contains(term));
+        let searched_as = if looks_like_upcoming_event_lookup(clause) {
+            Some(("next launch date official", "target date schedule"))
+        } else if clause_asks_for_event_outcome(clause) {
+            Some(("latest outcome what went wrong", "previous test result failure"))
+        } else {
+            None
+        };
+        match (searched_as, subject.as_deref()) {
+            (Some((first, second)), Some(subject)) => {
+                queries.add(format!("{subject} {first}"));
+                secondary.extend(queries.fresh(format!("{subject} {second}")));
             }
-            continue;
+            (None, Some(subject)) if speaks_of_it => queries.add(format!("{clause} {subject}")),
+            _ => queries.add(clause),
         }
-
-        if clause_asks_for_event_outcome(clause) {
-            if let Some(subject) = subject.as_deref() {
-                push_unique_operator_web_search_query(
-                    &mut primary,
-                    &mut seen,
-                    format!("{subject} latest outcome what went wrong"),
-                );
-                push_unique_operator_web_search_query(
-                    &mut secondary,
-                    &mut seen,
-                    format!("{subject} previous test result failure"),
-                );
-            } else {
-                push_unique_operator_web_search_query(&mut primary, &mut seen, clause);
-            }
-            continue;
-        }
-
-        let lower = crate::text_safe::lower(&clause);
-        let refers_to_prior_subject = [
-            " it ",
-            " one ",
-            " that ",
-            " its ",
-            "last one",
-            "previous one",
-            "latest one",
-        ]
-        .iter()
-        .any(|term| format!(" {lower} ").contains(term));
-        if refers_to_prior_subject {
-            if let Some(subject) = subject.as_deref() {
-                push_unique_operator_web_search_query(
-                    &mut primary,
-                    &mut seen,
-                    format!("{clause} {subject}"),
-                );
-                continue;
-            }
-        }
-        push_unique_operator_web_search_query(&mut primary, &mut seen, clause);
     }
-
-    primary.extend(secondary);
-    primary
+    queries.list.extend(secondary);
+    queries.list
 }
 
 fn looks_like_pope_lookup(prompt: &str) -> bool {
@@ -34007,282 +33673,100 @@ fn score_operator_web_search_item_for_prompt(
     let snippet_lower = crate::text_safe::lower(&item.snippet);
     let url_lower = crate::text_safe::lower(&item.url);
     let combined = format!("{title_lower} {snippet_lower} {url_lower}");
+    let from = |domain: &str| source_domain_contains(&item.url, domain);
+    // Points for every one of the words the result has.
+    let each = |points: i32, words: &[&str]| points * words.iter().filter(|word| combined.contains(**word)).count() as i32;
+    // More when the title says it than when the rest does.
+    let said = |words: &str, in_title: i32, elsewhere: i32| {
+        if title_lower.contains(words) {
+            in_title
+        } else if combined.contains(words) {
+            elsewhere
+        } else {
+            0
+        }
+    };
     let mut score = 0;
 
     for keyword in extract_operator_web_search_keywords(&effective_prompt) {
-        let klen = keyword.len();
+        let long = keyword.len() >= 7;
         // Title match is worth much more — it means the page IS about this subject.
         // Snippet/URL matches mean the subject is only mentioned in passing.
         if title_lower.contains(&keyword) {
-            score += if klen >= 7 { 14 } else { 10 };
+            score += if long { 14 } else { 10 };
         } else if snippet_lower.contains(&keyword) || url_lower.contains(&keyword) {
-            score += if klen >= 7 { 3 } else { 2 };
+            score += if long { 3 } else { 2 };
         }
     }
 
-    let is_fixture_lookup = looks_like_next_fixture_lookup(&effective_prompt);
-    let is_roster_query = looks_like_roster_lookup(&effective_prompt);
-    let is_broad_current_events = looks_like_broad_current_events_lookup(&effective_prompt);
-    let is_current_event_outcome = looks_like_current_event_outcome_lookup(&effective_prompt);
-    let is_upcoming_event_lookup = looks_like_upcoming_event_lookup(&effective_prompt);
-    let is_price_lookup = looks_like_price_lookup(&effective_prompt);
-    let public_figure_target = extract_public_figure_target(&effective_prompt);
-    if is_fixture_lookup {
-        for bonus_term in [
-            "next match",
-            "next game",
-            "next fixture",
-            "upcoming",
-            "fixture",
-            "fixtures",
-            "schedule",
-            "matchday",
-            "jornada",
-            "tickets",
-            "official",
-        ] {
-            if combined.contains(bonus_term) {
-                score += 4;
-            }
-        }
-
-        if source_domain_contains(&item.url, "realmadrid.com") {
+    if looks_like_next_fixture_lookup(&effective_prompt) {
+        score += each(4, &[
+            "next match", "next game", "next fixture", "upcoming", "fixture", "fixtures", "schedule", "matchday", "jornada", "tickets", "official",
+        ]);
+        if from("realmadrid.com") {
             score += 18;
-        } else if source_domain_contains(&item.url, "laliga.com")
-            || source_domain_contains(&item.url, "espn.com")
-            || source_domain_contains(&item.url, "uefa.com")
-        {
+        } else if from("laliga.com") || from("espn.com") || from("uefa.com") {
             score += 10;
         }
     }
 
-    if is_roster_query {
-        for bonus_term in [
-            "roster",
-            "squad",
-            "players",
-            "player",
-            "lineup",
-            "depth chart",
-            "basketball",
-            "baloncesto",
-            "euroleague",
-            "eurobasket",
-            "proballers",
-        ] {
-            if combined.contains(bonus_term) {
-                score += 5;
-            }
-        }
-
+    if looks_like_roster_lookup(&effective_prompt) {
+        const BASKETBALL: &[&str] = &["basketball", "baloncesto", "euroleague", "eurobasket", "proballers"];
+        score += each(5, &["roster", "squad", "players", "player", "lineup", "depth chart"]) + each(5, BASKETBALL);
         if effective_prompt.to_lowercase().contains("basketball") {
-            if combined.contains("basketball")
-                || combined.contains("baloncesto")
-                || combined.contains("euroleague")
-                || combined.contains("eurobasket")
-                || combined.contains("proballers")
-            {
+            if each(1, BASKETBALL) > 0 {
                 score += 12;
             }
-            if combined.contains("laliga")
-                || combined.contains("bernabeu")
-                || combined.contains("fixture")
-                || combined.contains("matchday")
-                || combined.contains("real madrid cf season")
-            {
+            if each(1, &["laliga", "bernabeu", "fixture", "matchday", "real madrid cf season"]) > 0 {
                 score -= 10;
             }
         }
     }
 
-    if is_broad_current_events {
-        for bonus_term in [
-            "news",
-            "headline",
-            "headlines",
-            "event",
-            "events",
-            "upcoming",
-            "calendar",
-            "schedule",
-            "summit",
-            "meeting",
-            "earnings",
-            "launch",
-            "release",
-            "election",
-            "reuters",
-            "apnews",
-            "bbc",
-            "bloomberg",
-            "guardian",
-        ] {
-            if combined.contains(bonus_term) {
-                score += 4;
-            }
-        }
-
-        for penalty_term in [
-            "international days",
-            "national today",
-            "holiday calendar",
-            "awareness day",
-            "you're in the right place",
-        ] {
-            if combined.contains(penalty_term) {
-                score -= 10;
-            }
-        }
-
-        if title_lower.starts_with("tomorrow |")
-            || title_lower.starts_with("today |")
-            || title_lower == "tomorrow"
-            || title_lower == "today"
-        {
+    if looks_like_broad_current_events_lookup(&effective_prompt) {
+        score += each(4, &[
+            "news", "headline", "headlines", "event", "events", "upcoming", "calendar", "schedule", "summit", "meeting", "earnings", "launch",
+            "release", "election", "reuters", "apnews", "bbc", "bloomberg", "guardian",
+        ]);
+        score -= each(10, &["international days", "national today", "holiday calendar", "awareness day", "you're in the right place"]);
+        if title_lower.starts_with("tomorrow |") || title_lower.starts_with("today |") || title_lower == "tomorrow" || title_lower == "today" {
             score -= 8;
         }
     }
 
-    if is_current_event_outcome {
-        for bonus_term in [
-            "result",
-            "outcome",
-            "what happened",
-            "recap",
-            "summary",
-            "successful",
-            "success",
-            "failed",
-            "failure",
-            "exploded",
-            "landed",
-            "reached orbit",
-            "splashdown",
-            "ended",
-            "scrubbed",
-            "postponed",
-            "delayed",
-        ] {
-            if combined.contains(bonus_term) {
-                score += 5;
-            }
-        }
-
-        for penalty_term in [
-            "schedule",
-            "upcoming",
-            "launch schedule",
-            "rocket launch schedule",
-            "track upcoming",
-            "live stream info",
-            "watch live",
-            "calendar",
-            "tomorrow |",
-            "today |",
-        ] {
-            if combined.contains(penalty_term) {
-                score -= 12;
-            }
-        }
+    if looks_like_current_event_outcome_lookup(&effective_prompt) {
+        score += each(5, &[
+            "result", "outcome", "what happened", "recap", "summary", "successful", "success", "failed", "failure", "exploded", "landed",
+            "reached orbit", "splashdown", "ended", "scrubbed", "postponed", "delayed",
+        ]);
+        score -= each(12, &[
+            "schedule", "upcoming", "launch schedule", "rocket launch schedule", "track upcoming", "live stream info", "watch live", "calendar",
+            "tomorrow |", "today |",
+        ]);
     }
 
-    if is_upcoming_event_lookup {
-        for bonus_term in [
-            "next launch",
-            "next flight",
-            "next mission",
-            "launch date",
-            "target date",
-            "net",
-            "schedule",
-            "upcoming",
-            "official",
-            "announced",
-            "planned",
-        ] {
-            if combined.contains(bonus_term) {
-                score += 4;
-            }
-        }
-
-        for penalty_term in [
-            "how to use a comma",
-            "grammar",
-            "wikipedia",
-            "scrubbed at last minute",
-            "scrubbed on",
-            "watch live",
-        ] {
-            if combined.contains(penalty_term) {
-                score -= 8;
-            }
-        }
+    if looks_like_upcoming_event_lookup(&effective_prompt) {
+        score += each(4, &[
+            "next launch", "next flight", "next mission", "launch date", "target date", "net", "schedule", "upcoming", "official", "announced", "planned",
+        ]);
+        score -= each(8, &["how to use a comma", "grammar", "wikipedia", "scrubbed at last minute", "scrubbed on", "watch live"]);
     }
 
-    if is_price_lookup {
+    if looks_like_price_lookup(&effective_prompt) {
         if let Some(subject) = extract_price_subject_label(&effective_prompt) {
-            let subject_lower = crate::text_safe::lower(&subject);
-            if title_lower.contains(&subject_lower) {
-                score += 12;
-            } else if combined.contains(&subject_lower) {
-                score += 6;
-            }
+            score += said(&crate::text_safe::lower(&subject), 12, 6);
         }
-
-        for bonus_term in ["price", "spot", "quote", "ounce", "oz", "usd"] {
-            if combined.contains(bonus_term) {
-                score += 3;
-            }
-        }
+        score += each(3, &["price", "spot", "quote", "ounce", "oz", "usd"]);
     }
 
-    if let Some((role, subject)) = &public_figure_target {
-        let role_term = role.label().to_lowercase();
-        let subject_lower = crate::text_safe::lower(&subject);
-
-        if title_lower.contains(&role_term) {
-            score += 10;
-        } else if combined.contains(&role_term) {
-            score += 5;
-        }
-
-        if title_lower.contains(&subject_lower) {
-            score += 12;
-        } else if combined.contains(&subject_lower) {
-            score += 6;
-        }
-
-        for bonus_term in [
-            "current",
-            "incumbent",
-            "officeholder",
-            "head of government",
-            "government",
-        ] {
-            if combined.contains(bonus_term) {
-                score += 3;
-            }
-        }
+    if let Some((role, subject)) = extract_public_figure_target(&effective_prompt) {
+        score += said(&role.label().to_lowercase(), 10, 5) + said(&crate::text_safe::lower(&subject), 12, 6);
+        score += each(3, &["current", "incumbent", "officeholder", "head of government", "government"]);
     }
 
-    for penalty_term in [
-        "dictionary",
-        "meaning",
-        "definition",
-        "grammar",
-        "translate",
-        "translation",
-        "cambridge",
-    ] {
-        if combined.contains(penalty_term) {
-            score -= 12;
-        }
-    }
+    score -= each(12, &["dictionary", "meaning", "definition", "grammar", "translate", "translation", "cambridge"]);
 
-    score += source_trust_score(&item.url, prompt, &item.title, &item.snippet);
-    score += source_freshness_score(&combined, prompt);
-
-    score
+    score + source_trust_score(&item.url, prompt, &item.title, &item.snippet) + source_freshness_score(&combined, prompt)
 }
 
 fn should_skip_low_relevance_search_result(
