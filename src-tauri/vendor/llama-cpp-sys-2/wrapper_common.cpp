@@ -313,9 +313,65 @@ static void llama_rs_assign_tokens(
     dst.assign(tokens, tokens + count);
 }
 
-extern "C" struct llama_rs_mtp_speculative * llama_rs_mtp_speculative_init(
+static enum common_speculative_type llama_rs_spec_kind_to_type(int32_t spec_kind) {
+    switch (spec_kind) {
+        case 1: return COMMON_SPECULATIVE_TYPE_DRAFT_MTP;
+        case 2: return COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH;
+        case 3: return COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2;
+        case 4: return COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK;
+        case 5: return COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
+        case 6: return COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3;
+        default: return COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE;
+    }
+}
+
+static int32_t llama_rs_spec_type_to_kind(enum common_speculative_type t) {
+    switch (t) {
+        case COMMON_SPECULATIVE_TYPE_DRAFT_MTP:      return 1;
+        case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH:   return 2;
+        case COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2:  return 3;
+        case COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK:   return 4;
+        case COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR: return 5;
+        case COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3:   return 6;
+        default:                                     return 0;
+    }
+}
+
+extern "C" int32_t llama_rs_speculative_kind_from_gguf(const char * draft_path) {
+    if (!draft_path || !*draft_path) {
+        return 0;
+    }
+    try {
+        const auto types = common_speculative_types_from_gguf(draft_path);
+        for (const auto t : types) {
+            const int32_t kind = llama_rs_spec_type_to_kind(t);
+            if (kind != 0) {
+                return kind;
+            }
+        }
+        return 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+extern "C" bool llama_rs_speculative_are_compatible(
+    const struct llama_model * model_tgt,
+    const struct llama_model * model_dft) {
+    if (!model_tgt || !model_dft) {
+        return false;
+    }
+    try {
+        return common_speculative_are_compatible(model_tgt, model_dft);
+    } catch (...) {
+        return false;
+    }
+}
+
+extern "C" struct llama_rs_mtp_speculative * llama_rs_speculative_init_ex(
     struct llama_context * ctx_tgt,
     struct llama_context * ctx_dft,
+    int32_t spec_kind,
     int32_t n_max,
     int32_t n_min,
     float p_min) {
@@ -324,8 +380,14 @@ extern "C" struct llama_rs_mtp_speculative * llama_rs_mtp_speculative_init(
     }
 
     try {
+        const struct llama_model * model_tgt = llama_get_model(ctx_tgt);
+        const struct llama_model * model_dft = llama_get_model(ctx_dft);
+        if (!model_tgt || !model_dft || !common_speculative_are_compatible(model_tgt, model_dft)) {
+            return nullptr;
+        }
+
         auto wrapper = std::make_unique<llama_rs_mtp_speculative>();
-        wrapper->params.types = { COMMON_SPECULATIVE_TYPE_DRAFT_MTP };
+        wrapper->params.types = { llama_rs_spec_kind_to_type(spec_kind) };
         wrapper->params.draft.ctx_tgt = ctx_tgt;
         wrapper->params.draft.ctx_dft = ctx_dft;
         wrapper->params.draft.n_max = n_max;
@@ -342,6 +404,15 @@ extern "C" struct llama_rs_mtp_speculative * llama_rs_mtp_speculative_init(
     } catch (...) {
         return nullptr;
     }
+}
+
+extern "C" struct llama_rs_mtp_speculative * llama_rs_mtp_speculative_init(
+    struct llama_context * ctx_tgt,
+    struct llama_context * ctx_dft,
+    int32_t n_max,
+    int32_t n_min,
+    float p_min) {
+    return llama_rs_speculative_init_ex(ctx_tgt, ctx_dft, 1, n_max, n_min, p_min);
 }
 
 extern "C" void llama_rs_mtp_speculative_free(struct llama_rs_mtp_speculative * spec) {

@@ -83,6 +83,27 @@ extern "C" {
     ) -> *mut llama_rs_mtp_speculative;
 }
 extern "C" {
+    pub fn llama_rs_speculative_init_ex(
+        ctx_tgt: *mut llama_context,
+        ctx_dft: *mut llama_context,
+        spec_kind: i32,
+        n_max: i32,
+        n_min: i32,
+        p_min: f32,
+    ) -> *mut llama_rs_mtp_speculative;
+}
+extern "C" {
+    pub fn llama_rs_speculative_kind_from_gguf(
+        draft_path: *const ::std::os::raw::c_char,
+    ) -> i32;
+}
+extern "C" {
+    pub fn llama_rs_speculative_are_compatible(
+        model_tgt: *const llama_model,
+        model_dft: *const llama_model,
+    ) -> bool;
+}
+extern "C" {
     pub fn llama_rs_mtp_speculative_free(spec: *mut llama_rs_mtp_speculative);
 }
 extern "C" {
