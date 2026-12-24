@@ -19,6 +19,8 @@ const NAMES: &[(&str, &str)] = &[
     ("rupees", "inr"), ("rupee", "inr"), ("rupias", "inr"),
     ("usd", "usd"), ("eur", "eur"), ("gbp", "gbp"), ("jpy", "jpy"), ("cad", "cad"), ("aud", "aud"), ("chf", "chf"),
     ("cny", "cny"), ("inr", "inr"), ("mxn", "mxn"),
+    ("us $", "usd"), ("ca $", "cad"), ("au $", "aud"), ("mx $", "mxn"),
+    ("€", "eur"), ("$", "usd"), ("£", "gbp"), ("¥", "jpy"),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,10 +35,24 @@ use Word::{Amount, Currency, Other};
 /// ("1.500", "10 000", "20 mil", "2 million", "5k").
 fn words(query: &str) -> Vec<Word> {
     let plain = without_accents(&query.to_lowercase());
-    // "20euros" is two words, "eur/usd" too; a number keeps its separators.
+    // "20euros" is two words, "eur/usd" too, "€250" and "100€ -> $" keep their symbols; a number keeps its separators.
     let mut raw: Vec<String> = vec![];
     let mut last = ' ';
-    for ch in plain.chars() {
+    let mut chars = plain.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if matches!(ch, '€' | '$' | '£' | '¥') {
+            raw.push(ch.to_string());
+            last = ' ';
+            continue;
+        }
+        if ch == '→' || (ch == '-' && chars.peek() == Some(&'>')) {
+            if ch == '-' {
+                chars.next();
+            }
+            raw.push("->".to_string());
+            last = ' ';
+            continue;
+        }
         let in_word = ch.is_ascii_alphanumeric() || (matches!(ch, '.' | ',') && last.is_ascii_digit());
         let joins = in_word && (last.is_ascii_alphanumeric() || matches!(last, '.' | ','));
         let splits = joins && ch.is_ascii_alphabetic() && ch != 'k' && !last.is_ascii_alphabetic();
@@ -111,8 +127,16 @@ fn is(word: Option<&Word>, any: &[&str]) -> bool {
     matches!(word, Some(Other(word)) if any.contains(&word.as_str()))
 }
 
-const INTO: &[&str] = &["to", "in", "into", "en", "a"];
+const INTO: &[&str] = &["to", "in", "into", "en", "a", "->"];
 const HOW_MANY: &[&str] = &["many", "much", "cuantos", "cuantas", "quants", "quantes"];
+/// Short creative, editing or explanation asks ("write a joke about 20 dollars in euros")
+/// are not rate conversions and must go through the normal router.
+const NON_CONVERSION: &[&str] = &[
+    "joke", "chiste", "acudit", "poem", "poema", "story", "cuento", "historia",
+    "translate", "traduce", "tradueix", "explain", "explica", "write", "escribe", "escriu",
+    "email", "correo", "correu", "essay", "article", "song", "cancion", "canco",
+    "riddle", "adivinanza",
+];
 
 fn could_be_a_year(amount: f64) -> bool {
     (1900.0..2100.0).contains(&amount) && amount.fract() == 0.0
@@ -169,12 +193,13 @@ pub fn asked(query: &str) -> Option<(String, String, f64)> {
         Currency(code) if is(w.first(), HOW_MANY) => Some(*code),
         _ => None,
     });
-    // "francos suizos a euros": "a" joins them only right between two currencies.
-    let joined_by_a = words.windows(3).any(|w| matches!((&w[0], &w[2]), (Currency(_), Currency(_))) && is(w.get(1), &["a"]));
+    // "francos suizos a euros" or "€250 a dólares": "a" joins them right between two currencies or after a priced amount.
+    let joined_by_a = priced.iter().any(|&(_, _, _, end)| is(words.get(end), &["a"]) && matches!(words.get(end + 1), Some(Currency(_))))
+        || words.windows(3).any(|w| matches!((&w[0], &w[2]), (Currency(_), Currency(_))) && is(w.get(1), &["a"]));
     let lower = crate::text_safe::lower(&query);
     if !joined_by_a
         && !(asked_in.is_some() && !priced.is_empty())
-        && !["exchange rate", "convert", " to ", " in ", " en ", "cambio", "convierte", "/"].iter().any(|joint| lower.contains(joint))
+        && !["exchange rate", "convert", " to ", " in ", " en ", "cambio", "convierte", "/", "->", "→"].iter().any(|joint| lower.contains(joint))
     {
         return None;
     }
@@ -207,7 +232,8 @@ pub fn is_only_a_conversion(message: &str) -> bool {
     let into = is(words.get(end), INTO) && is_target(end + 1) && !is(words.get(end + 2), INTO);
     let how_many = (0..words.len()).any(|at| is(words.get(at), HOW_MANY) && is_target(at + 1) && !(start..end).contains(&at));
     let quotes_something = message.trim().contains(['\n', ':', ';', '"', '\u{201c}', '\u{ab}']);
-    currencies == 2 && amounts == 1 && (into || how_many) && others <= 6 && !quotes_something
+    let asks_something_else = words.iter().any(|word| matches!(word, Other(w) if NON_CONVERSION.contains(&w.as_str())));
+    currencies == 2 && amounts == 1 && (into || how_many) && others <= 6 && !quotes_something && !asks_something_else
 }
 
 #[cfg(test)]
@@ -296,13 +322,30 @@ mod tests {
             "can you convert 70 CAD to EUR for me",
             "change GBP 2020 to CHF",
             "35 000 rupees in pounds",
+            "€250 in pounds",
+            "250€ a dólares",
+            "$50 to €",
+            "100€ -> $",
+            "CA$50 in euros",
         ] {
             assert!(is_only_a_conversion(bare), "{bare}");
         }
+        assert_eq!(pair("€250 in pounds"), is("EUR", "GBP", 250.0));
+        assert_eq!(pair("250€ a dólares"), is("EUR", "USD", 250.0));
+        assert_eq!(pair("€250 a dólares"), is("EUR", "USD", 250.0));
+        assert_eq!(pair("$50 to €"), is("USD", "EUR", 50.0));
+        assert_eq!(pair("£40 in usd"), is("GBP", "USD", 40.0));
+        assert_eq!(pair("¥10 000 to eur"), is("JPY", "EUR", 10_000.0));
+        assert_eq!(pair("CA$50 in euros"), is("CAD", "EUR", 50.0));
+        assert_eq!(pair("100€ -> $"), is("EUR", "USD", 100.0));
+        assert_eq!(pair("it cost $5 and €3"), None);
         for other in [
             "is the euro in better shape than the dollar",
             "Put this into Italian: the room is 70 pounds in cash, no euros",
             "write a poem about a tourist who loses 30 euros in Boston and finds a dollar",
+            "write a joke about 20 dollars in euros",
+            "explain 100€ in dollars",
+            "it cost $5 and €3",
             "Dile a Nuria que le debo 40 euros y que se los pago en dólares cuando vuelva de viaje",
             "my rent went up 90 pounds in May, should I ask to pay it in euros instead?",
             "should I take 80 pounds or 90 euros in cash to Dublin",
