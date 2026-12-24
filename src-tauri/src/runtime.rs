@@ -1790,14 +1790,16 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                     }
                     if on_card >= total {
                         log::info!(
-                            "Loaded model with Vulkan acceleration (all {total} layers; {}, kv={}, gpu_mtp={})",
+                            "Loaded model with {} acceleration (all {total} layers; {}, kv={}, gpu_mtp={})",
+                            AccelerationMode::Vulkan.label(),
                             decision.rung.label(),
                             decision.kv_mode.label(),
                             decision.gpu_mtp_allowed
                         );
                     } else {
                         log::info!(
-                            "Loaded model with Vulkan acceleration ({on_card} of {total} layers on the card, the rest on the processor; {}, kv={}, gpu_mtp={})",
+                            "Loaded model with {} acceleration ({on_card} of {total} layers on the card, the rest on the processor; {}, kv={}, gpu_mtp={})",
+                            AccelerationMode::Vulkan.label(),
                             decision.rung.label(),
                             decision.kv_mode.label(),
                             decision.gpu_mtp_allowed

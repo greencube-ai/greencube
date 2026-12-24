@@ -1,5 +1,7 @@
 //! Whether the CUDA engine can be trusted on this computer: are the card and its
-//! driver new enough for the pack, and did the last starts on it end well.
+//! driver new enough for the pack, and did the last starts on it end well. And
+//! whether it is the faster one for the model in use: only when all of it fits
+//! on the card.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -208,6 +210,74 @@ pub fn app_closing() {
     happened(Event::AppClosing);
 }
 
+/// A model that did not fit on the card whole, and the engine that tried.
+type DoesNotFit = (String, GpuEngine);
+
+/// What to note once `model` is loaded. CUDA writes 15-25% faster than Vulkan with
+/// the whole model on the card, and 20-40% slower without: it keeps more of the
+/// card for itself, so fewer layers fit (T4 with 3.4 and 5.2 GB free, 24 Dec 2026;
+/// the same on a GTX 1650). A model CUDA could not fit stays noted when Vulkan then
+/// fits it, or the two would take turns at every start.
+fn after_loading(noted: Option<DoesNotFit>, model: &str, engine: GpuEngine, fits: bool) -> Option<DoesNotFit> {
+    let cuda_could_not = engine == GpuEngine::Vulkan && noted.as_ref().is_some_and(|(name, by)| name == model && *by == GpuEngine::Cuda);
+    if cuda_could_not {
+        noted
+    } else if fits {
+        None
+    } else {
+        Some((model.to_string(), engine))
+    }
+}
+
+/// Beside the pack's folder: the app version, the engine and the model.
+fn does_not_fit_file() -> Option<PathBuf> {
+    CUDA_PACK.as_ref().map(|pack| pack.dir().with_file_name(format!("{}.nofit", pack.folder)))
+}
+
+/// Another app version looks again: its engine may need less of the card.
+fn read_does_not_fit(noted: &str, app_version: &str) -> Option<DoesNotFit> {
+    let mut parts = noted.trim().splitn(3, ' ');
+    if parts.next() != Some(app_version) {
+        return None;
+    }
+    let engine = [GpuEngine::Cuda, GpuEngine::Vulkan].into_iter().find(|engine| parts.clone().next() == Some(engine.label()))?;
+    parts.nth(1).map(|model| (model.to_string(), engine))
+}
+
+/// The model last used here, when it did not fit on the card: Vulkan is the faster one.
+pub fn does_not_fit() -> Option<String> {
+    let noted = std::fs::read_to_string(does_not_fit_file()?).ok()?;
+    read_does_not_fit(&noted, env!("CARGO_PKG_VERSION")).map(|(model, _)| model)
+}
+
+/// Call when the chat's model is on the graphics card. Decides the engine for the
+/// next start, and fetches CUDA where it will be the faster one.
+pub fn model_on_card(path: &str) {
+    if !cfg!(feature = "dynamic-backends") || !crate::hardware::nvidia_adapter_present() {
+        return;
+    }
+    let (Some(engine), Some(file), Some(model)) = (gpu_engine(), does_not_fit_file(), std::path::Path::new(path).file_name()) else { return };
+    let fits = !crate::runtime::is_partial_gpu_offload() && !crate::runtime::experts_run_from_memory();
+    let before = std::fs::read_to_string(&file).ok().and_then(|noted| read_does_not_fit(&noted, env!("CARGO_PKG_VERSION")));
+    let now = after_loading(before.clone(), &model.to_string_lossy(), engine, fits);
+    if now != before {
+        let noted = match &now {
+            Some((model, engine)) => {
+                log::info!("{model} does not fit on the card whole: Vulkan from the next start");
+                file.parent().map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| std::fs::write(&file, format!("{} {} {model}", env!("CARGO_PKG_VERSION"), engine.label())))
+            }
+            None => std::fs::remove_file(&file),
+        };
+        if let Err(e) = noted {
+            log::warn!("Could not note which engine suits this model in {}: {e}", file.display());
+        }
+    }
+    if now.is_none() {
+        crate::engine_backends::fetch_cuda_engine_in_background();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +313,30 @@ mod tests {
         assert_eq!(noted_after(1, &[GoingOnCard, Failed, GoingOnCard, Worked]), 0, "worked at the second try");
         assert_eq!(noted_after(0, &[GoingOnCard, Worked, Failed, AppClosing]), 0, "an error after it had proved itself");
         assert_eq!(noted_after(0, &[Failed, AppClosing]), 0, "never on the card");
+    }
+
+    #[test]
+    fn cuda_only_for_a_model_that_fits_on_the_card() {
+        use GpuEngine::{Cuda, Vulkan};
+        let noted = |model: &str, engine| Some((model.to_string(), engine));
+        assert_eq!(after_loading(None, "small", Vulkan, true), None);
+        assert_eq!(after_loading(None, "small", Cuda, true), None);
+        assert_eq!(after_loading(None, "big", Vulkan, false), noted("big", Vulkan));
+        assert_eq!(after_loading(None, "big", Cuda, false), noted("big", Cuda));
+        assert_eq!(after_loading(noted("big", Cuda), "small", Vulkan, true), None, "another model, looked at afresh");
+        assert_eq!(after_loading(noted("big", Vulkan), "big", Vulkan, true), None, "a game had the card's memory last time");
+        // Vulkan fits what CUDA could not: stay there instead of taking turns.
+        assert_eq!(after_loading(noted("big", Cuda), "big", Vulkan, true), noted("big", Cuda));
+        assert_eq!(after_loading(noted("big", Cuda), "big", Vulkan, false), noted("big", Cuda));
+    }
+
+    #[test]
+    fn a_model_that_did_not_fit_is_read_back() {
+        assert_eq!(read_does_not_fit("1.2.3 CUDA my own model.gguf", "1.2.3"), Some(("my own model.gguf".into(), GpuEngine::Cuda)));
+        assert_eq!(read_does_not_fit("1.2.3 Vulkan a.gguf\n", "1.2.3"), Some(("a.gguf".into(), GpuEngine::Vulkan)));
+        assert_eq!(read_does_not_fit("1.2.3 CUDA a.gguf", "1.2.4"), None);
+        assert_eq!(read_does_not_fit("1.2.3 CUDA", "1.2.3"), None);
+        assert_eq!(read_does_not_fit("", "1.2.3"), None);
     }
 
     #[test]

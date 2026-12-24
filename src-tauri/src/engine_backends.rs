@@ -12,10 +12,11 @@
 //! same NVIDIA card twice (CUDA0 and Vulkan0) and splits the model across the
 //! two as if they were different cards.
 //!
-//! CUDA is tried first when its pack is here; if it loads no device (no
-//! driver, a driver too old for the pack), Vulkan loads instead, as on any
-//! other computer. A downloaded pack is used from the next start, because the
-//! engine is chosen once, before the first model loads.
+//! CUDA is tried first when its pack is here and the model last used fits on the
+//! card whole (cuda_check.rs); if it loads no device (no driver, a driver too old
+//! for the pack), Vulkan loads instead, as on any other computer. A downloaded
+//! pack is used from the next start, because the engine is chosen once, before
+//! the first model loads.
 
 #[cfg(feature = "dynamic-backends")]
 use std::path::Path;
@@ -123,6 +124,8 @@ fn load() -> Option<GpuEngine> {
                 log::warn!("Not using the CUDA engine: {why}; using Vulkan");
             } else if crate::cuda_check::keeps_failing() {
                 log::warn!("Not using the CUDA engine: the last starts on it crashed or failed before an answer; using Vulkan");
+            } else if let Some(model) = crate::cuda_check::does_not_fit() {
+                log::info!("Not using the CUDA engine: {model} does not fit on the card whole, and Vulkan is faster then");
             } else {
                 crate::cuda_check::while_loading(|| load_with_dependencies_from(&pack.dir()));
                 if has_device("CUDA") {
@@ -186,9 +189,10 @@ fn load_with_dependencies_from(dir: &Path) {
 }
 
 /// On a computer with an NVIDIA card, fetch the CUDA engine once, in the
-/// background, so the next start uses it. Checked against its SHA-256 before
-/// anything is unpacked; a failed or partial download leaves nothing behind
-/// and is tried again on the next start.
+/// background, so the next start uses it. Called when a model fits on the card
+/// (cuda_check::model_on_card); tried once per start. Checked against its
+/// SHA-256 before anything is unpacked; a failed or partial download leaves
+/// nothing behind.
 pub fn fetch_cuda_engine_in_background() {
     if !cfg!(feature = "dynamic-backends") || !crate::hardware::nvidia_adapter_present() {
         return;
@@ -197,16 +201,21 @@ pub fn fetch_cuda_engine_in_background() {
     if pack.installed() || crate::cuda_check::keeps_failing() {
         return;
     }
-    std::thread::spawn(move || {
-        if let Err(why) = crate::cuda_check::runs_here() {
-            log::info!("No CUDA engine for this computer: {why}; staying on Vulkan");
-            return;
-        }
-        match fetch(pack) {
-            Ok(()) => log::info!("CUDA engine ready in {}; used from the next start", pack.dir().display()),
-            Err(e) => log::warn!("CUDA engine download failed ({e:#}); staying on Vulkan"),
-        }
+    static TRIED: std::sync::Once = std::sync::Once::new();
+    TRIED.call_once(|| {
+        std::thread::spawn(move || fetch_if_it_runs_here(pack));
     });
+}
+
+fn fetch_if_it_runs_here(pack: &'static CudaPack) {
+    if let Err(why) = crate::cuda_check::runs_here() {
+        log::info!("No CUDA engine for this computer: {why}; staying on Vulkan");
+        return;
+    }
+    match fetch(pack) {
+        Ok(()) => log::info!("CUDA engine ready in {}; used from the next start", pack.dir().display()),
+        Err(e) => log::warn!("CUDA engine download failed ({e:#}); staying on Vulkan"),
+    }
 }
 
 /// The zip, the unpacked files (about twice its size) and some air.
