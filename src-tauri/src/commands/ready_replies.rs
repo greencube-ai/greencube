@@ -1,6 +1,7 @@
 //! What the app does or says by itself before any engine is asked: a file opened, bookings listed, a price, the
 //! steps of a feature. One turn reads its chat once; each reply is one function, and `Turn::ready` holds their order.
 
+use super::turn::Turn;
 use super::*;
 use crate::agent_core::{say, set_reply_lang};
 use crate::app_lang::{es_or_ca_by_words, of_chat, Lang};
@@ -49,51 +50,12 @@ pub(super) struct Ready {
     pub last_asked_about: Option<String>,
 }
 
-pub(super) struct Turn<'a> {
-    state: &'a State<'a, AppState>,
-    app: &'a AppHandle,
-    conversation_id: Option<&'a str>,
-    /// What the engine would read.
-    prompt: &'a str,
-    /// What the person typed.
-    typed: &'a str,
-    has_file: bool,
-    home: PathBuf,
-    stored: Option<Vec<db::StoredMessage>>,
-}
-
-impl<'a> Turn<'a> {
-    pub fn new(state: &'a State<'a, AppState>, app: &'a AppHandle, conversation_id: Option<&'a str>, prompt: &'a str, typed: &'a str) -> Self {
-        let stored = conversation_id.and_then(|conv| state.db.lock().ok()?.load_messages(conv).ok());
-        Self { state, app, conversation_id, prompt, typed, has_file: prompt.contains("<file name=\""), home: agent_home(), stored }
-    }
-
-    /// The newest messages of one side first.
-    fn said_by(&self, role: &'static str) -> impl Iterator<Item = &str> {
-        self.stored.iter().flatten().rev().filter(move |m| m.role == role).map(|m| m.content.as_str())
-    }
-
-    fn last_answer(&self) -> Option<&str> {
-        self.said_by("assistant").next()
-    }
-
-    fn question_before(&self, this: &str) -> Option<&str> {
-        self.said_by("user").find(|asked| asked.trim() != this.trim())
-    }
-
-    fn last_questions(&self) -> String {
-        self.said_by("user").take(3).collect::<Vec<_>>().join(" ")
-    }
-
-    fn cards(&self) -> Option<Vec<db::Artifact>> {
-        self.state.db.lock().ok()?.list_artifacts_for_conversation(self.conversation_id?).ok()
-    }
-
+impl Turn<'_> {
     fn lang(&self) -> Lang {
         reply_lang_of(self.typed)
     }
 
-    pub fn ready(&self, which_inbox: bool) -> Ready {
+    pub(super) fn ready(&self, which_inbox: bool) -> Ready {
         // Guard only dangerous external-account actions (whole-inbox forward, someone else's account),
         // inspecting ONLY what the user typed — never attached files or documents.
         let typed_only = attachment_free_classification_text(self.prompt);
@@ -306,10 +268,7 @@ impl<'a> Turn<'a> {
     fn booked_on(&self, listed: &str, day: time::Date) -> String {
         // People's emails that name that day, said apart from the bookings.
         let in_mail = {
-            let mails = match gmail_token(self.state) {
-                Some(token) => mail_agent::gmail_recent(&token, 60).unwrap_or_default(),
-                None => mail_accounts_for_turn(self.state).into_iter().flat_map(|(_, email, password)| mail_agent::recent(&email, &password, 60).unwrap_or_default()).collect(),
-            };
+            let mails = self.recent_mail();
             let own = self.state.db.lock().ok().and_then(|db| connected_mail_address(&db)).unwrap_or_default();
             mail_agent::people_mail_on(&mail_agent::not_from_themselves(mails, &own), day)
         };
@@ -474,7 +433,7 @@ impl<'a> Turn<'a> {
             return Some(files_agent::not_in_files_reply(&missing, self.lang()));
         }
         log_activity("files", format!("said where {} file(s) are ({words})", found.len()));
-        self.app.emit("files-found", found.iter().take(8).map(|f| f.path.to_string_lossy().to_string()).collect::<Vec<_>>()).ok();
+        self.show_files(&found);
         Some(files_agent::where_reply(&self.home, &found, self.lang()))
     }
 
