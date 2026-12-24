@@ -72544,14 +72544,18 @@ fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// Delete an engine's file. An engine reads from its file while it is loaded, and until it lets
 /// go the disk space does not come back (Windows 11, 24 Dec) and its memory stays taken: if this
 /// one is in memory it goes first, and nothing can load it again until the file is gone. Waits
-/// for an answer that is being written.
+/// for an answer that is being written. A file that is already gone counts as deleted: the page
+/// was closed and Remove pressed again while the first removal waited.
 fn delete_engine_file(loaded: &Mutex<Option<LoadedState>>, path: &std::path::Path) -> Result<(), String> {
     let mut engine = loaded.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if engine.as_ref().is_some_and(|resident| is_same_file(std::path::Path::new(&resident.path), path)) {
         log::info!("Letting go of the engine in memory: its file is being removed");
         *engine = None;
     }
-    std::fs::remove_file(path).map_err(|e| format!("Failed to delete model file: {e}"))
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Failed to delete model file: {e}")),
+        _ => Ok(()),
+    }
 }
 
 /// Delete a downloaded model from disk (GGUF file, any split parts, and mmproj if present).
@@ -72616,7 +72620,8 @@ mod remove_engine_tests {
         let nothing = Mutex::new(None);
         delete_engine_file(&nothing, &one).unwrap();
         assert!(!one.exists() && other.exists());
-        assert!(delete_engine_file(&nothing, &one).is_err(), "nothing left to delete");
+        assert!(delete_engine_file(&nothing, &one).is_ok(), "already gone is gone");
+        assert!(delete_engine_file(&nothing, &folder).is_err(), "a real failure is still told");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

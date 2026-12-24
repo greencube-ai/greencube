@@ -975,6 +975,7 @@
   "Remove project": "นำโปรเจกต์ออก",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "“{name}” จะถูกนำออกจากรายการนี้ โฟลเดอร์และไฟล์ในนั้นยังอยู่ในคอมพิวเตอร์เครื่องนี้",
   "Remove": "นำออก",
+  "Removing…": "กำลังนำออก…",
   "Connected": "เชื่อมต่อแล้ว",
   "Forget": "ลืม",
   "Connect": "เชื่อมต่อ",

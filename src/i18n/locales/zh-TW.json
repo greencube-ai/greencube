@@ -975,6 +975,7 @@
   "Remove project": "移除專案",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "「{name}」將從此清單中移除。資料夾及其中的檔案仍會保留在這台電腦上。",
   "Remove": "移除",
+  "Removing…": "正在移除…",
   "Connected": "已連線",
   "Forget": "忘記",
   "Connect": "連線",
