@@ -82,13 +82,31 @@ const MONTHS: &[&str] = &[
     "janeiro", "fevereiro", "marco", "maio", "junho", "julho", "setembro", "outubro", "novembro", "dezembro",
 ];
 
-/// Scale words in languages whose number words we do not parse, so we refuse to guess an amount
-/// rather than silently returning 1 or 1,000.
+/// Scale, fraction, decimal-word, and operator tokens that we refuse to guess an amount around,
+/// so the router/model answers instead of converting a wrong number.
 const UNPARSED_SCALES: &[&str] = &[
     "mille", "tausend", "duizend", "mila", "hundert", "cento", "honderd",
     "milliard", "milliards", "milliarde", "milliarden", "miliardo", "miliardi",
     "milhao", "milhoes", "milione", "milioni", "miljoen", "miljoenen",
     "bilhao", "bilhoes", "biljoen",
+    // Decimal words ("four point eight thousand", "seis coma tres mil").
+    "point", "punto", "coma", "comma", "virgule", "komma", "virgola", "punt",
+    // Fractions, vague plural scales, grouped quantities, and math words.
+    "dozen", "dozens", "docena", "docenas", "dotzena", "dotzenes", "douzaine", "dutzend", "dozzina", "duzia",
+    "quarter", "quarters", "cuarto", "cuartos", "quart", "quarts",
+    "third", "thirds", "tercio", "tercios",
+    "mitad", "meitat", "moitie", "halfte", "meta", "metade",
+    "demi", "demie", "halb", "halbe", "halben", "mezzo", "mezza", "meio", "meia",
+    "couple", "pair", "par", "parell",
+    "thousands", "millions", "billions", "miles", "cientos", "centenares", "decenas",
+    "percent", "porcentaje", "plus", "minus", "times", "double", "triple", "doble",
+    "%", "+", "*",
+];
+
+/// Short suffixes/operators that mean multiplication or a larger scale when touching an amount
+/// (e.g. "4m", "3,5 M€", "6mn", "2bn", "3x"): refuse rather than dropping the suffix.
+const AMOUNT_TOUCHING_UNPARSED: &[&str] = &[
+    "m", "mn", "mm", "mln", "mio", "bn", "b", "mrd", "k", "x",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,9 +184,18 @@ fn hundred_multiplier(word: &str) -> bool {
 
 fn large_scale(word: &str) -> Option<f64> {
     Some(match word {
-        "mil" | "thousand" | "thousands" => 1e3,
-        "million" | "millions" | "millon" | "millones" | "milio" | "milions" => 1e6,
-        "billion" | "billions" => 1e9,
+        "mil" | "thousand" => 1e3,
+        "million" | "millon" | "millones" | "milio" | "milions" => 1e6,
+        "billion" => 1e9,
+        _ => return None,
+    })
+}
+
+fn bare_singular_scale(word: &str) -> Option<f64> {
+    Some(match word {
+        "mil" | "thousand" => 1e3,
+        "million" | "millon" | "milio" => 1e6,
+        "billion" => 1e9,
         _ => return None,
     })
 }
@@ -177,10 +204,30 @@ fn singular_article(word: &str) -> bool {
     matches!(word, "a" | "an" | "un" | "una")
 }
 
+/// Whether `val` (from `small_number_word`) can legally follow `current` inside a 0..999 group.
+/// Rejects year-style or malformed pairs like "eighteen ninety" or "two three" instead of summing them.
+fn can_append_small_number(current: f64, val: f64) -> bool {
+    if val >= 100.0 {
+        current == 0.0
+    } else if val >= 10.0 {
+        // Tens (20..=90), teens (10..=19), and Spanish 21..=29 only start a group or follow an exact hundred.
+        current % 100.0 == 0.0
+    } else {
+        // Units (0..=9) only start a group, follow an exact hundred, or follow 20/30/.../90 (never 10..19 or 1..9).
+        current % 10.0 == 0.0 && current % 100.0 != 10.0
+    }
+}
+
+enum WordNumber {
+    Valid(f64, usize),
+    Invalid(usize),
+}
+
 /// Parse a written-out number phrase starting at `raw[start]` (e.g. "three thousand",
 /// "setecientos mil", "half a billion", "a million and a half", "mil quinientos", "dos millones y medio").
-/// Returns `(value, tokens_consumed)` when it forms a valid amount.
-fn parse_word_number(raw: &[String], start: usize) -> Option<(f64, usize)> {
+/// Returns `Valid(value, tokens)` for well-formed numbers, or `Invalid(tokens)` for malformed /
+/// year-style written sequences (e.g. two tens in a row) so we abstain instead of guessing.
+fn parse_word_number(raw: &[String], start: usize) -> Option<WordNumber> {
     let token = |idx: usize| raw.get(idx).map(|s| s.trim_end_matches(['.', ',']));
     let first = token(start)?;
 
@@ -191,10 +238,10 @@ fn parse_word_number(raw: &[String], start: usize) -> Option<(f64, usize)> {
             idx += 1;
         }
         if let Some(scale) = token(idx).and_then(large_scale) {
-            return Some((0.5 * scale, idx + 1 - start));
+            return Some(WordNumber::Valid(0.5 * scale, idx + 1 - start));
         }
         if token(idx).is_some_and(|w| hundred_multiplier(w) || matches!(w, "cien" | "ciento" | "cent")) {
-            return Some((50.0, idx + 1 - start));
+            return Some(WordNumber::Valid(50.0, idx + 1 - start));
         }
         return None;
     }
@@ -208,7 +255,7 @@ fn parse_word_number(raw: &[String], start: usize) -> Option<(f64, usize)> {
     // an article only starts a number when immediately followed by a scale or hundred.
     if singular_article(first) {
         let next = token(start + 1)?;
-        if hundred_multiplier(next) || large_scale(next).is_some() {
+        if hundred_multiplier(next) || bare_singular_scale(next).is_some() {
             current = 1.0;
             idx = start + 1;
         } else if matches!(next, "cien" | "ciento" | "cent") {
@@ -216,20 +263,29 @@ fn parse_word_number(raw: &[String], start: usize) -> Option<(f64, usize)> {
         } else {
             return None;
         }
-    } else if small_number_word(first).is_none() && large_scale(first).is_none() && first != "hundred" {
+    } else if small_number_word(first).is_none() && bare_singular_scale(first).is_none() && first != "hundred" {
         return None;
     }
 
     while let Some(w) = token(idx) {
         if let Some(val) = small_number_word(w) {
+            if !can_append_small_number(current, val) {
+                return Some(WordNumber::Invalid(idx + 1 - start));
+            }
             current += val;
             idx += 1;
-        } else if matches!(w, "un" | "una") && current >= 20.0 {
+        } else if matches!(w, "un" | "una") && current >= 20.0 && can_append_small_number(current, 1.0) {
             // Compound Spanish numbers like "treinta y un mil" or "ciento un euros".
             current += 1.0;
             idx += 1;
         } else if hundred_multiplier(w) {
-            current = if current == 0.0 { 100.0 } else { current * 100.0 };
+            if current == 0.0 {
+                current = 100.0;
+            } else if (1.0..=19.0).contains(&current) {
+                current *= 100.0;
+            } else {
+                return Some(WordNumber::Invalid(idx + 1 - start));
+            }
             idx += 1;
         } else if let Some(scale) = large_scale(w) {
             if scale > last_scale && last_scale > 0.0 {
@@ -266,7 +322,10 @@ fn parse_word_number(raw: &[String], start: usize) -> Option<(f64, usize)> {
                     continue;
                 }
             }
-            if token(next_idx).is_some_and(|n| small_number_word(n).is_some() || (matches!(n, "un" | "una") && current >= 20.0)) {
+            if token(next_idx).is_some_and(|n| {
+                small_number_word(n).is_some_and(|val| can_append_small_number(current, val))
+                    || (matches!(n, "un" | "una") && current >= 20.0 && can_append_small_number(current, 1.0))
+            }) {
                 idx = next_idx;
             } else {
                 break;
@@ -279,7 +338,7 @@ fn parse_word_number(raw: &[String], start: usize) -> Option<(f64, usize)> {
     if idx == start {
         return None;
     }
-    Some((total + current, idx - start))
+    Some(WordNumber::Valid(total + current, idx - start))
 }
 
 /// Split a trailing space-grouped decimal chunk like "456,78" or "500.75" into ("456", "78").
@@ -307,13 +366,19 @@ fn words(query: &str) -> Vec<Word> {
     let mut last = ' ';
     let mut chars = plain.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch == '$' && last.is_ascii_alphabetic() {
-            // Keep "US$", "CA$", "AU$", "MX$" joined so "give us $50" never becomes "us$ 50".
+        if ch == '$'
+            && last.is_ascii_alphabetic()
+            && raw
+                .last()
+                .is_some_and(|w| matches!(w.as_str(), "us" | "ca" | "au" | "mx" | "usd" | "cad" | "aud" | "mxn"))
+        {
+            // Keep "US$", "CA$", "AU$", "MX$" joined so "give us $50" never becomes "us$ 50"
+            // and "4m$" keeps "m" and "$" separate.
             raw.last_mut().unwrap().push('$');
             last = ' ';
             continue;
         }
-        if matches!(ch, '€' | '$' | '£' | '¥') {
+        if matches!(ch, '€' | '$' | '£' | '¥' | '%' | '+' | '*') {
             raw.push(ch.to_string());
             last = ' ';
             continue;
@@ -352,6 +417,16 @@ fn words(query: &str) -> Vec<Word> {
             at += 1;
             continue;
         }
+        if AMOUNT_TOUCHING_UNPARSED.contains(&word) && matches!(out.last(), Some(Amount(_))) {
+            out.push(UnparsedAmount);
+            at += 1;
+            continue;
+        }
+        if word == "x" && raw.get(at + 1).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit())) {
+            out.push(UnparsedAmount);
+            at += 1;
+            continue;
+        }
         let preceded_by_unknown = matches!(out.last(), Some(Other(prev)) if !CONVERSION_WORDS.contains(&prev.as_str()));
         if word == "hundred" {
             if let Some(Amount(amount)) = out.last_mut() {
@@ -377,17 +452,31 @@ fn words(query: &str) -> Vec<Word> {
                 at += 1;
                 continue;
             }
-            if preceded_by_unknown {
-                // An unknown word right before "thousand"/"mil"/"million" (e.g. a number word
-                // in another language): never guess 1,000 or 1,000,000.
+            if preceded_by_unknown || bare_singular_scale(word).is_none() {
+                // An unknown word before a scale or a bare plural scale without a count
+                // (e.g. "millones de euros"): never guess 1,000 or 1,000,000.
                 out.push(UnparsedAmount);
                 at += 1;
                 continue;
             }
         }
-        if let Some((value, consumed)) = parse_word_number(&raw, at) {
-            out.push(Amount(value));
-            at += consumed;
+        if let Some(parsed) = parse_word_number(&raw, at) {
+            match parsed {
+                WordNumber::Valid(value, consumed) => {
+                    out.push(Amount(value));
+                    at += consumed;
+                }
+                WordNumber::Invalid(consumed) => {
+                    out.push(UnparsedAmount);
+                    at += consumed;
+                }
+            }
+            continue;
+        }
+        if half_word(word) {
+            // Standalone "half"/"medio" without a scale (e.g. "half a euro"): never default to 1.
+            out.push(UnparsedAmount);
+            at += 1;
             continue;
         }
         at += 1;
@@ -511,9 +600,24 @@ fn asked_in_year(query: &str, current_year: i32) -> Option<(String, String, f64)
         }
     }
     let priced = priced(&words);
-    // An amount of each is a comparison, a bill or a story; a past date cannot use today's live rate.
+    // Multiple amounts (two currencies, a range like "20-30 euros", or a sum) or a past date
+    // cannot use today's single-amount live rate.
+    let non_year_amounts = words
+        .iter()
+        .enumerate()
+        .filter(|(idx, word)| match word {
+            Amount(v) => {
+                let is_current_year = could_be_a_year(*v)
+                    && (*v as i32) == current_year
+                    && !priced.iter().any(|&(_, _, start, end)| (start..end).contains(idx));
+                !is_current_year
+            }
+            _ => false,
+        })
+        .count();
     if codes.len() < 2
         || priced.iter().any(|one| one.1 != priced[0].1)
+        || non_year_amounts > 1
         || asks_about_past_date(&words, &priced, current_year)
     {
         return None;
@@ -668,6 +772,23 @@ mod tests {
         assert_eq!(pair("50 cents USD in EUR"), None);
         assert_eq!(pair("5 hundred euros in dollars"), is("EUR", "USD", 500.0));
         assert_eq!(pair("dos cents euros en dòlars"), is("EUR", "USD", 200.0));
+        // Short scale letters, decimal words, standalone fractions/quantities, math ops, and malformed tens must abstain.
+        assert_eq!(pair("4m pounds in euros"), None);
+        assert_eq!(pair("3,5 M$ to eur"), None);
+        assert_eq!(pair("6mn usd to gbp"), None);
+        assert_eq!(pair("2bn eur in usd"), None);
+        assert_eq!(pair("three point four million dollars in euros"), None);
+        assert_eq!(pair("cuatro coma ocho millones de euros en dólares"), None);
+        assert_eq!(pair("medio euro en dólares"), None);
+        assert_eq!(pair("una docena de libras en euros"), None);
+        assert_eq!(pair("eighteen eighty five euros in dollars"), None);
+        assert!(!bare("eighteen eighty five euros in dollars"));
+        assert_eq!(pair("twenty forty pounds in euros"), None);
+        assert_eq!(pair("20% of 100 euros in dollars"), None);
+        assert_eq!(pair("100 + 50 euros in dollars"), None);
+        assert_eq!(pair("3x 40 euros in dollars"), None);
+        assert_eq!(pair("20-30 euros in dollars"), None);
+        assert_eq!(pair("50 euros and 20 euros in dollars"), None);
     }
 
     #[test]
