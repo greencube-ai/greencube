@@ -59889,7 +59889,8 @@ pub fn delete_model(model_id: String, state: State<AppState>) -> Result<(), Stri
         }
     }
 
-    if let Some(mmproj_filename) = model.mmproj_filename {
+    let installed = |m: &crate::models::ModelEntry| crate::models::installed_path(m).is_some();
+    if let Some(mmproj_filename) = crate::models::mmproj_unused_without(model, installed) {
         let mmproj_path = crate::models::models_dir().join(mmproj_filename);
         if mmproj_path.exists() {
             let _ = std::fs::remove_file(&mmproj_path);

@@ -60,6 +60,8 @@ npm run tauri dev
 npm run tauri build -- --features vulkan
 ```
 
+For the full multi-CPU (AVX2/AVX-VNNI/AVX-512) and downloadable CUDA-pack layout used by official Windows installers, build the backend first (`cargo build --manifest-path src-tauri/Cargo.toml --release --features dynamic-backends`), run `npm run stage:engine`, then `npm run tauri build -- --features dynamic-backends --config src-tauri/tauri.engine.conf.json`.
+
 ### Linux (Ubuntu 22.04 / 24.04)
 ```bash
 # Add the LunarG Vulkan SDK repo for glslc and spirv-headers, then install deps:

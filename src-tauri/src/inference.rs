@@ -676,8 +676,9 @@ fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: 
             ctx.decode(&mut batch).map_err(|error| anyhow::anyhow!("Failed to read the instructions: {error}"))?;
             pos = end;
         }
-        // Only here: a state restored from disk never ran on the card.
-        crate::cuda_check::engine_worked();
+        // Do not call `cuda_check::engine_worked()` here: prefill alone has not
+        // proved token generation or MTP verification on the card yet; a crash on
+        // the first real answer must still count toward the Vulkan fallback.
         save_disk_instr(&ctx, model, quantized_kv, instr_slice);
     }
     let state = ctx
