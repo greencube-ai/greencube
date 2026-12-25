@@ -11465,7 +11465,8 @@ fn numbers_an_item(words: &[&str], at: usize) -> bool {
 fn bare_total(message: &str) -> Option<usize> {
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split_whitespace().collect();
-    let places = words.iter().enumerate().any(|(at, _)| numbers_an_item(&words, at));
+    // "Cambia las tarjetas 2 y 5" names two, by their numbers.
+    let places = (0..words.len()).any(|at| numbers_an_item(&words, at)) || numbers_joined(&plain, 40).len() >= 2;
     (words.len() <= 8 && !places).then(|| words.iter().find_map(|w| count_word(w))).flatten().filter(|n| *n >= 2)
 }
 
@@ -11484,6 +11485,9 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
         .join(" ");
     let words: Vec<&str> = spaced.split_whitespace().collect();
     let slides = len;
+    // "cambia la 3 por una pregunta más difícil": by its place alone. Two places are not one item.
+    let places: Vec<usize> = (0..words.len()).filter(|at| numbers_an_item(&words, *at)).filter_map(|at| count_word(words[at])).collect();
+    let by_its_place = places.first().copied().filter(|n| places.len() == 1 && *n <= len);
     // "la tercera té massa text", "the third one is too long": the place alone names it (v155, d03).
     let Some(at) = words.iter().position(|w| item_words.iter().any(|i| w.starts_with(i))) else {
         const ORDINAL: &[(&str, usize)] = &[
@@ -11491,10 +11495,8 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
             ("cuarta", 4), ("quarta", 4), ("fifth", 5), ("quinta", 5), ("cinquena", 5), ("sixth", 6), ("sexta", 6), ("sisena", 6), ("seventh", 7),
             ("septima", 7), ("setena", 7), ("eighth", 8), ("octava", 8), ("vuitena", 8),
         ];
-        // By its number: "cambia la 3 por una de Roma". Two of them are not one item.
-        let numbered: Vec<usize> = (0..words.len()).filter(|at| numbers_an_item(&words, *at)).filter_map(|at| count_word(words[at])).collect();
-        if let Some(n) = numbered.first() {
-            return Some(*n).filter(|n| numbered.len() == 1 && *n <= len);
+        if !places.is_empty() {
+            return by_its_place;
         }
         if words.len() > 12 || words.iter().any(|w| matches!(*w, "time" | "vez" | "vegada" | "fois" | "place" | "lugar")) {
             return None;
@@ -11507,7 +11509,7 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
     };
     // Several slides named ("slides 2 and 3") or a count ("10 slides") is not one slide.
     if words[at].ends_with('s') && !words[at].ends_with("ss") {
-        return None;
+        return by_its_place;
     }
     let near = |w: &&str| match *w {
         "first" | "primera" | "primer" | "1st" | "premiere" | "primeira" => Some(1),
@@ -11518,7 +11520,7 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
     };
     let after = words.get(at + 1).and_then(near);
     let before = at.checked_sub(1).and_then(|i| words.get(i)).filter(|w| w.parse::<usize>().is_err()).and_then(near);
-    after.or(before).filter(|n| (1..=slides).contains(n))
+    after.or(before).filter(|n| (1..=slides).contains(n)).or(by_its_place)
 }
 
 /// The deck after a change to one named slide: the old deck with only that slide
@@ -37513,6 +37515,8 @@ pub(crate) fn asked_item_count(message: &str) -> Option<u32> {
             .or_else(|| NUMBER_WORDS.iter().find(|(w, _)| *w == word).map(|(_, n)| *n))
             .filter(|n| (2..=40).contains(n))
     };
+    // "Cambia la 3 por una pregunta más difícil" asks for no three questions.
+    let count_at = |at: usize| number(words[at]).filter(|_| !numbers_an_item(&words, at));
     // "5 tarjetas", or up to two words between: "5 flash cards", "10 quiz
     // questions", "3 multiple-choice questions" ("multiple choice" is two
     // words once normalized: the 3 was missed and a 1-question quiz kept,
@@ -37522,12 +37526,12 @@ pub(crate) fn asked_item_count(message: &str) -> Option<u32> {
         .enumerate()
         .filter(|(_, word)| ITEMS.contains(*word))
         .find_map(|(i, _)| {
-            (1..=3).filter_map(|back| i.checked_sub(back)).find_map(|j| number(words[j]))
+            (1..=3).filter_map(|back| i.checked_sub(back)).find_map(count_at)
         })
         // "ponme 3 para practicar", "give me 5 more to practise": made a quiz of 6 (long-chat set L02, m81 Cube 2B).
         .or_else(|| {
             (0..words.len()).find_map(|at| {
-                let n = number(words[at])?;
+                let n = count_at(at)?;
                 let next = if words.get(at + 1).is_some_and(|w| ["mas", "more", "mes"].contains(w)) { at + 2 } else { at + 1 };
                 let to = words.get(next)?;
                 let verb = words.get(next + 1)?;
@@ -37542,9 +37546,9 @@ pub(crate) fn asked_item_count(message: &str) -> Option<u32> {
             if !words.iter().any(|word| ITEMS.contains(word)) {
                 return None;
             }
-            let found: Vec<usize> = (0..words.len()).filter(|at| number(words[*at]).is_some()).collect();
+            let found: Vec<usize> = (0..words.len()).filter(|at| count_at(*at).is_some()).collect();
             let [at] = found.as_slice() else { return None };
-            (*at == 0 || !NAMES_A_THING.contains(&words[*at - 1])).then(|| number(words[*at])).flatten()
+            (*at == 0 || !NAMES_A_THING.contains(&words[*at - 1])).then(|| count_at(*at)).flatten()
         })
 }
 
@@ -73201,6 +73205,15 @@ mod one_slide_changes {
             assert_eq!((named(ask), super::bare_total(ask)), (None, Some(total)), "{ask}");
         }
         assert_eq!(named("cambia la 1 por una de rios"), Some(1));
+        // The item's word comes after its number: still a place, and no number of cards.
+        for ask in ["canvia la 4 por una tarjeta de volcanes", "swap number 4 for a card on ice", "replace the 4 with an easier card", "cambia la 4 por 2 tarjetas de rios"] {
+            assert_eq!(named(ask), Some(4), "{ask}");
+        }
+        for ask in ["canvia la 4 por una tarjeta de volcanes", "swap number 4 for a card on ice", "replace the 4 with an easier card"] {
+            assert_eq!((super::asked_item_count(ask), super::bare_total(ask)), (None, None), "{ask}");
+        }
+        assert_eq!(named("in card 2 change the 5 to 6"), Some(2), "its own number comes first");
+        assert_eq!((named("cambia las tarjetas 2 y 5"), super::asked_item_count("cambia las tarjetas 2 y 5"), super::bare_total("cambia las tarjetas 2 y 5")), (None, None, None));
         // Two places are neither one item nor a total: the set keeps its size.
         assert_eq!((named("cambia la 2 y la 5"), super::bare_total("cambia la 2 y la 5")), (None, None));
         assert_eq!(named("lo necesito para el 3"), None, "a day");
