@@ -236,6 +236,8 @@ fn model_identity_tokens(filename: &str) -> (Option<&'static str>, Option<String
     let lower = filename.to_ascii_lowercase();
     let family = if lower.contains("gemma-4") || lower.contains("gemma4") {
         Some("gemma4")
+    } else if lower.contains("gemma-3") || lower.contains("gemma3") {
+        Some("gemma3")
     } else if lower.contains("qwen4") || lower.contains("qwen-4") {
         Some("qwen4")
     } else if lower.contains("qwen3.8") || lower.contains("qwen-3.8") {
@@ -246,12 +248,20 @@ fn model_identity_tokens(filename: &str) -> (Option<&'static str>, Option<String
         Some("qwen3.5")
     } else if lower.contains("qwen3") || lower.contains("qwen-3") {
         Some("qwen3")
+    } else if lower.contains("llama-3.3") || lower.contains("llama3.3") {
+        Some("llama3.3")
     } else if lower.contains("llama-3.2") || lower.contains("llama3.2") {
         Some("llama3.2")
     } else if lower.contains("llama-3.1") || lower.contains("llama3.1") {
         Some("llama3.1")
+    } else if lower.contains("lfm3") || lower.contains("lfm-3") {
+        Some("lfm3")
     } else if lower.contains("lfm2.5") || lower.contains("lfm-2.5") {
         Some("lfm2.5")
+    } else if lower.contains("inkling-2") || lower.contains("inkling2") {
+        Some("inkling2")
+    } else if lower.contains("ornith") {
+        Some("ornith")
     } else if lower.contains("deepseek") {
         Some("deepseek")
     } else if lower.contains("glm-5") || lower.contains("glm5") {
@@ -5875,8 +5885,10 @@ mod forced_artifact_grammar_tests {
         let wrong_size = root.join("MTP").join("mtp-Qwen4-35B-A3B-Q4_K.gguf");
         let gemma_target = root.join("gemma-4-31B-it-Q4_K_M.gguf");
         let gemma_dflash = root.join("gemma-4-31B-it-DFlash-Q8_0.gguf");
+        let lfm3_target = root.join("LFM3-1.7B-Q4_K_M.gguf");
+        let lfm3_dflash2 = root.join("dflash").join("LFM3-1.7B-DFlash2-Q8_0.gguf");
 
-        for f in [&qwen_target, &qwen_mtp, &qwen_dflash, &wrong_size, &gemma_target, &gemma_dflash] {
+        for f in [&qwen_target, &qwen_mtp, &qwen_dflash, &wrong_size, &gemma_target, &gemma_dflash, &lfm3_target, &lfm3_dflash2] {
             std::fs::write(f, b"stub").unwrap();
         }
 
@@ -5889,13 +5901,21 @@ mod forced_artifact_grammar_tests {
             speculative_companion_path(&qwen_target.to_string_lossy(), false),
             Some(qwen_mtp.clone())
         );
-        // Gemma 4 31B discovers its DFlash companion on GPU, skips on CPU.
+        // Gemma 4 31B and LiquidAI LFM3 1.7B discover their DFlash/DFlash2 companions on GPU, skip on CPU.
         assert_eq!(
             speculative_companion_path(&gemma_target.to_string_lossy(), true),
             Some(gemma_dflash.clone())
         );
         assert_eq!(
             speculative_companion_path(&gemma_target.to_string_lossy(), false),
+            None
+        );
+        assert_eq!(
+            speculative_companion_path(&lfm3_target.to_string_lossy(), true),
+            Some(lfm3_dflash2.clone())
+        );
+        assert_eq!(
+            speculative_companion_path(&lfm3_target.to_string_lossy(), false),
             None
         );
         // Unmatched size never steals a different model's drafter.
