@@ -1459,6 +1459,10 @@ fn walk_step_sizes(model_key: usize, sizes: std::ops::RangeInclusive<usize>, sto
 static STEP_BACK_ROOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub(crate) fn step_back_room() -> u32 {
+    // The speed test's copy on the processor: an engine loaded there has no room either.
+    if is_force_processor_only() {
+        return 0;
+    }
     STEP_BACK_ROOM.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -1485,7 +1489,7 @@ pub(crate) fn decide_step_back_room(backend: &LlamaBackend, model: &LlamaModel) 
         model.new_context(backend, params).ok().filter(|context| context.n_rs_seq() == room).map(|context| context.context_bytes() as u64)
     };
     let wanted = PROMPT_LOOKUP_DRAFT as u32;
-    let copies = prompt_lookup_enabled() && copying_pays_with_running_state(crate::runtime::gpu_layers_in_use());
+    let copies = prompt_lookup_enabled() && copying_pays_with_running_state(crate::runtime::gpu_layers_in_use(), crate::runtime::experts_run_from_memory());
     let room = if !copies || can_rewind(model) {
         0
     } else if let (Some(without), Some(with)) = (bytes(0), bytes(wanted)) {
@@ -1520,11 +1524,11 @@ fn undo_guesses(ctx: &mut LlamaContext, from: i32) -> Result<()> {
 }
 
 /// Whether copying from the text pays for a model with a running state: only with all of
-/// it on the graphics card. The room to take a wrong guess back slows every word a little.
+/// it on the graphics card, its experts too. The room to take a wrong guess back slows every word a little.
 /// On a laptop's chip that cost plain answers 3 to 5%, and tables and edits won 28 to 120%;
 /// on its processor nearly everything lost (Qwen3.5 4B, LFM2.5, LFM3, 25 Dec).
-fn copying_pays_with_running_state(layers: Option<(u32, u32)>) -> bool {
-    layers.is_some_and(|(on_card, total)| total > 0 && on_card >= total)
+fn copying_pays_with_running_state(layers: Option<(u32, u32)>, experts_in_memory: bool) -> bool {
+    !experts_in_memory && layers.is_some_and(|(on_card, total)| total > 0 && on_card >= total)
 }
 
 fn prompt_lookup_enabled() -> bool {
@@ -5547,10 +5551,11 @@ mod forced_artifact_grammar_tests {
     #[test]
     fn a_running_state_copies_only_with_the_whole_engine_on_the_card() {
         use super::copying_pays_with_running_state;
-        assert!(copying_pays_with_running_state(Some((33, 33))));
-        assert!(!copying_pays_with_running_state(Some((20, 33))));
-        assert!(!copying_pays_with_running_state(Some((0, 33))));
-        assert!(!copying_pays_with_running_state(None));
+        assert!(copying_pays_with_running_state(Some((33, 33)), false));
+        assert!(!copying_pays_with_running_state(Some((33, 33)), true));
+        assert!(!copying_pays_with_running_state(Some((20, 33)), false));
+        assert!(!copying_pays_with_running_state(Some((0, 33)), false));
+        assert!(!copying_pays_with_running_state(None, false));
     }
 
     #[test]
