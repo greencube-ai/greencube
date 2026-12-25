@@ -197,7 +197,14 @@ fn in_text(text: &str, range: Range<usize>) -> Vec<Table> {
 fn read(lines: &[&str]) -> (Value, bool) {
     let columns = cells(lines[0], false);
     let width = columns.len();
-    let mut as_it_should_be = cells(lines[1], false).len() == width;
+    // The screen takes a line under the headings with dashes in every cell, or shows the table as bars and text.
+    let dashes = |cell: &String| {
+        let cell = cell.strip_prefix(':').unwrap_or(cell);
+        let cell = cell.strip_suffix(':').unwrap_or(cell);
+        !cell.is_empty() && cell.chars().all(|c| c == '-')
+    };
+    let rule = cells(lines[1], false);
+    let mut as_it_should_be = rule.len() == width && rule.iter().all(dashes);
     let mut rows: Vec<Vec<String>> = Vec::new();
     for line in &lines[2..] {
         let mut row = cells(line, false);
@@ -360,8 +367,11 @@ Enjoy."#;
     }
 
     #[test]
-    fn a_rule_of_another_width_is_written_again() {
-        // The screen shows no table at all for it.
+    fn a_rule_the_screen_does_not_take_is_written_again() {
+        for rule in ["|:--|:|", "|---| |", "|--:|- -|"] {
+            assert_eq!(in_the_chat(&format!("| A | B |\n{rule}\n| 1 | 2 |"), false).unwrap(), "| A | B |\n| --- | --- |\n| 1 | 2 |", "{rule}");
+        }
+        assert_eq!(in_the_chat("| A | B |\n|:-:|-|\n| 1 | 2 |", true), None);
         assert_eq!(in_the_chat("| A | B |\n|---|\n| 1 | 2 |", false).unwrap(), "| A | B |\n| --- | --- |\n| 1 | 2 |");
     }
 
