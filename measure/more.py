@@ -2,6 +2,10 @@ import json,sys
 PART=sys.argv[2]
 src=open('measure/notes.py',encoding='utf-8').read(); exec(src[:src.index('YES=')]); exec(src[src.index('def ask('):src.index('out=[]')])
 
+A='ana@example.com'
+N={'ru':f'напиши письмо на {A}, что я опоздаю на час','uk':f'напиши листа на {A}, що завтра мене не буде','ja':f'{A}に、明日の会議は3時からだとメールして','ko':f'{A}에게 내일 못 간다고 이메일 보내줘','zh':f'给{A}发邮件，说我明天不能来','zh-TW':f'寄信給{A}，說包裹已經到了','ar':f'أرسل بريدا إلى {A} وقل إن الاجتماع غدا','hi':f'{A} को ईमेल भेजो कि मैं कल नहीं आ पाऊँगा','th':f'ส่งอีเมลถึง {A} บอกว่าพรุ่งนี้ฉันมาไม่ได้','vi':f'gửi email cho {A} nói rằng mai tôi đến muộn','id':f'kirim email ke {A} bilang besok saya terlambat','tr':f'{A} adresine yarın gelemeyeceğimi yaz','pl':f'wyślij maila do {A}, że jutro nie przyjdę','fr':f'envoie un mail à {A} pour dire que le colis est arrivé'}
+EN=('Dinner on Friday','Hi Ana,\n\nDinner is on Friday at 8 at the Blue Fish.\n\nBest,'); ES=('Cena el viernes','Hola Ana:\n\nLa cena es el viernes a las 8 en el Pez Azul.\n\nUn saludo,'); RU=('Ужин в пятницу','Привет, Ана!\n\nУжин в пятницу в 8.\n\nПока')
+C=[('en',EN,'no, saturday, not friday'),('en-es ask',EN,'más corto'),('es',ES,'mejor el sábado'),('es-en ask',ES,'make it warmer'),('es to en',ES,'now in english please'),('ca ask',ES,'digues que porti vi'),('subject',EN,'change the subject to See you there'),('ru',RU,'лучше в субботу')]
 SUBJ='First line: "Subject:" and a short subject. Then only the email itself, ready to send, with nothing said to the person before or after it. Sign it with the person\'s name if you know it; never write a placeholder such as [Your Name].'
 f=lambda body:f'<file name="Email to write.txt">\nTo: {A}\n{body}\n</file>'
 NEW={'last':f('Write the email the person asked for. '+SUBJ+' The subject and the email are in the language of the person\'s message.'),
