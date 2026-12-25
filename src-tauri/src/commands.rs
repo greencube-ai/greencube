@@ -1921,7 +1921,7 @@ fn startup_report() -> String {
 /// card, so a plain question does not carry the formats for four artifact types
 /// it will never emit. When it is absent the model simply answers inline, which
 /// is the preferred default anyway.
-pub const GENERAL_ARTIFACT_BLOCK: &str = "\n- ARTIFACTS are GreenCube's signature — and they land because they're used with TASTE, not sprayed everywhere. Make one only when the reply is a real, self-contained thing the user will keep, follow, revise, or study from, AND it is substantial (about a screenful or more): a study guide or notes, a full set of flashcards or a quiz, a plan or schedule they'll actually follow, a comparison worth keeping. Writing someone asked you to write — an essay, a letter, a summary, an explanation — goes straight into the chat as the answer itself, unless they ask for a document or a file. Everything else stays INLINE as normal prose — short answers, quick explanations, brief lists, a few facts, anything conversational. When unsure, stay inline. NEVER force an artifact, never wrap a small reply in one, and never make one just to show off — a forced card is worse than none. When you do make one, make it excellent: the single best-fitting type, fully populated with real content (never blank, never padded to hit a number), exactly one per reply, and NEVER both: if you make an artifact, the chat holds only a warm one-line lead-in — never write the content out in the chat and then again in the artifact. Wrapped EXACTLY as <greencube_artifact>JSON</greencube_artifact> — never print the JSON, the tags, or a code block; the app renders it.\n- JSON shapes (exact, no extra fields): flashcards {\"type\":\"flashcards\",\"title\":\"..\",\"cards\":[{\"front\":\"..\",\"back\":\"..\"}]} | quiz {\"type\":\"quiz\",\"title\":\"..\",\"questions\":[{\"question\":\"..\",\"choices\":[\"..\"],\"answerIndex\":0,\"explanation\":\"..\"}]} | table {\"type\":\"table\",\"title\":\"..\",\"columns\":[\"..\",\"..\"],\"rows\":[[\"..\",\"..\"]]} | document {\"type\":\"document\",\"title\":\"..\",\"markdown\":\"..\"}.\n- A study guide, revision notes, a summary or an explanation is a DOCUMENT. Do NOT answer one of those with a plan plus flashcards plus quiz questions bundled together: that takes minutes to write on a slow machine and is not what was asked for. Build the combined set ONLY when the user actually asks for several of those things at once.";
+pub const GENERAL_ARTIFACT_BLOCK: &str = "\n- ARTIFACTS are GreenCube's signature — and they land because they're used with TASTE, not sprayed everywhere. Make one only when the reply is a real, self-contained thing the user will keep, follow, revise, or study from, AND it is substantial (about a screenful or more): a study guide or notes, a full set of flashcards or a quiz, a plan or schedule they'll actually follow. Writing someone asked you to write — an essay, a letter, a summary, an explanation — goes straight into the chat as the answer itself, unless they ask for a document or a file. Everything else stays INLINE as normal prose — short answers, quick explanations, brief lists, tables, a few facts, anything conversational. When unsure, stay inline. NEVER force an artifact, never wrap a small reply in one, and never make one just to show off — a forced card is worse than none. When you do make one, make it excellent: the single best-fitting type, fully populated with real content (never blank, never padded to hit a number), exactly one per reply, and NEVER both: if you make an artifact, the chat holds only a warm one-line lead-in — never write the content out in the chat and then again in the artifact. Wrapped EXACTLY as <greencube_artifact>JSON</greencube_artifact> — never print the JSON, the tags, or a code block; the app renders it.\n- JSON shapes (exact, no extra fields): flashcards {\"type\":\"flashcards\",\"title\":\"..\",\"cards\":[{\"front\":\"..\",\"back\":\"..\"}]} | quiz {\"type\":\"quiz\",\"title\":\"..\",\"questions\":[{\"question\":\"..\",\"choices\":[\"..\"],\"answerIndex\":0,\"explanation\":\"..\"}]} | document {\"type\":\"document\",\"title\":\"..\",\"markdown\":\"..\"}.\n- A study guide, revision notes, a summary or an explanation is a DOCUMENT. Do NOT answer one of those with a plan plus flashcards plus quiz questions bundled together: that takes minutes to write on a slow machine and is not what was asked for. Build the combined set ONLY when the user actually asks for several of those things at once.";
 
 /// The WEB PAGE instructions: ~705 tokens, previously shipped on EVERY turn.
 ///
@@ -1980,11 +1980,6 @@ fn wants_artifact_instructions(message: &str) -> bool {
         "notes",
         "summar", // summary / summarise / summarize
         "cheat sheet",
-        "table",
-        "compare",
-        "comparison",
-        "vs ",
-        "versus",
         "plan",
         "schedule",
         "timetable",
@@ -2004,13 +1999,11 @@ fn wants_artifact_instructions(message: &str) -> bool {
         "tipo test",
         "preguntas de práctica",
         "examen de práctica",
-        "tabla",
         "guía",
         "guia de",
         "apuntes",
         "resumen",
         "esquema",
-        "compara",
         "horario",
         "documento",
         "descargar",
@@ -2204,17 +2197,22 @@ fn reply_changes_a_card(reply: &str) -> bool {
 /// instead ("### Tarjeta 1…"): written again, once, under a grammar that
 /// allows only the card. Engines that already write the card never get here.
 /// `chat_prompt` is the prompt the reply was written from.
-/// Rows in the table card a reply holds, if it holds one that can be shown.
+/// The number of rows of the reply's table, when it holds one table and it can be shown.
 fn table_rows_written(reply: &str) -> Option<usize> {
-    let card = table_written(reply)?;
-    crate::table_card::holds(&card).then(|| card["rows"].as_array().map_or(0, Vec::len))
+    let tables = tables_written(reply);
+    let [table] = tables.as_slice() else { return None };
+    crate::table_card::holds(table).then(|| table["rows"].as_array().map_or(0, Vec::len))
 }
 
-/// The table card a reply holds, put right where code can, whether it can be shown or not.
-fn table_written(reply: &str) -> Option<serde_json::Value> {
-    let repaired = with_table_cards_repaired(reply);
-    let json = repaired.as_deref().unwrap_or(reply).split("<greencube_artifact>").nth(1)?.split("</greencube_artifact>").next()?.trim();
-    serde_json::from_str::<serde_json::Value>(json).ok().filter(|card| card["type"].as_str() == Some("table"))
+/// The tables a reply holds, put right where code can, whether they can be shown or not.
+fn tables_written(reply: &str) -> Vec<serde_json::Value> {
+    crate::chat_table::tables(with_table_cards_repaired(reply).as_deref().unwrap_or(reply))
+}
+
+/// The reply with its tables in the chat and their totals added up (see `chat_table`), or None when it stays as it is.
+fn with_tables_in_the_chat(reply: &str, at_last: bool) -> Option<String> {
+    let added_up = crate::table_totals::with_totals_checked(reply);
+    crate::chat_table::in_the_chat(added_up.as_deref().unwrap_or(reply), at_last).or(added_up)
 }
 
 /// How many rows a table request names: "5 rows", or the number of what it
@@ -2238,12 +2236,20 @@ fn asked_row_count(message: &str) -> Option<usize> {
     if words.iter().filter(|word| word.chars().any(|c| c.is_ascii_digit())).count() >= 3 {
         return None;
     }
-    words.iter().find_map(|word| {
+    // "3 columns" says nothing of the rows.
+    let of_columns = |at: usize| words.get(at + 1).is_some_and(|next| next.starts_with("column"));
+    words.iter().enumerate().filter(|(at, _)| !of_columns(*at)).find_map(|(_, word)| {
         word.parse::<usize>()
             .ok()
             .or_else(|| NUMBER_WORDS.iter().find(|(w, _)| w == word).map(|(_, n)| *n))
             .filter(|n| (2..=40).contains(n))
     })
+}
+
+/// A message that says "table", asked for or not.
+fn names_a_table(message: &str) -> bool {
+    let plain = format!(" {} ", crate::routing::normalize(message));
+    [" table ", " tables ", " tabla ", " tablas ", " cuadro comparativo ", " comparison chart "].iter().any(|word| plain.contains(word))
 }
 
 /// A message that asks for a table, not one about a table: "make a table of
@@ -2300,9 +2306,8 @@ pub(crate) fn forced_card_for(
         return None;
     }
     // A card the engine already wrote, in a shape the screen does not take: the document in its own "<document>" tag,
-    // the table asked for as a table in the text (E2B, 2 of each in the card bench, 2026-10-13). Made into the card
-    // here, with no second pass. Our own tag around something that is not a card counts as no card: E2B put a table
-    // written as text inside it.
+    // or in a code box (E2B, card bench, 2026-10-13). Made into the card here, with no second pass. Our own tag around
+    // something that is not a card counts as no card.
     let has_a_card = reply
         .split("<greencube_artifact>")
         .nth(1)
@@ -2312,10 +2317,7 @@ pub(crate) fn forced_card_for(
     // instructions): written again as a document, from the engine's own lead-in (enemy set E07, Qwen, m78 + m81).
     let placeholder_lead = (!has_a_card).then(|| placeholder_card_lead(reply)).flatten();
     if !has_a_card {
-        if let Some(card) = card_in_another_wrapper(reply)
-            .or_else(|| document_in_its_own_tag(reply))
-            .or_else(|| table_card_from_text(user_message, reply))
-        {
+        if let Some(card) = card_in_another_wrapper(reply).or_else(|| document_in_its_own_tag(reply)) {
             log::info!("[card] the reply held a card in another shape; shown as the card ({} chars)", card.len());
             return Some(card);
         }
@@ -2323,13 +2325,15 @@ pub(crate) fn forced_card_for(
     // A table of fewer rows than asked: "the 5 largest countries in Europe"
     // came back as Russia and Canada, twice (E4B, 2026-10-24). Only a table the
     // engine already wrote: "explain the periodic table" stays prose.
-    let short_table = asked_row_count(user_message)
-        .is_some_and(|asked| table_rows_written(reply).is_some_and(|rows| rows < asked));
+    let table_named = names_a_table(user_message);
+    let tables = tables_written(reply);
+    let short_table = table_named && asked_row_count(user_message).is_some_and(|asked| table_rows_written(reply).is_some_and(|rows| rows < asked));
     // No table at all for a table asked for: Qwen3.5 listed "table of the first 10 elements of the periodic table" as
     // ten numbered lines.
-    let short_table = short_table || (!has_a_card && asks_for_a_table(user_message) && table_rows_written(reply).is_none());
-    // A table with rows that do not fit its columns, asked for or not: it was shown as headings over nothing.
-    let broken_table = table_written(reply).is_some_and(|card| !crate::table_card::holds(&card));
+    let short_table = short_table || (!has_a_card && asks_for_a_table(user_message) && tables.is_empty());
+    // A table with rows that do not fit its columns. One nobody asked for is not worth a second writing: it gets a
+    // heading for every cell (see `chat_table`).
+    let broken_table = (table_named || has_a_card) && matches!(tables.as_slice(), [table] if !crate::table_card::holds(table));
     if broken_table {
         log::info!("[card] the table's rows do not fit its columns: written again");
     }
@@ -2406,6 +2410,14 @@ pub(crate) fn forced_card_for(
         }
         log::info!("[card] the {kind} written was not kept: {items:?} items for {asked:?} asked, answers hold {questions_hold}, deck holds {deck_holds}");
     }
+    // Put right; a table goes into the chat, in the place of the one it is written for.
+    let finished = |card: String| {
+        let card = with_table_cards_repaired(&card).unwrap_or(card);
+        if kind != "table" {
+            return card;
+        }
+        crate::chat_table::replaced(reply, &with_tables_in_the_chat(&card, true).unwrap_or(card))
+    };
     let lead = placeholder_lead.filter(|_| kind == "document").map(|lead| format!("{lead}\n\n")).unwrap_or_default();
     if !lead.is_empty() {
         log::info!("[card] the card held no JSON; writing the document again under the card grammar");
@@ -2429,14 +2441,12 @@ pub(crate) fn forced_card_for(
             return None;
         }
         log::info!("[card] kept the {} whole items of the {kind} written again; {} of its {} chars were cut off", items.len(), json.len().saturating_sub(closed.len()), json.len());
-        let card = format!("{lead}<greencube_artifact>{closed}</greencube_artifact>");
-        return Some(with_table_cards_repaired(&card).unwrap_or(card));
+        return Some(finished(format!("{lead}<greencube_artifact>{closed}</greencube_artifact>")));
     }
     log::info!("[card] the reply had no {kind}; wrote it under the card grammar ({} chars)", json.len());
     // The grammar keeps a row a list, not a row's length: "solo lo de 1978 en una tabla" came back as three columns
     // with two events run into one row of six.
-    let card = format!("{lead}<greencube_artifact>{json}</greencube_artifact>");
-    Some(with_table_cards_repaired(&card).unwrap_or(card))
+    Some(finished(format!("{lead}<greencube_artifact>{json}</greencube_artifact>")))
 }
 
 /// The lead-in above a reply's only card when that card holds no JSON at all: our tag around a word or nothing
@@ -3112,58 +3122,6 @@ fn document_with_loose_quotes(text: &str) -> Option<serde_json::Value> {
         "title": unescape(&text[title_start..title_end]),
         "markdown": unescape(&text[body_start..body_end]),
     }))
-}
-
-/// The first table written as text ("| A | B |" rows), as a table card, when
-/// a table was asked for. The words before it stay; its title is the line
-/// just before it when that is short, else the question's own kind of word.
-fn table_card_from_text(user_message: &str, reply: &str) -> Option<String> {
-    let plain = format!(" {} ", crate::routing::normalize(user_message));
-    let asked = [" table ", " tabla ", " tablas ", " tables ", " cuadro comparativo ", " comparison chart "]
-        .iter()
-        .any(|word| plain.contains(word));
-    if !asked {
-        return None;
-    }
-    let lines: Vec<&str> = reply.lines().collect();
-    let first = lines.iter().position(|line| line.trim_start().starts_with('|'))?;
-    let cells = |line: &str| -> Vec<String> {
-        let inner = line.trim().trim_start_matches('|').trim_end_matches('|');
-        inner.split('|').map(|cell| cell.trim().replace("**", "")).collect()
-    };
-    let columns = cells(lines[first]);
-    let separator = lines.get(first + 1)?.trim();
-    if columns.len() < 2 || !separator.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
-        return None;
-    }
-    let rows: Vec<Vec<String>> = lines[first + 2..]
-        .iter()
-        .take_while(|line| line.trim_start().starts_with('|'))
-        .map(|line| cells(line))
-        .filter(|row| row.len() == columns.len())
-        .collect();
-    if rows.is_empty() {
-        return None;
-    }
-    let mut intro_lines: Vec<&str> = lines[..first].iter().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
-    let heading = intro_lines
-        .last()
-        .map(|line| line.trim_start_matches('#').trim().trim_end_matches(':').replace("**", ""))
-        .filter(|line| !line.is_empty() && line.chars().count() <= 80);
-    let title = match heading {
-        Some(heading) => {
-            intro_lines.pop();
-            heading
-        }
-        None => table_title_from_columns(&columns, reads_as_spanish(user_message)),
-    };
-    let json = serde_json::to_string(&serde_json::json!({"type": "table", "title": title, "columns": columns, "rows": rows})).ok()?;
-    let intro = intro_lines.join("\n");
-    Some(if intro.is_empty() {
-        format!("<greencube_artifact>{json}</greencube_artifact>")
-    } else {
-        format!("{intro}\n\n<greencube_artifact>{json}</greencube_artifact>")
-    })
 }
 
 /// The kind of card a message asks for by name, as artifacts store it.
@@ -4057,7 +4015,6 @@ fn names_an_artifact(message: &str) -> bool {
     // artifact and loaded its instructions whatever the pace. The writing still
     // gets done; it arrives in the chat, where a reader expects it.
     const ALSO_NAMED: &[&str] = &[
-        "table",
         "study guide",
         "cheat sheet",
         "revision notes",
@@ -4069,7 +4026,6 @@ fn names_an_artifact(message: &str) -> bool {
         " docx ",
         "a file i can",
         "to download",
-        " tabla ",
         "guía de estudio",
         "guia de estudio",
         "apuntes",
@@ -9337,7 +9293,7 @@ fn timeline_as_table(content: &str, message: &str, lang: crate::app_lang::Lang) 
         .collect();
     let title = text(&card, "title");
     let title = if years.is_empty() { title } else { format!("{title} ({})", years.join(", ")) };
-    table_as_markdown(&serde_json::json!({"type": "table", "title": title, "columns": columns, "rows": rows}))
+    crate::chat_table::as_markdown(&serde_json::json!({"type": "table", "title": title, "columns": columns, "rows": rows}))
 }
 
 /// The lines of their notes that hold a year asked ("- 6 de diciembre de 1978: referéndum constitucional; …"),
@@ -9389,7 +9345,7 @@ fn year_table_from_notes(prompt: &str, message: &str, lang: crate::app_lang::Lan
         _ => ("Date", "Event", "Events of"),
     };
     log::info!("[timeline] {} line(s) of their notes for {} as a table", rows.len(), years.join(", "));
-    table_as_markdown(&serde_json::json!({"type": "table", "title": format!("{title} {}", years.join(", ")), "columns": [date, event], "rows": rows}))
+    crate::chat_table::as_markdown(&serde_json::json!({"type": "table", "title": format!("{title} {}", years.join(", ")), "columns": [date, event], "rows": rows}))
 }
 
 /// "añade una diapo con las referencias" for a deck made from one of their files: the slide holds the file's own
@@ -11391,6 +11347,14 @@ fn drawing_changed(
     Some((card, json))
 }
 
+/// Whether a message is about the table the last reply holds in the chat: it names a row or a column, or that reply is
+/// mostly the table.
+fn is_for_the_table_in_the_chat(history: &[db::StoredMessage], plain: &str) -> bool {
+    let share = history.iter().rev().find(|m| m.role == "assistant").filter(|m| !contains_artifact_block(&m.content)).map_or(0.0, |m| crate::chat_table::share_of(&m.content));
+    let named = [" table ", " tabla ", " taula ", " row", " column", " fila"].iter().any(|word| plain.contains(word));
+    share > 0.5 || (share > 0.0 && named)
+}
+
 /// The card a change is for, when it is not simply the one the last reply made:
 /// the newest card of the kind the change names, or, naming none, the newest
 /// card that is not a drawing, while it is recent. A new card asked for ("a quiz
@@ -11408,6 +11372,10 @@ fn card_a_change_is_for(artifacts: &[db::Artifact], history: &[db::StoredMessage
     let names_a_topic = [" on ", " about ", " sobre ", " de la ", " del ", " acerca "].iter().any(|t| format!(" {} ", crate::routing::normalize(message)).contains(t));
     let new_card = direct_artifact_request(message).is_some() && names_a_topic && !asks_for_new_items(message);
     if new_card {
+        return None;
+    }
+    // The last reply is a table in the chat: "add a row" and "sort it" are for that one, which the engine writes again.
+    if kind_a_change_names(message).is_none() && is_for_the_table_in_the_chat(history, &plain) {
         return None;
     }
     const DRAWINGS: &[&str] = &["labelled", "graph", "flow", "map", "timeline", "bars", "forces", "circuit", "atom", "punnett", "econ"];
@@ -14498,7 +14466,7 @@ fn build_chat_system_block(
                  NEVER build a web page or raw HTML. Make the deck 6 slides."
             } else {
                 "\n\nThis computer generates text slowly, so keep replies lean. \
-                 NEVER build a web page or raw HTML. A document, flashcards, quiz, or table artifact at most."
+                 NEVER build a web page or raw HTML. A document, flashcards or quiz artifact at most."
             }),
             // Asked for a page and has not agreed to the wait. Silence here is
             // what lets a model improvise raw HTML anyway, and then the user pays
@@ -14506,8 +14474,8 @@ fn build_chat_system_block(
             PerfTier::Sprout if wants_webpage => per_turn.push_str(
                 "\n\nThis computer generates text slowly and the user has NOT agreed \
                  to wait for a web page, so NEVER build a web page and never output \
-                 raw HTML this turn. Answer inline, or with a document, flashcards, \
-                 quiz or table if it is substantial.",
+                 raw HTML this turn. Answer inline, or with a document, flashcards \
+                 or quiz if it is substantial.",
             ),
             PerfTier::Sprout if wants_artifact && !changes_a_text => per_turn.push_str(
                 "\n\nThis computer generates text slowly, so keep replies lean and to the \
@@ -41416,30 +41384,6 @@ fn most_relevant_excerpt(text: &str, terms: &[String], limit: usize) -> String {
 }
 
 
-/// A table card as a Markdown table under its bold title, so it reads in the
-/// reply like any table. None for anything that is not a table card.
-fn table_as_markdown(card: &serde_json::Value) -> Option<String> {
-    if card["type"] != "table" {
-        return None;
-    }
-    let cell = |v: &serde_json::Value| v.as_str().unwrap_or_default().replace('|', "\\|").replace('\n', " ");
-    let columns: Vec<String> = card["columns"].as_array()?.iter().map(cell).collect();
-    let mut lines = vec![format!("**{}**", cell(&card["title"])), String::new()];
-    lines.push(format!("| {} |", columns.join(" | ")));
-    lines.push(format!("|{}", " --- |".repeat(columns.len())));
-    for row in card["rows"].as_array()? {
-        let cells: Vec<String> = row.as_array()?.iter().map(cell).collect();
-        lines.push(format!("| {} |", cells.join(" | ")));
-    }
-    // A table that follows it (the F2 square under the F1).
-    if let Some(then) = card.get("then").and_then(table_as_markdown) {
-        lines.push(String::new());
-        lines.push(then);
-    }
-    Some(lines.join("\n"))
-}
-
-
 #[cfg(test)]
 mod one_message_probe {
     /// What code alone decides for the messages in GC_PROBE (one per line), run by hand.
@@ -41516,11 +41460,11 @@ mod table_text_tests {
     #[test]
     fn a_punnett_square_reads_as_a_table_in_the_reply() {
         let card = crate::punnett::square_to_show("Cross two heterozygous plants, Tt x Tt", false).unwrap();
-        let text = super::table_as_markdown(&card).unwrap();
+        let text = crate::chat_table::as_markdown(&card).unwrap();
         assert!(text.starts_with("**Punnett square: Tt × Tt (1 TT : 2 Tt : 1 tt)**\n\n| ♀ \\ ♂ | T | t |\n| --- | --- | --- |\n"), "{text}");
         assert!(text.contains("| T | TT | Tt |") && text.contains("| t | Tt | tt |"), "{text}");
         // A drawing stays a card.
-        assert!(super::table_as_markdown(&serde_json::json!({"type": "graph"})).is_none());
+        assert!(crate::chat_table::as_markdown(&serde_json::json!({"type": "graph"})).is_none());
     }
 }
 
@@ -42141,7 +42085,7 @@ fn open_surface_native(
 /// or the app ends up quoting one engine's speed while another writes the reply.
 #[cfg(test)]
 mod kept_documents_tests {
-    use super::{asks_to_change_a_card, cells_between_gaps, file_blocks, only_thinking, table_title_from_columns, with_card_labels_removed, with_table_cards_repaired};
+    use super::{asks_to_change_a_card, cells_between_gaps, file_blocks, only_thinking, with_card_labels_removed, with_table_cards_repaired};
 
     #[test]
     fn a_greeting_card_is_no_flashcard() {
@@ -42513,14 +42457,6 @@ mod kept_documents_tests {
     }
 
     #[test]
-    fn a_table_without_a_heading_is_named_from_its_columns() {
-        let cols = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(table_title_from_columns(&cols(&["Feature", "Mitosis", "Meiosis"]), false), "Mitosis vs Meiosis");
-        assert_eq!(table_title_from_columns(&cols(&["País", "Capital", "Población aproximada"]), true), "País, capital y población aproximada");
-        assert_eq!(table_title_from_columns(&cols(&["Característica", "Animal", "Vegetal"]), true), "Animal vs Vegetal");
-    }
-
-    #[test]
     fn a_plain_question_is_not_a_card_change() {
         assert!(!asks_to_change_a_card("¿qué artículo reconoce el derecho a la huelga?"));
         assert!(!asks_to_change_a_card("what year did the French Revolution start?"));
@@ -42539,35 +42475,6 @@ mod kept_documents_tests {
         assert_eq!(found[1], ("b.txt".to_string(), "B".to_string()));
         assert!(file_blocks("no files here").is_empty());
     }
-}
-
-/// A table with no heading of its own is named from its columns, not "Table":
-/// "Feature | Mitosis | Meiosis" is "Mitosis vs Meiosis" (a card titled just
-/// "Table", robot 2026-10-23), "País | Capital | Población" is
-/// "País, capital y población".
-fn table_title_from_columns(columns: &[String], spanish: bool) -> String {
-    const ROW_LABELS: &[&str] = &[
-        "feature", "features", "aspect", "aspects", "characteristic", "category", "criteria", "criterion", "property",
-        "caracteristica", "caracteristicas", "aspecto", "aspectos", "categoria", "criterio", "propiedad", "",
-    ];
-    let fallback = if spanish { "Tabla" } else { "Table" }.to_string();
-    let clean: Vec<String> = columns.iter().map(|c| c.trim().to_string()).collect();
-    let Some(first) = clean.first() else { return fallback };
-    let compared = &clean[1..];
-    let title = if ROW_LABELS.contains(&crate::routing::normalize(first).as_str()) && (2..=3).contains(&compared.len()) {
-        compared.join(" vs ")
-    } else {
-        let mut names: Vec<String> = clean.iter().filter(|c| !c.is_empty()).cloned().collect();
-        for name in names.iter_mut().skip(1) {
-            *name = name.to_lowercase();
-        }
-        match names.len() {
-            0 => return fallback,
-            1 => names[0].clone(),
-            n => format!("{}{}{}", names[..n - 1].join(", "), if spanish { " y " } else { " and " }, names[n - 1]),
-        }
-    };
-    if title.chars().count() > 60 { fallback } else { title }
 }
 
 /// The documents in a message, as the chat sends them:
@@ -54851,6 +54758,15 @@ pub fn send_message_streaming(
                     show_again(&app, chat_generation_id, &full_response);
                 }
             }
+            // Tables stand in the chat, but for a card of an older chat that is being changed.
+            let changes_a_table_card = ArtifactInProgress::peek().is_some_and(|card| card.kind == "table");
+            if let Some(shown) = with_tables_in_the_chat(&full_response, false).filter(|_| !changes_a_table_card) {
+                log::info!("[table] shown in the chat, its rows and totals put right");
+                full_response = shown;
+                if generation_is_current() {
+                    show_again(&app, chat_generation_id, &full_response);
+                }
+            }
             if let Some(clean) = without_placeholder_cards(&full_response) {
                 log::info!("[card] a card block with no card in it (a placeholder word) was left out");
                 full_response = clean;
@@ -56222,6 +56138,14 @@ pub fn send_message_streaming(
                             show_again(&app, chat_generation_id, &full_response);
                         }
                     }
+                    card_check!("if generation_is_current() && !tried_an_update && !writes_email ");
+                    if generation_is_current() && !tried_an_update && !writes_email && !changes_a_table_card {
+                        let start = prefix_len.min(full_response.len());
+                        if let Some(shown) = with_tables_in_the_chat(&full_response[start..], true) {
+                            log::info!("[table] shown in the chat with a heading for every cell");
+                            rewrite_answer(&app, chat_generation_id, &mut full_response, start, &shown);
+                        }
+                    }
                     // A card and a question in one message: the question gets its answer above the card. "What's the
                     // capital of Australia? Also a quiz on Oceania" made the capital one of the quiz's questions, and
                     // nobody was told.
@@ -56351,7 +56275,7 @@ pub fn send_message_streaming(
                             }
                             log::info!("[labelled] drew the {template} from the app's own template");
                             // In the reply itself: a table as a table, a drawing as a card the chat shows in place.
-                            let drawn = table_as_markdown(&card).unwrap_or_else(|| format!("<greencube_artifact>{card}</greencube_artifact>"));
+                            let drawn = crate::chat_table::as_markdown(&card).unwrap_or_else(|| format!("<greencube_artifact>{card}</greencube_artifact>"));
                             full_response.push_str(&format!("\n\n{drawn}"));
                             show_again(&app, chat_generation_id, &full_response);
                         }
@@ -56611,7 +56535,7 @@ pub fn send_message_streaming(
                                     full_response.push_str(&kept);
                                 }
                                 // In the reply itself: a table as a table, a drawing as a card the chat shows in place.
-                                let drawn = table_as_markdown(&card).unwrap_or_else(|| format!("<greencube_artifact>{card}</greencube_artifact>"));
+                                let drawn = crate::chat_table::as_markdown(&card).unwrap_or_else(|| format!("<greencube_artifact>{card}</greencube_artifact>"));
                                 full_response.push_str(&format!("\n\n{drawn}"));
                                 show_again(&app, chat_generation_id, &full_response);
                                 helpful_drew = true;
@@ -64934,6 +64858,8 @@ what is this".to_string() },
             "what's the capital of France",
             "explain photosynthesis",
             "is it going to rain",
+            // Tables stand in the chat.
+            "compare mitosis and meiosis in a table",
         ] {
             assert!(!wants_artifact_instructions(plain), "artifact: {plain}");
             assert!(!wants_webpage_instructions(plain), "webpage: {plain}");
@@ -64942,7 +64868,6 @@ what is this".to_string() },
         for card in [
             "make me flashcards on the periodic table",
             "write me a revision plan for next week",
-            "compare mitosis and meiosis in a table",
         ] {
             assert!(
                 wants_artifact_instructions(card),
@@ -65415,7 +65340,6 @@ what is this".to_string() },
             "Hazme 5 tarjetas de estudio sobre la fotosíntesis.",
             "Crea 10 tarjetas con países europeos y sus capitales.",
             "Hazme un test de 5 preguntas sobre el sistema solar.",
-            "Haz una tabla con los planetas, su tamaño y su distancia al sol.",
             "Hazme una guía de estudio sobre la Revolución Industrial.",
         ] {
             assert!(wants_artifact_instructions(asked), "{asked}");
@@ -65856,7 +65780,6 @@ what is this".to_string() },
             "make it a doc",
             "give me a docx",
             "write me a study guide on mitosis",
-            "a table comparing mitosis and meiosis",
         ] {
             assert!(super::names_an_artifact(container), "{container}");
         }
@@ -72711,17 +72634,10 @@ mod backup_source_tests {
         assert!(super::card_in_another_wrapper("```json\n{\"name\": \"x\"}\n```").is_none());
         assert!(super::card_in_another_wrapper("Here is the answer {not json}").is_none());
 
-        let table = "Here is a comparison:\n\n| Feature | Mitosis | Meiosis |\n| :--- | :--- | :--- |\n| Purpose | Growth and repair | Sexual reproduction |\n| Divisions | One | Two |\n";
-        let card = super::table_card_from_text("Make a table comparing mitosis and meiosis.", table).expect("a table card");
-        assert!(card.contains("\"columns\":[\"Feature\",\"Mitosis\",\"Meiosis\"]"), "{card}");
-        assert!(card.contains("[\"Divisions\",\"One\",\"Two\"]") && card.contains("\"title\":\"Here is a comparison\""), "{card}");
         // A study guide with its quotes left unescaped is still a document.
         let loose = "<document>\n{\n\"type\": \"document\",\n\"title\": \"Causes of World War I\",\n\"markdown\": \"# Causes\\n\\nThe Balkans were called the \"powder keg of Europe\".\\n\"\n}\n</document>";
         let card = super::card_in_another_wrapper(loose).expect("a repaired document");
         assert!(card.contains("powder keg of Europe") && card.contains("\"title\":\"Causes of World War I\""), "{card}");
-        // Not asked for a table: a table in an answer stays text.
-        assert!(super::table_card_from_text("compare mitosis and meiosis", table).is_none());
-        assert!(super::table_card_from_text("Haz una tabla con los planetas", table).is_some());
     }
 
     #[test]
@@ -72810,6 +72726,9 @@ mod backup_source_tests {
         assert_eq!(super::asked_row_count("what are the 5 largest countries?"), None);
         assert_eq!(super::asked_row_count("table of my shopping: bread 3, milk 12, eggs 4, apples 6"), None);
         assert_eq!(super::table_rows_written("The periodic table has 118 elements."), None);
+        assert_eq!(super::table_rows_written("Here:\n\n| Shelf | Holds |\n|---|---|\n| Top | jam |\n| Low | tins |"), Some(2));
+        assert_eq!(super::asked_row_count("a table with 3 columns and six shelves"), Some(6));
+        assert_eq!(super::asked_row_count("add 2 columns to the table"), None);
         let grammar = crate::inference::forced_artifact_grammar("table", Some(5));
         assert!(grammar.starts_with("root ::= table"), "{grammar}");
         assert!(grammar.contains(r#"(row2 "," row2 "," row2 "," row2 "," row2 | row3 ","#), "{grammar}");
@@ -72828,17 +72747,36 @@ mod backup_source_tests {
     }
 
     #[test]
+    fn a_change_after_a_table_in_the_chat_is_for_that_table() {
+        let said = |role: &str, content: &str| crate::db::StoredMessage { id: 0, role: role.into(), content: content.into() };
+        let table = "| Shelf | Holds |\n|---|---|\n| Top | jam and honey |\n| Low | tins |";
+        let about = |reply: &str, message: &str| {
+            super::is_for_the_table_in_the_chat(&[said("user", "x"), said("assistant", reply)], &format!(" {} ", crate::routing::normalize(message)))
+        };
+        assert!(about(table, "sort it by shelf"));
+        let long = format!("{}\n\n{table}", "The cellar is cold and dry, so most food keeps well there. ".repeat(5));
+        assert!(about(&long, "add a row for the middle shelf") && !about(&long, "make it harder"));
+        assert!(!about("Two shelves.", "add a row"));
+    }
+
+    #[test]
+    fn a_table_goes_into_the_chat_added_up() {
+        let card = r#"<greencube_artifact>{"type":"table","title":"Tins","columns":["Shelf","Tins"],"rows":[["Top","4"],["Low","5"],["Total","8"]]}</greencube_artifact>"#;
+        assert_eq!(super::with_tables_in_the_chat(card, false).unwrap(), "**Tins**\n\n| Shelf | Tins |\n| --- | --- |\n| Top | 4 |\n| Low | 5 |\n| Total | 9 |");
+    }
+
+    #[test]
     fn a_table_whose_rows_do_not_fit_is_no_table_yet() {
         let card = |rows: &str| format!(r#"{{"type":"table","title":"T","columns":["F","A","B"],"rows":{rows}}}"#);
         let tagged = |rows: &str| format!("<greencube_artifact>{}</greencube_artifact>", card(rows));
         let two_of_three = r#"[{"front":"p","back":"1"},{"front":"q","back":"2"}]"#;
-        assert_eq!((super::table_rows_written(&tagged(two_of_three)), super::table_written(&tagged(two_of_three)).is_some()), (None, true));
+        assert_eq!((super::table_rows_written(&tagged(two_of_three)), !super::tables_written(&tagged(two_of_three)).is_empty()), (None, true));
         assert_eq!(super::table_rows_written(&tagged(r#"[["p","1","2","q","3","4"],[",",","]]"#)), Some(2));
         // In a wrapper of the engine's own: the card when it can be put right, else written again.
         let wrapped = |rows: &str| super::card_in_another_wrapper(&format!("```json\n{}\n```", card(rows)));
         assert_eq!(wrapped(two_of_three), None);
         let shown = wrapped(r#"[{"front":"p","back":"1","front":"2"},["q","3","4"]]"#).expect("put right");
-        assert_eq!(super::table_written(&shown).unwrap()["rows"], serde_json::json!([["p", "1", "2"], ["q", "3", "4"]]));
+        assert_eq!(super::tables_written(&shown)[0]["rows"], serde_json::json!([["p", "1", "2"], ["q", "3", "4"]]));
     }
 
     #[test]
