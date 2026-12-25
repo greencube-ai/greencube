@@ -10202,10 +10202,12 @@ export default function MainArea({
 
     // Let the pending bubble actually paint before the classifier saturates
     // the CPU — otherwise the webview renderer is starved and the feedback
-    // shows up seconds late.
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-    );
+    // shows up seconds late. Never longer than a moment: with the engine at work on the graphics chip the screen shares,
+    // no frame comes until it is done, and it only makes way for a message it has been given.
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      setTimeout(resolve, 100);
+    });
 
     // Auto-route: the model classifies the message into chat / desktop.
     // Browser automation is disabled until it is reliable enough for launch.
