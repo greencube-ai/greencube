@@ -5738,14 +5738,19 @@ fn new_email_goes_to(state: &State<AppState>, prompt: &str) -> Option<Vec<String
     }
 }
 
-/// What this turn's engine is told about email (see `new_email::what_it_can_do`); None on any other turn.
+/// What this turn's engine is told about email (see `new_email`); None on any other turn.
 static ABOUT_EMAIL: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
 fn tell_about_email(state: &State<AppState>, prompt: &str, mail_turn: bool) {
-    let to_write = !mail_turn && crate::new_email::to_somebody_else(prompt);
-    let note = (to_write || !mail_turn && crate::new_email::is_about_email(prompt))
-        .then(|| state.db.lock().ok().map(|db| crate::new_email::what_it_can_do(address_mail_is_sent_from(&db).as_deref(), connected_mail_address(&db).is_some(), to_write)))
-        .flatten();
+    let note = if mail_turn {
+        None
+    } else if crate::new_email::to_somebody_else(prompt) {
+        Some(crate::new_email::WRITE_IT_AND_ASK.to_string())
+    } else if crate::new_email::is_about_email(prompt) {
+        state.db.lock().ok().map(|db| crate::new_email::what_it_can_do(address_mail_is_sent_from(&db).as_deref(), connected_mail_address(&db).is_some()))
+    } else {
+        None
+    };
     if note.is_some() {
         log_activity("mail", "about email: the engine is told what GreenCube can do with it".to_string());
     }

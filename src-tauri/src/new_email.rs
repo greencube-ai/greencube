@@ -86,24 +86,22 @@ pub fn is_about_email(message: &str) -> bool {
 
 /// What the engine is told about email on a message about it that asks for no new one yet. Said nowhere, it answered
 /// "I cannot send emails" with the account connected and the Send card one message away.
-///
-/// `to_write`: an email to somebody whose address is not there yet.
-pub fn what_it_can_do(sends_from: Option<&str>, reads_inbox: bool, to_write: bool) -> String {
+pub fn what_it_can_do(sends_from: Option<&str>, reads_inbox: bool) -> String {
     let account = match sends_from {
         Some(address) => format!("your email tool is connected ({address})"),
         None => "once the user connects an account in Settings > Connections".to_string(),
     };
-    let then = if to_write {
-        "They gave no address: write the whole email now, its \"Subject:\" line first, and after it ask which address it goes to."
-    } else {
-        "If they ask whether you can send emails, begin with \"yes\" in their language and say how."
-    };
     let inbox = if reads_inbox { "can" } else { "cannot yet" };
     format!(
         "\n- You can send emails: {account}. Given an address, what you write goes on a card and leaves when the user presses \
-         Send. You {inbox} read their inbox. {then}"
+         Send. You {inbox} read their inbox. If they ask whether you can send emails, begin with \"yes\" in their language and \
+         say how."
     )
 }
+
+/// What the engine is told when an email is wanted for somebody whose address is not there yet.
+pub const WRITE_IT_AND_ASK: &str = "\n- They want an email and gave no address. Write the whole email now, its \"Subject:\" line first. \
+     After it, on a last line, ask which address it goes to.";
 
 /// The message with every address as the one the examples had, so the ask is read and not the name in it.
 fn with_one_address(message: &str) -> String {
@@ -137,11 +135,10 @@ mod tests {
 
     #[test]
     fn the_engine_is_told_what_is_true_now() {
-        let connected = what_it_can_do(Some("me@example.com"), false, false);
+        let connected = what_it_can_do(Some("me@example.com"), false);
         assert!(connected.contains("connected (me@example.com)") && connected.contains("cannot yet read their inbox"));
-        assert!(what_it_can_do(None, false, false).contains("Settings > Connections"));
-        assert!(what_it_can_do(Some("me@example.com"), true, false).contains("You can read their inbox"));
-        assert!(!connected.contains("which address") && what_it_can_do(None, false, true).contains("which address"));
+        assert!(what_it_can_do(None, false).contains("Settings > Connections"));
+        assert!(what_it_can_do(Some("me@example.com"), true).contains("You can read their inbox"));
     }
 
     #[test]
