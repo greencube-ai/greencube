@@ -11,7 +11,7 @@
 //! - Everything else (and any pack after 2 consecutive startup failures): bundled Vulkan.
 
 use crate::engine_adapter::should_use_basalt;
-use crate::hip_check::{is_supported_hip_target, HIP_GIVE_UP_AFTER};
+use crate::hip_check::{target_supported, HIP_GIVE_UP_AFTER};
 use serde::{Deserialize, Serialize};
 
 /// Number of consecutive crashes/failed starts before a hardware pack auto-falls back to Vulkan.
@@ -99,7 +99,7 @@ pub fn is_intel_npu_blocked(npu_arch: &str) -> bool {
 pub struct HardwareProbe {
     pub is_arm64_windows: bool,
     pub has_snapdragon_adreno: bool,
-    pub nvidia_cc: Option<(u32, u32)>,
+    pub nvidia_cc: Option<(i32, i32)>,
     pub nvidia_driver_ok: bool,
     pub amd_gfx_target: Option<String>,
     pub intel_gpu_present: bool,
@@ -190,7 +190,7 @@ pub fn select_hardware_pack(
 
     // 2. AMD Radeon discrete/integrated GPUs
     if let Some(ref gfx) = hw.amd_gfx_target {
-        if !is_supported_hip_target(gfx) {
+        if !target_supported(gfx) {
             return PackDecision {
                 selected: None,
                 reason: format!("AMD target {gfx} is Polaris/RDNA1 or unlisted; staying on Vulkan"),
