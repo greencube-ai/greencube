@@ -90,6 +90,13 @@ pub fn more_than_one(answer: &str, body: &str, to: &str) -> bool {
     let is_a_label = |line: &str| label(line).is_some_and(|label| labels.contains(&label));
     // Its own "To" and "Subject" may still stand above it.
     let start = lines.iter().position(|line| !line.is_empty() && !names_who(line) && !is_a_label(line)).unwrap_or(lines.len());
+    // They name somebody the card does not go to: asked to add an email to Mia, Gemma E2B wrote hers, "To: mia@…" above
+    // it, and one press would have sent it to Bo. A card that goes to nobody yet is no such card.
+    let goes_to = addresses_in(to);
+    let mut named = lines[..start].iter().filter(|line| names_who(line)).flat_map(|line| addresses_in(line));
+    if !goes_to.is_empty() && named.any(|who| !goes_to.contains(&who)) {
+        return true;
+    }
     let greeting = lines[start..].iter().find(|line| !line.is_empty()).filter(|line| few_words(line)).and_then(|line| first_word(line));
     // Asked for one to Ana and one to Leo, Gemma E2B wrote only Leo's, and the card had both addresses.
     if lines.get(start).is_some_and(|line| few_words(line) && greets_one_of(line, to)) {
@@ -101,7 +108,7 @@ pub fn more_than_one(answer: &str, body: &str, to: &str) -> bool {
         if is_a_label(line) {
             return true;
         }
-        let begins = at > 0 && lines[at - 1].is_empty();
+        let begins = at > start && lines[at - 1].is_empty();
         let greets = at == start && !line.ends_with(['.', '?', '。', '？', '।', '؟']);
         commas += usize::from(few_words(line) && (greets || line.ends_with([',', '，', '،', '、'])));
         let second = names_who(line) || commas >= 2 || (begins && few_words(line) && greeting.is_some() && first_word(line) == greeting);
@@ -417,6 +424,10 @@ mod tests {
         ] {
             assert!(!more_than_one("Topic: Tent\n\n…", one, "bo@example.com"), "{one}");
         }
+        let headed = |head: &str, to: &str| more_than_one("Topic: Tent", &format!("{head}\n\nHi Mia,\n\nThe tent is dry."), to);
+        assert!(headed("To: mia@example.com", "bo@example.com"), "somebody else's");
+        assert!(headed("Para: bo@example.com, mia@example.com", "mia@example.com"), "one more than the card");
+        assert!(!headed("To: Mia@Example.com", "mia@example.com") && !headed("To: mia@example.com", ""));
         let to_both = |greeting: &str| more_than_one("Topic: Tent", &format!("{greeting}\n\nThe tent is dry."), "bo.lee@example.com, mia@example.com");
         assert!(to_both("Hi Mia,"), "one of two people");
         for both in ["Hi Bo and Mia,", "Hi both,", "The tent, at last:"] {
