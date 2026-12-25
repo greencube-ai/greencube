@@ -12,7 +12,9 @@ interface Node {
 /** For remark: code is a node of its own kind, so a "<br>" in it stays. */
 export function lineBreakTags() {
   const walk = (node: Node) => {
-    node.children = node.children?.map((child) => {
+    // A node without children keeps no such field: an undefined one is taken for a list, and a formula's crashed the app.
+    if (!node.children) return;
+    node.children = node.children.map((child) => {
       walk(child);
       return child.type === "html" && LINE_BREAK_TAG.test(child.value?.trim() ?? "") ? { type: "break" } : child;
     });
