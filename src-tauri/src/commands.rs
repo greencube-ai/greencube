@@ -56552,10 +56552,17 @@ pub fn send_message_streaming(
                         // A drawing of what was asked, not of a word in pasted notes: a Piaget handout's "pendulum
                         // task" drew a pendulum beside the stages. The notes' own list stays (above).
                         let asked_words = crate::folder_tidy::own_words(&understood);
-                        let reply_lang = crate::app_lang::of_chat(
-                            &understood,
-                            history_for_prompt.iter().rev().find(|m| m.role == "user").map(|m| m.content.as_str()).unwrap_or_default(),
-                        );
+                        // An offer stands under the answer and speaks its language: "Would you like me to draw a diagram of Un
+                        // triángulo rectángulo?" stood under a Spanish one.
+                        let reply_lang = if unasked {
+                            crate::app_lang::of(&answer)
+                        } else {
+                            crate::app_lang::of_chat(
+                                &understood,
+                                history_for_prompt.iter().rev().find(|m| m.role == "user").map(|m| m.content.as_str()).unwrap_or_default(),
+                            )
+                        };
+                        let spanish_words = if unasked { reply_lang == crate::app_lang::Lang::Es } else { spanish_words };
                         let helpful = notes
                             .or_else(|| crate::punnett::square_to_show(&understood, spanish_words).map(|card| ("Punnett square".to_string(), card)))
                             .or_else(|| crate::econ::diagram_to_show(&understood, spanish_words).map(|card| ("supply and demand diagram".to_string(), card)))
@@ -56585,7 +56592,8 @@ pub fn send_message_streaming(
                         let helpful = helpful.filter(|(what, card)| {
                             // The notes' list must be what the answer explains: "how does photosynthesis work" drew the notes'
                             // limiting factors (light intensity, temperature...) beside an answer about the process (m69/m70 replay).
-                            let own_rule = ["graph", "Punnett square", "supply and demand diagram", "circuit", "right triangle"].contains(&what.as_str())
+                            let own_rule = ["graph", "Punnett square", "supply and demand diagram", "circuit"].contains(&what.as_str())
+                                || (what == "right triangle" && crate::templates::works_with_a_triangle(&answer))
                                 || (what == "flow from your notes" && flow_steps_in_answer(card, &answer));
                             // An opinion asked is no lesson: "what are ur thoughts on all of this" got a heart diagram.
                             // Under pasted notes, of what the notes are about: a Piaget handout drew a pendulum because

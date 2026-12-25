@@ -653,6 +653,13 @@ pub fn template_asked(message: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether an answer works with a triangle, in the languages the app speaks. A sine alone is no triangle: the derivative of
+/// x² · sin(x) was offered one.
+pub fn works_with_a_triangle(answer: &str) -> bool {
+    let plain = crate::routing::normalize(answer);
+    ["triang", "dreieck", "driehoek", "potenus"].iter().any(|word| plain.contains(word))
+}
+
 /// A right-triangle problem or lesson: an angle in degrees with a length and a thing measured ("a ladder 5 m long leans
 /// on a wall making 70 degrees, how high?"), or a lesson on the trig ratios. The ladder question drew nothing on E2B
 /// and Qwen. The drawing names the sides from the angle, which is the step students get wrong.
@@ -864,6 +871,13 @@ NADH gives its electrons to Complex I, while FADH2 (via the enzyme succinate deh
         assert!(template_asked("draw the heart with its parts labelled").is_some());
         assert_eq!(template_asked("estoy aprendiendo a dibujar, cómo dibujo un ojo que parezca real"), None);
         assert!(template_asked("how to draw a plant cell for my biology exam").is_some());
+    }
+
+    #[test]
+    fn an_answer_about_a_triangle_says_so() {
+        assert!(works_with_a_triangle("La escalera, la pared y el suelo forman un triángulo rectángulo."));
+        assert!(works_with_a_triangle("Der Sinus ist im rechtwinkligen Dreieck Gegenkathete durch Hypotenuse."));
+        assert!(!works_with_a_triangle("La derivada de x² · sin(x) es 2x · sin(x) + x² · cos(x)."));
     }
 
     #[test]
