@@ -47,14 +47,17 @@ jobs:
       - name: Install frontend deps
         run: npm install --no-audit --no-fund
 
-      - name: Cargo check (Vulkan feature — compiles dynamic/Vulkan + Clang-cl AVX-VNNI)
+      - name: Install LLVM (fixed version)
+        shell: pwsh
+        run: ./scripts/install-llvm.ps1
+
+      - name: Cargo test (Vulkan feature — compiles dynamic/Vulkan + Clang-cl AVX-VNNI)
         env:
           CMAKE_GENERATOR: Ninja
           LLAMA_CMAKE_C_COMPILER: clang-cl
           LLAMA_CMAKE_CXX_COMPILER: clang-cl
         shell: pwsh
         run: |
-          if (Test-Path "C:\Program Files\LLVM\bin") {
-            $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
-          }
-          npm run cargo:check:vulkan
+          clang-cl --version
+          npm run build:whatsapp
+          cargo test --release --lib --manifest-path src-tauri/Cargo.toml --features vulkan
