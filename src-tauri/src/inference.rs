@@ -2363,19 +2363,25 @@ impl Drop for ForcedGrammar {
 /// A table whose every row has one cell for each column, however many columns it opens with. Free to go on, Qwen 4B wrote
 /// eighteen cells in the first of its three-column rows and then rows of commas. The cells are short: written again with
 /// the 5 rows asked, E4B ran on inside one until the size cap and the table could not be read (robot, 2026-10-28).
+/// One cell more in every row is let through: a comparison often has a heading for each thing and none for the names of
+/// its rows, and held to its headings it lost the last thing's cells (`table_card::put_right` writes the empty heading).
 fn fitted_table_rules(rows: Option<usize>) -> String {
     /// The months of a year, a column of names and one of totals.
     const MOST_COLUMNS: usize = 14;
     let mut rules = "table ::= \"{\\\"type\\\":\\\"table\\\",\\\"title\\\":\" celltext \",\\\"columns\\\":[\" celltext columns1".to_string();
-    for width in 1..=MOST_COLUMNS {
+    let list = |width: usize| {
         let row = format!("row{width}");
-        let list = match rows {
+        match rows {
             Some(n) => vec![row.as_str(); n.clamp(1, 40)].join(" \",\" "),
             None => format!("{row} (\",\" {row}){{0,59}}"),
-        };
+        }
+    };
+    for width in 1..=MOST_COLUMNS {
         let one_more = if width < MOST_COLUMNS { format!(" | \",\" celltext columns{}", width + 1) } else { String::new() };
-        rules.push_str(&format!("\ncolumns{width} ::= \"],\\\"rows\\\":[\" {list} \"]}}\"{one_more}"));
-        rules.push_str(&format!("\n{row} ::= \"[\" {} \"]\"", vec!["celltext"; width].join(" \",\" ")));
+        rules.push_str(&format!("\ncolumns{width} ::= \"],\\\"rows\\\":[\" ({} | {}) \"]}}\"{one_more}", list(width), list(width + 1)));
+    }
+    for width in 1..=MOST_COLUMNS + 1 {
+        rules.push_str(&format!("\nrow{width} ::= \"[\" {} \"]\"", vec!["celltext"; width].join(" \",\" ")));
     }
     rules
 }
@@ -5064,9 +5070,9 @@ mod forced_artifact_grammar_tests {
         let grammar = forced_artifact_grammar("table", Some(2));
         let rule = |name: &str| grammar.lines().find(|line| line.starts_with(&format!("{name} ::="))).unwrap_or_else(|| panic!("{name}: {grammar}")).to_string();
         assert_eq!(rule("table"), r#"table ::= "{\"type\":\"table\",\"title\":" celltext ",\"columns\":[" celltext columns1"#);
-        assert_eq!(rule("columns3"), r#"columns3 ::= "],\"rows\":[" row3 "," row3 "]}" | "," celltext columns4"#);
+        assert_eq!(rule("columns3"), r#"columns3 ::= "],\"rows\":[" (row3 "," row3 | row4 "," row4) "]}" | "," celltext columns4"#);
         assert_eq!(rule("row3"), r#"row3 ::= "[" celltext "," celltext "," celltext "]""#);
-        assert!(!rule("columns14").contains('|') && !grammar.contains("row ::="), "the widest table");
+        assert!(!rule("columns14").contains("columns15") && !grammar.contains("row ::="), "the widest table");
         let open = forced_artifact_grammar("table", None);
         assert!(open.contains(r#"row2 ("," row2){0,59} "]}""#), "{open}");
     }

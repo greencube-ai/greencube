@@ -3037,8 +3037,8 @@ fn card_in_another_wrapper(reply: &str) -> Option<String> {
         Err(_) => document_with_loose_quotes(&reply[start..])?,
     };
     // A table is judged once it is put right; one that cannot be is written again (see `forced_card_for`).
-    if let Some(rows) = Some(&card).filter(|card| card["type"] == "table").and_then(|card| crate::table_card::rows_put_right(card, &reply[start..])) {
-        card["rows"] = rows;
+    if let Some(right) = Some(&card).filter(|card| card["type"] == "table").and_then(|card| crate::table_card::put_right(card, &reply[start..])) {
+        card = right;
     }
     let holds = match card["type"].as_str()? {
         "document" => card["markdown"].as_str().is_some_and(|text| !text.trim().is_empty()),
@@ -13237,7 +13237,7 @@ fn with_table_cards_repaired(response: &str) -> Option<String> {
                 mended = true;
             }
             if card.get("type").and_then(|t| t.as_str()) == Some("table") {
-                let regrouped = crate::table_card::rows_put_right(&card, body).map(|rows| card["rows"] = rows).is_some();
+                let regrouped = crate::table_card::put_right(&card, body).map(|right| card = right).is_some();
                 if mended || regrouped {
                     replaced = serde_json::to_string(&card).ok();
                 }
@@ -13442,6 +13442,9 @@ fn merge_artifact_update(kind: &str, current_json: &str, update_json: &str) -> O
             current["markdown"] = serde_json::Value::String(text);
             return serde_json::to_string(&current).ok();
         }
+    }
+    if kind == "table" && update["op"] != "remove" {
+        return serde_json::to_string(&crate::table_card::changed(&current, &update)?).ok();
     }
     let op = update.get("op")?.as_str()?;
 
@@ -72787,7 +72790,7 @@ mod backup_source_tests {
         assert_eq!(super::table_rows_written("The periodic table has 118 elements."), None);
         let grammar = crate::inference::forced_artifact_grammar("table", Some(5));
         assert!(grammar.starts_with("root ::= table"), "{grammar}");
-        assert!(grammar.contains(r#"row2 "," row2 "," row2 "," row2 "," row2 "]}""#), "{grammar}");
+        assert!(grammar.contains(r#"(row2 "," row2 "," row2 "," row2 "," row2 | row3 ","#), "{grammar}");
         // A cell cannot run on to the size cap.
         assert!(grammar.contains(r#"row2 ::= "[" celltext "," celltext "]""#), "{grammar}");
         assert!(grammar.contains("cardchar{1,160}"), "{grammar}");
