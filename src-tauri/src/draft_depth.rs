@@ -30,6 +30,9 @@ const USUAL_CHANCE: f32 = 0.6;
 const USUAL_CHANCE_COPIED: f32 = 0.9;
 const USUAL_WEIGHT: f32 = 4.0;
 const USUAL_WEIGHT_COPIED: f32 = 16.0;
+/// Copying with no helper beside it starts after shorter matches, so it starts from the
+/// helper's chance: over 287 answers the worst one lost 3% with it, 21% without learning.
+const USUAL_WEIGHT_COPIED_ALONE: f32 = 8.0;
 /// Guessing must promise this much more than not guessing, or a lucky streak in a chat
 /// would start it.
 const WORTH_IT: f32 = 1.05;
@@ -68,6 +71,11 @@ impl DraftDepth {
     /// For guesses copied from the text so far instead of the helper's.
     pub fn copied(deepest: usize) -> Self {
         Self::starting_from(USUAL_CHANCE_COPIED, USUAL_WEIGHT_COPIED, deepest)
+    }
+
+    /// For copied words of an engine without a helper; ask `copy_now`.
+    pub fn copied_alone(deepest: usize) -> Self {
+        Self::starting_from(USUAL_CHANCE, USUAL_WEIGHT_COPIED_ALONE, deepest)
     }
 
     fn starting_from(usual_chance: f32, usual_weight: f32, deepest: usize) -> Self {
@@ -164,6 +172,14 @@ impl DraftDepth {
     /// close to a straight line this far: no need to feel the way there one by one.
     pub fn next_copied(&self) -> usize {
         (1..=self.deepest()).max_by(|&a, &b| self.promise(a).total_cmp(&self.promise(b))).unwrap_or(0)
+    }
+
+    /// Copying with no helper beside it: how many of the `offered` words to check, 0 when
+    /// checking them would only slow this text down. A word left unchecked still shows
+    /// whether it was right (`learn_silent`), so copying comes back when the text repeats.
+    pub fn copy_now(&self, offered: usize) -> usize {
+        let best = (1..=offered.min(self.deepest())).max_by(|&a, &b| self.promise(a).total_cmp(&self.promise(b))).unwrap_or(0);
+        if self.promise(best) > WORTH_IT * self.promise(0) { best } else { 0 }
     }
 
     fn timed(&self, depth: usize) -> bool {
@@ -422,5 +438,24 @@ mod tests {
         assert_eq!(copied.next_copied(), 6);
         for _ in 0..30 { copied.learn(6, 0, Some(0.100)); }
         assert!(copied.next_copied() <= 2);
+    }
+
+    #[test]
+    fn copying_alone_stops_where_it_does_not_pay_and_comes_back() {
+        let mut copied = DraftDepth::copied_alone(6);
+        assert_eq!(copied.copy_now(6), 6);
+        assert_eq!(copied.copy_now(0), 0);
+        let slow = |n: usize| 0.080 + 0.031 * n as f32;
+        let mut checked = 0;
+        for _ in 0..60 {
+            copied.learn(0, 0, Some(slow(0)));
+            let words = copied.copy_now(6);
+            checked += words;
+            if words > 0 { copied.learn(words, 0, Some(slow(words))) } else { copied.learn_silent(false) }
+        }
+        assert_eq!(copied.copy_now(6), 0);
+        assert!(checked <= 24, "{checked}");
+        for _ in 0..40 { copied.learn_silent(true); }
+        assert!(copied.copy_now(6) >= 3);
     }
 }

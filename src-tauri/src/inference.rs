@@ -4591,13 +4591,21 @@ where
         reason
     } else if pld_on {
         // Universal Zero-RAM Prompt Lookup Decoding for every non-MTP model that can take
-        // a wrong guess back (`can_undo_guesses`): 0 ms overhead on
-        // creative replies, 2x-3x faster on PDFs, rewrites, quotes, and code edits.
+        // a wrong guess back (`can_undo_guesses`): 2x-3x faster on PDFs, quotes and code
+        // edits. Checking a word costs a processor nearly half of what writing one does, so
+        // `DraftDepth` stops it in a text where the copies are mostly wrong.
         let mut next_token = sampler.pick_ith(handle.target_ctx(), -1);
         let prepared = prepared_guesses(model.identity_key());
         let mut verify_batch = LlamaBatch::new(10, 1);
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
+        let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
+        let mut copied = learned
+            .filter(|(helper, _)| helper.deepest() == 0)
+            .map_or_else(|| DraftDepth::copied_alone(PROMPT_LOOKUP_DRAFT), |(_, copied)| copied);
+        copied.begin_answer();
+        // The first step of an answer can include one-off work of the graphics driver.
+        let mut first_step = true;
 
         let reason = loop {
             if model.is_eog_token(next_token) {
@@ -4624,13 +4632,16 @@ where
             let rem_after = (n_prompt + max_tokens as i32 - n_cur - 1)
                 .min(ctx_window as i32 - n_cur - 2)
                 .max(0) as usize;
-            let draft = if rem_after.min(prepared) > 0 {
-                // 4-gram minimum prevents wasted 3-gram guesses on ordinary prose while
-                // keeping ~80% draft acceptance on code editing & document rewrites.
-                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(PROMPT_LOOKUP_DRAFT).min(prepared))
+            let step_started = std::time::Instant::now();
+            let mut draft = if rem_after.min(prepared) > 0 {
+                // From three words on: right about half of the time, which pays on fast
+                // computers and code; `copy_now` stops it where it does not.
+                prompt_lookup_draft(&read_tokens, next_token, 3, 6, rem_after.min(PROMPT_LOOKUP_DRAFT).min(prepared))
             } else {
                 Vec::new()
             };
+            let offered = draft.first().copied();
+            draft.truncate(copied.copy_now(draft.len()));
             pld_drafted_total += draft.len();
 
             verify_batch.clear();
@@ -4701,11 +4712,21 @@ where
                 Some(tok) => tok,
                 None => sampler.pick_ith(handle.target_ctx(), draft.len() as i32),
             };
+            let seconds = (!first_step).then(|| step_started.elapsed().as_secs_f32());
+            copied.learn(draft.len(), n_accepted, seconds);
+            if let (Some(offered), true) = (offered, draft.is_empty()) {
+                copied.learn_silent(offered == next_token);
+            }
+            first_step = false;
         };
+        let copy_ms = copied.milliseconds();
+        if let Ok(mut learned) = DRAFT_DEPTH.lock() {
+            *learned = Some((DraftDepth::new(0), copied));
+        }
 
         if pld_drafted_total > 0 {
             log::info!(
-                "Prompt Lookup stats: accepted {pld_accepted_total}/{pld_drafted_total} drafts ({:.0}%)",
+                "Prompt Lookup stats: accepted {pld_accepted_total}/{pld_drafted_total} drafts ({:.0}%), step ms by words {copy_ms:?}",
                 (pld_accepted_total as f64 / pld_drafted_total as f64) * 100.0
             );
         }
