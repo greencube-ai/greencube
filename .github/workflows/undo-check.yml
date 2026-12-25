@@ -1,9 +1,9 @@
-# Test only: builds the small program examples/amd_run.rs with the engine beside it. Never merged.
-name: build-amd-run
+# Test only: builds the small program examples/undo_check.rs with the engine beside it. Never merged.
+name: undo-check
 
 on:
   push:
-    branches: ["test-version/copy-learning"]
+    branches: ["test-version/undo-check"]
 
 permissions:
   contents: read
@@ -62,19 +62,30 @@ jobs:
 
       - name: Engine and program
         working-directory: src-tauri
-        run: cargo build --release --locked --features dynamic-backends --example amd_run
+        run: cargo build --release --locked --features dynamic-backends --example undo_check
 
       - name: Together
         shell: pwsh
         run: |
           npm run stage:engine
           New-Item -ItemType Directory -Force out/engine | Out-Null
-          Copy-Item C:/t/release/examples/amd_run.exe out/
+          Copy-Item C:/t/release/examples/undo_check.exe out/
           Copy-Item src-tauri/engine/core/*.dll out/
           Copy-Item src-tauri/engine/backends/* out/engine/ -Recurse
 
+      - name: Same scores after taking back?
+        shell: bash
+        timeout-minutes: 50
+        run: |
+          cd out
+          for u in unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf; do
+            curl -sSLf --retry 4 -o model.gguf https://huggingface.co/$u
+            echo "== $u"; ./undo_check.exe model.gguf ../README.md 420 2> log.txt || { echo FAILED; tail -20 log.txt; }
+            grep -iE "n_rs_seq|replay" log.txt | sort | uniq -c | head
+          done; rm -f model.gguf
+
       - uses: actions/upload-artifact@v4
         with:
-          name: copy-learning
+          name: undo-check
           path: out
           retention-days: 3
