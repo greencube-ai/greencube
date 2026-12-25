@@ -15494,6 +15494,12 @@ fn fit_with_earlier_note(
     question: &str,
     fits: &dyn Fn(&[db::StoredMessage]) -> Option<String>,
 ) -> Option<String> {
+    // Nothing was left out: the whole chat, as it is. The shorter ways below always fit too, so asked first they won.
+    if kept.len() == history.len() {
+        if let Some(prompt) = fits(kept) {
+            return Some(prompt);
+        }
+    }
     // Measuring only: the note as it was before 11-12, to compare on one build.
     if std::env::var_os("GREENCUBE_OLD_NOTE").is_some() {
         let with_note = |kept: &[db::StoredMessage]| -> Option<String> {
