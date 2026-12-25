@@ -200,7 +200,7 @@ fn without_address_as_name(body: &str) -> String {
 
 /// "Best regards,\nSarah Miller" for a person who never said a name: the name goes, the goodbye stays. A name is known by
 /// its capitals, alone on the last line under a goodbye. One the engine was given, or that stood on the card, stays, but
-/// not the name of somebody an email of the chat goes to, nor "Your assistant", unless they typed it themselves in the chat.
+/// not the name of somebody an email of the chat goes to, nor "Your assistant" or "Your name", unless they typed it themselves in the chat.
 fn without_made_up_name(body: &str, asked: &Asked) -> String {
     let lines: Vec<&str> = body.trim_end().lines().collect();
     let Some((name, above)) = lines.split_last() else { return body.to_string() };
@@ -210,6 +210,8 @@ fn without_made_up_name(body: &str, asked: &Asked) -> String {
     let a_name = written.len() <= 3 && written.iter().all(|word| word.starts_with(char::is_uppercase));
     // The word is nearly the same in most languages.
     let an_assistant = normalize(name).split_whitespace().any(|word| ["assist", "asist", "asyst", "ассист"].iter().any(|start| word.starts_with(start)));
+    // So is this one: "Your name" is a blank to fill in.
+    let a_blank = written.len() <= 3 && normalize(name).split_whitespace().any(|word| ["name", "nombre", "nom", "nome", "naam", "navn", "namn", "имя"].contains(&word));
     let goodbye = above.iter().rev().find(|line| !line.trim().is_empty()).map(|line| line.trim());
     let under_a_goodbye = goodbye.is_some_and(|line| line.ends_with([',', '，', '،']) && line.split_whitespace().count() <= 5);
     // Without accents: people leave them out of their own name, and the engine puts them back.
@@ -221,14 +223,16 @@ fn without_made_up_name(body: &str, asked: &Asked) -> String {
     let signed = own_words(name);
     let in_it = |words: &[String]| signed.iter().any(|word| words.contains(word));
     let typed: String = asked.said.split_whitespace().filter(|word| addresses_in(word).is_empty()).collect::<Vec<_>>().join(" ");
-    let theirs = in_it(&own_words(&typed)) || asked.own_name.is_some_and(|own| in_it(&own_words(own)));
+    // Of a blank, all of it: "your" and "name" are typed in many a message.
+    let typed_it = if a_blank { format!(" {} ", normalize(&typed)).contains(&format!(" {} ", normalize(name))) } else { in_it(&own_words(&typed)) };
+    let theirs = typed_it || asked.own_name.is_some_and(|own| in_it(&own_words(own)));
     let of_a_recipient = || in_it(&addresses_in(asked.given).iter().filter_map(|address| first_name(address)).collect::<Vec<_>>());
     // "Parent/Guardian Name" is a blank to fill in, whatever the instructions say about parents and names.
-    let known = theirs || (!an_assistant && !name.contains('/') && !of_a_recipient() && in_it(&own_words(asked.given)));
+    let known = theirs || (!an_assistant && !a_blank && !name.contains('/') && !of_a_recipient() && in_it(&own_words(asked.given)));
     let on_the_card = asked.before.is_some_and(|(_, before)| before.trim_end().ends_with(name));
     // The greeting is theirs, not the end of a one-line email: "Hi Ana,\nThanks" keeps both.
     let has_a_text = above.iter().filter(|line| !line.trim().is_empty()).count() >= 2;
-    if !short || !(a_name || an_assistant) || !under_a_goodbye || !has_a_text || on_the_card || known {
+    if !short || !(a_name || an_assistant || a_blank) || !under_a_goodbye || !has_a_text || on_the_card || known {
         return body.to_string();
     }
     above.join("\n").trim_end().to_string()
@@ -485,6 +489,10 @@ mod tests {
         for other in ["Kim", "Your assistant", "Tu asistente", "Parent/Tenant Name"] {
             assert!(!signed(other, "and one to mia@example.com about the tent", None), "{other}");
         }
+        for blank in ["Your name", "Tu nombre", "El teu nom", "Il tuo nome", "Name"] {
+            assert!(!signed(blank, "and one to mia@example.com, your turn, tu eliges el nombre", None), "{blank}");
+        }
+        assert!(signed("Tu vecina", "and one to mia@example.com", None) && signed("Your name", "sign it your name for now", None));
         assert!(signed("Kim", "and one to mia@example.com, from kim", None), "typed");
         assert!(signed("Kim", "and one to mia@example.com", Some("Kim Roe")), "their own name");
         let said_before = Asked { message: "and one to mia@example.com", said: "im kim, write to kim.roe@example.com\nand one to mia@example.com", given: "", before: None, own_name: None };
