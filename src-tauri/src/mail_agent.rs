@@ -1196,7 +1196,7 @@ pub fn writes_one(message: &str) -> bool {
         " redactar ", " envia un", " enviar un", " manda un", " mandale ", " escriu un", " escriure un", " escriure ", " redacta m", " envoie un", " ecris un", " ecrire un",
         " redige ", " scrivi un", " scrivere un", " schreib eine", " schreibe eine", " schrijf een", " escreve um", " escrever um", " escreve me",
     ];
-    WRITE.iter().any(|w| plain.contains(w))
+    WRITE.iter().any(|w| plain.contains(w)) || crate::new_email::to_somebody_else(message)
 }
 
 /// "How do I reply to all in Outlook?", "cómo organizo mi correo": advice, not an errand.
