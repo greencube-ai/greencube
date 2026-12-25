@@ -1659,7 +1659,7 @@ fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
     mtp.process(&batch)?;
     for _ in 0..2 {
         let at = read.len() as i32;
-        let Some(guess) = mtp.draft(at, word, &read, n_max)?.first().copied() else { break };
+        let Some(guess) = mtp.draft(at, word, &read, n_max as usize)?.first().copied() else { break };
         batch.clear();
         batch.add(word, at, &[0], true)?;
         batch.add(guess, at + 1, &[0], true)?;
