@@ -64,8 +64,9 @@ fn emails(text: &str) -> Vec<&str> {
 
 /// Whether an answer holds a second email under the first, as far as its shape shows. On one card, one press would send
 /// both texts to everybody on it, so in doubt it does: a card less costs one more message. `answer` has the subject line
-/// the email began with, `body` is what would go on the card, `to` who it would go to.
-pub fn more_than_one(answer: &str, body: &str, to: &str) -> bool {
+/// the email began with, `body` is what would go on the card, `to` who it would go to, `message` what asked for it (empty
+/// for a change to the card).
+pub fn more_than_one(answer: &str, body: &str, to: &str, message: &str) -> bool {
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
     let few_words = |line: &str| (1..=5).contains(&line.split_whitespace().count()) && line.chars().count() <= 60;
     // "P.S.", "P. D.", "PS:"
@@ -98,8 +99,14 @@ pub fn more_than_one(answer: &str, body: &str, to: &str) -> bool {
         return true;
     }
     let greeting = lines[start..].iter().find(|line| !line.is_empty()).filter(|line| few_words(line)).and_then(|line| first_word(line));
-    // Asked for one to Ana and one to Leo, Gemma E2B wrote only Leo's, and the card had both addresses.
-    if lines.get(start).is_some_and(|line| few_words(line) && greets_one_of(line, to)) {
+    // Asked for one to Ana and one to Leo, Gemma E2B wrote only Leo's, and the card had both addresses. Qwen greeted
+    // nobody and put the name under it, where the screen takes it off the text, so that is read in the answer.
+    let greeted = lines.get(start).filter(|line| few_words(line)).map_or(Named::Nobody, |line| who_is_named(line, to));
+    let signed = answer.lines().map(str::trim).rfind(|line| !line.is_empty()).filter(|line| few_words(line) && !line.ends_with(['.', '!', '?']));
+    if greeted == Named::Some || signed.is_some_and(|line| who_is_named(line, to) == Named::Some) {
+        return true;
+    }
+    if greeted == Named::Nobody && each_their_own(message, to) {
         return true;
     }
     // The greeting, however it ends, and then the goodbye or the next greeting.
@@ -121,16 +128,52 @@ pub fn more_than_one(answer: &str, body: &str, to: &str) -> bool {
 
 /// `more_than_one`, for the screen.
 #[tauri::command]
-pub fn more_than_one_email(answer: String, body: String, to: String) -> bool {
-    more_than_one(&answer, &body, &to)
+pub fn more_than_one_email(answer: String, body: String, to: String, message: String) -> bool {
+    more_than_one(&answer, &body, &to, &message)
 }
 
-/// Whether a greeting names some of the people an email goes to and not the others, by the name an address begins with.
-fn greets_one_of(greeting: &str, to: &str) -> bool {
-    let greeting = format!(" {} ", normalize(greeting));
+#[derive(PartialEq)]
+enum Named {
+    Nobody,
+    Some,
+    All,
+}
+
+/// How many of the people an email goes to a line names, by the name an address begins with.
+fn who_is_named(line: &str, to: &str) -> Named {
+    let line = format!(" {} ", normalize(line));
     let names: Vec<String> = addresses_in(to).iter().filter_map(|address| first_name(address)).collect();
-    let greeted = names.iter().filter(|name| greeting.contains(&format!(" {name} "))).count();
-    greeted > 0 && greeted < names.len()
+    match names.iter().filter(|name| line.contains(&format!(" {name} "))).count() {
+        0 => Named::Nobody,
+        named if named < names.len() => Named::Some,
+        _ => Named::All,
+    }
+}
+
+/// Whether the message may ask for an email of their own for each of the people on the card. People who get the same one
+/// stand side by side: "to ana@… and also to leo@…". Four words or more between two addresses, or between two of the
+/// names, say something about one of them: "tell Ana the class is off and Leo that I am late".
+fn each_their_own(message: &str, to: &str) -> bool {
+    const APART: usize = 4;
+    let people = addresses_in(to);
+    let names: Vec<Option<String>> = people.iter().map(|address| first_name(address)).collect();
+    // Who was named last and at which word, by address and by name.
+    let mut last: [Option<(usize, usize)>; 2] = [None, None];
+    for (at, word) in message.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).enumerate() {
+        let addresses = addresses_in(word);
+        let (by, found): (usize, Vec<usize>) = if addresses.is_empty() {
+            (1, normalize(word).split_whitespace().filter_map(|part| names.iter().position(|name| name.as_deref() == Some(part))).collect())
+        } else {
+            (0, addresses.iter().filter_map(|address| people.iter().position(|who| who == address)).collect())
+        };
+        for who in found {
+            if last[by].is_some_and(|(before, then)| before != who && at - then > APART) {
+                return true;
+            }
+            last[by] = Some((who, at));
+        }
+    }
+    false
 }
 
 /// The answer without the emails of the chat it repeats before the new one: asked for the third email of a chat, Gemma
@@ -402,7 +445,7 @@ mod tests {
     #[test]
     fn a_card_holds_one_email() {
         let first = "Hi Bo,\n\nThe tent is dry again.\n\nCheers,\nKim";
-        let two = |next: &str| more_than_one("Topic: Tent\n\n…", &format!("{first}\n\n{next}"), "");
+        let two = |next: &str| more_than_one("Topic: Tent\n\n…", &format!("{first}\n\n{next}"), "", "");
         for next in [
             "Topic: Boat\nThe boat is not.",
             "~~~\nTopic: Boat\n\nThe boat is not.",
@@ -414,9 +457,9 @@ mod tests {
         ] {
             assert!(two(next), "{next}");
         }
-        assert!(more_than_one("Topic: Tent", "Hi Bo!\n\nThe tent is dry.\n\nHi Mia!\n\nThe boat is not dry.", ""), "no goodbye");
-        assert!(more_than_one("Topic: Tent", "Dear Bo:\n\nThe tent is dry.\n\nCheers,\nKim\n\nGood morning, Mia:\n\nThe boat is not dry.", ""), "greeted with a colon");
-        assert!(more_than_one("件名：鍵", "こんにちは、\n\n鍵です。\n\n件名：船\n\n船は濡れています。", ""));
+        assert!(more_than_one("Topic: Tent", "Hi Bo!\n\nThe tent is dry.\n\nHi Mia!\n\nThe boat is not dry.", "", ""), "no goodbye");
+        assert!(more_than_one("Topic: Tent", "Dear Bo:\n\nThe tent is dry.\n\nCheers,\nKim\n\nGood morning, Mia:\n\nThe boat is not dry.", "", ""), "greeted with a colon");
+        assert!(more_than_one("件名：鍵", "こんにちは、\n\n鍵です。\n\n件名：船\n\n船は濡れています。", "", ""));
         for next in ["", "+34 600 000 000", "Email: kim@example.com\nPhone: 600 000 000", "P.S. The pegs are in the car.", "PS: The pegs are in the car.", "P. S. The pegs are in the car.", "Head of tents at the camp"] {
             assert!(!two(next), "{next}");
         }
@@ -426,17 +469,44 @@ mod tests {
             "To: bo@example.com\nTopic: Tent\n\nThe tent is dry again.",
             "Hi Bo,\n\nThanks!\n\nSee you at the lake.",
         ] {
-            assert!(!more_than_one("Topic: Tent\n\n…", one, "bo@example.com"), "{one}");
+            assert!(!more_than_one("Topic: Tent\n\n…", one, "bo@example.com", ""), "{one}");
         }
-        let headed = |head: &str, to: &str| more_than_one("Topic: Tent", &format!("{head}\n\nHi Mia,\n\nThe tent is dry."), to);
+        let headed = |head: &str, to: &str| more_than_one("Topic: Tent", &format!("{head}\n\nHi Mia,\n\nThe tent is dry."), to, "");
         assert!(headed("To: mia@example.com", "bo@example.com"), "somebody else's");
         assert!(headed("Para: bo@example.com, mia@example.com", "mia@example.com"), "one more than the card");
         assert!(!headed("To: Mia@Example.com", "mia@example.com") && !headed("To: mia@example.com", ""));
-        let to_both = |greeting: &str| more_than_one("Topic: Tent", &format!("{greeting}\n\nThe tent is dry."), "bo.lee@example.com, mia@example.com");
+        let to_both = |greeting: &str| more_than_one("Topic: Tent", &format!("{greeting}\n\nThe tent is dry."), "bo.lee@example.com, mia@example.com", "");
         assert!(to_both("Hi Mia,"), "one of two people");
         for both in ["Hi Bo and Mia,", "Hi both,", "The tent, at last:"] {
             assert!(!to_both(both), "{both}");
         }
+    }
+
+    #[test]
+    fn one_persons_email_is_not_for_both() {
+        let to = "bo@example.com, mia.lee@example.com";
+        let signed = |name: &str| more_than_one(&format!("Topic: Tent\n\nHello,\n\nThe tent is dry.\n\nCheers,\n{name}"), "Hello,\n\nThe tent is dry.\n\nCheers,", to, "");
+        assert!(signed("Mia") && signed("Bo"), "their name where the sender's goes");
+        assert!(!signed("Kim") && !signed("Bo and Mia") && !signed("Mia dries it."));
+        let asked = |message: &str, greeting: &str| more_than_one("Topic: Tent", &format!("{greeting}\n\nThe tent is dry."), to, message);
+        for own in [
+            "one to bo@example.com that the tent is dry and one to mia.lee@example.com that the boat is not",
+            "write to bo@example.com and another to mia.lee@example.com, tell bo the tent is dry again and mia that the boat is not",
+            "un correo para bo@example.com y otro distinto que vaya para mia.lee@example.com",
+        ] {
+            assert!(asked(own, "Hello,"), "{own}");
+            assert!(!asked(own, "Hi Bo and Mia,"), "greeted together: {own}");
+        }
+        for same in [
+            "tell bo@example.com and mia.lee@example.com that the tent is dry again",
+            "to bo@example.com, and also to mia.lee@example.com: the tent is dry",
+            "email Bo and Mia (bo@example.com, mia.lee@example.com) that the tent is dry again",
+            "the tent is dry, tell bo@example.com,mia.lee@example.com and ask mia for the pegs",
+            "",
+        ] {
+            assert!(!asked(same, "Hello,"), "{same}");
+        }
+        assert!(!more_than_one("Topic: Tent", "Hello,\n\nThe tent is dry.", "bo@example.com", "tell bo@example.com the tent is dry, mia.lee@example.com is away"));
     }
 
     #[test]
