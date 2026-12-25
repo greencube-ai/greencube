@@ -11046,7 +11046,25 @@ export default function MainArea({
     const subject = answers ? mailDraft.subject || written : written || mailDraft.subject;
     const note = withoutToLine(withoutRecipientSignature(withoutAppNotes(replyTextFrom(shaped ? shaped[2] : last.content)), mailDraft.to), mailDraft.to);
     const body = mailDraft.forward ? `${note.trim()}\n\n${mailDraft.forward}` : note;
-    setMailDraft({ ...mailDraft, subject, body, was: undefined, stage: "ready" });
+    const ready = () => setMailDraft({ ...mailDraft, subject, body, was: undefined, stage: "ready" });
+    if (answers) {
+      ready();
+      return;
+    }
+    // Two emails on one card would leave together with one press: they stay in the chat, and a card already there keeps its text.
+    let stale = false;
+    void invoke<boolean>("more_than_one_email", { answer: last.content, body }).catch(() => true).then((two) => {
+      if (stale) return;
+      if (!two) {
+        ready();
+        return;
+      }
+      setMailDraft(rewrite ? { ...mailDraft, body: mailDraft.was ?? "", was: undefined, since: undefined, stage: "ready" } : null);
+      keepInChat(t("This looks like more than one email. Ask for one at a time to send them from here."));
+    });
+    return () => {
+      stale = true;
+    };
   }, [mailDraft, streaming, messages]);
 
   useEffect(() => {

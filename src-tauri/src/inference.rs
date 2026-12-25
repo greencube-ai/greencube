@@ -2714,7 +2714,8 @@ impl Drop for ForcedGrammar {
 /// eighteen cells in the first of its three-column rows and then rows of commas. The cells are short: written again with
 /// the 5 rows asked, E4B ran on inside one until the size cap and the table could not be read (robot, 2026-10-28).
 fn fitted_table_rules(rows: Option<usize>) -> String {
-    const MOST_COLUMNS: usize = 10;
+    /// The months of a year, a column of names and one of totals.
+    const MOST_COLUMNS: usize = 14;
     let mut rules = "table ::= \"{\\\"type\\\":\\\"table\\\",\\\"title\\\":\" celltext \",\\\"columns\\\":[\" celltext columns1".to_string();
     for width in 1..=MOST_COLUMNS {
         let row = format!("row{width}");
@@ -5443,7 +5444,7 @@ mod forced_artifact_grammar_tests {
         assert_eq!(rule("table"), r#"table ::= "{\"type\":\"table\",\"title\":" celltext ",\"columns\":[" celltext columns1"#);
         assert_eq!(rule("columns3"), r#"columns3 ::= "],\"rows\":[" row3 "," row3 "]}" | "," celltext columns4"#);
         assert_eq!(rule("row3"), r#"row3 ::= "[" celltext "," celltext "," celltext "]""#);
-        assert!(!rule("columns10").contains('|') && !grammar.contains("row ::="), "the widest table");
+        assert!(!rule("columns14").contains('|') && !grammar.contains("row ::="), "the widest table");
         let open = forced_artifact_grammar("table", None);
         assert!(open.contains(r#"row2 ("," row2){0,59} "]}""#), "{open}");
     }
