@@ -1541,6 +1541,7 @@
   "Email ready to send": "Письмо готово к отправке",
   "Fill in the words in [brackets] before you send it.": "Заполните слова в [скобках] перед отправкой.",
   "This looks like more than one email. Ask for one at a time to send them from here.": "Похоже, здесь больше одного письма. Попросите их по одному, чтобы отправить отсюда.",
+  "This is the same text as your email to {to}.": "Это тот же текст, что и в вашем письме для {to}.",
   "Writing your email": "Пишу ваше письмо",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube попросит у Google разрешение отправлять письма, которые вы одобрите.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube не читает ваш Gmail: он отправляет только то, что вы одобрили.",

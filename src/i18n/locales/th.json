@@ -1541,6 +1541,7 @@
   "Email ready to send": "อีเมลพร้อมส่งแล้ว",
   "Fill in the words in [brackets] before you send it.": "เติมคำใน [วงเล็บ] ก่อนส่ง",
   "This looks like more than one email. Ask for one at a time to send them from here.": "ดูเหมือนว่าที่นี่มีอีเมลมากกว่าหนึ่งฉบับ ขอทีละฉบับเพื่อส่งจากที่นี่",
+  "This is the same text as your email to {to}.": "ข้อความนี้เหมือนกับในอีเมลของคุณถึง {to}",
   "Writing your email": "กำลังเขียนอีเมลของคุณ",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube จะขอสิทธิ์จาก Google เพื่อส่งอีเมลที่คุณอนุมัติ",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube ไม่อ่าน Gmail ของคุณ จะส่งเฉพาะสิ่งที่คุณอนุมัติ",

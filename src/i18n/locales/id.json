@@ -1541,6 +1541,7 @@
   "Email ready to send": "Email siap dikirim",
   "Fill in the words in [brackets] before you send it.": "Isi kata-kata di dalam [kurung] sebelum mengirimnya.",
   "This looks like more than one email. Ask for one at a time to send them from here.": "Sepertinya ada lebih dari satu email di sini. Minta satu per satu untuk mengirimnya dari sini.",
+  "This is the same text as your email to {to}.": "Teks ini sama dengan email Anda ke {to}.",
   "Writing your email": "Menulis email Anda",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube akan meminta izin Google untuk mengirim email yang Anda setujui.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube tidak membaca Gmail Anda: hanya mengirim yang Anda setujui.",

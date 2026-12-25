@@ -1541,6 +1541,7 @@
   "Email ready to send": "Email đã sẵn sàng để gửi",
   "Fill in the words in [brackets] before you send it.": "Điền các chỗ trong [ngoặc] trước khi gửi.",
   "This looks like more than one email. Ask for one at a time to send them from here.": "Có vẻ ở đây có nhiều hơn một email. Hãy yêu cầu từng email một để gửi từ đây.",
+  "This is the same text as your email to {to}.": "Nội dung này giống với email của bạn gửi đến {to}.",
   "Writing your email": "Đang viết email của bạn",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube sẽ xin Google quyền gửi những email bạn chấp thuận.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube không đọc Gmail của bạn: chỉ gửi những gì bạn chấp thuận.",

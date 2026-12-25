@@ -1541,6 +1541,7 @@
   "Email ready to send": "البريد جاهز للإرسال",
   "Fill in the words in [brackets] before you send it.": "املأ الكلمات الموجودة بين [الأقواس] قبل الإرسال.",
   "This looks like more than one email. Ask for one at a time to send them from here.": "يبدو أن هنا أكثر من رسالة واحدة. اطلبها واحدة تلو الأخرى لإرسالها من هنا.",
+  "This is the same text as your email to {to}.": "هذا هو نص رسالتك نفسه إلى {to}.",
   "Writing your email": "أكتب رسالتك",
   "GreenCube will ask Google for permission to send the emails you approve.": "سيطلب GreenCube من Google إذنًا لإرسال الرسائل التي توافق عليها.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "لا يقرأ GreenCube بريد Gmail: يرسل فقط ما توافق عليه.",

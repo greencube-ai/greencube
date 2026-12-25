@@ -1541,6 +1541,7 @@
   "Email ready to send": "E-posta gönderilmeye hazır",
   "Fill in the words in [brackets] before you send it.": "Göndermeden önce [köşeli parantez] içindeki yerleri doldurun.",
   "This looks like more than one email. Ask for one at a time to send them from here.": "Burada birden fazla e-posta var gibi görünüyor. Buradan göndermek için teker teker isteyin.",
+  "This is the same text as your email to {to}.": "Bu, {to} adresine yazdığınız e-postayla aynı metin.",
   "Writing your email": "E-postan yazılıyor",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube, onayladığın e-postaları göndermek için Google'dan izin isteyecek.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube Gmail'ini okumaz: yalnızca onayladığını gönderir.",
