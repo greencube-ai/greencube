@@ -11421,6 +11421,7 @@ fn slides_for_a_rewrite(message: &str, deck: &str) -> Option<usize> {
     let asked = words
         .iter()
         .enumerate()
+        .filter(|(i, _)| !numbers_an_item(&words, *i))
         .find_map(|(i, w)| count_word(w).filter(|_| !words[i + 1..(i + 3).min(words.len())].iter().any(|n| NOT_SLIDES.contains(n))))
         .filter(|n| (3..=have).contains(n));
     Some(asked.unwrap_or(have).clamp(3, 20))
@@ -11523,6 +11524,37 @@ fn slide_named(message: &str, slides: usize) -> Option<usize> {
     item_named(message, slides, &["slide", "diapo", "transparenc"])
 }
 
+/// Whether the number at `at` is an item's place and not how many: "cambia la 3", "change number 3", "the 3 is too easy".
+/// "Las 3 primeras", "the 8 longest" and "que sean 10" are totals. A set of six was written again as three for "la 3".
+fn numbers_an_item(words: &[&str], at: usize) -> bool {
+    let before = |back: usize| at.checked_sub(back).map(|i| words[i]).unwrap_or_default();
+    let next = words.get(at + 1).copied();
+    // "la 1" is the first; "la una" and "the one" are no numbers here.
+    if words.get(at).is_none_or(|w| count_word(w).is_none_or(|n| n < 2 && *w != "1")) {
+        return false;
+    }
+    match before(1) {
+        "number" | "numero" | "num" | "nº" | "nr" | "nummer" => true,
+        // One of them, by its article. A day has it too: "para el 3", "el 3 de mayo".
+        "la" | "le" => true,
+        "el" => next != Some("de") && !matches!(before(2), "para" | "per" | "desde" | "fins" | "hasta"),
+        // English has one article for one and for several: what follows tells them apart.
+        "the" | "change" | "replace" | "swap" | "redo" | "fix" => next.is_none_or(|w| {
+            matches!(w, "for" | "to" | "with" | "by" | "into" | "about" | "is" | "isnt" | "has" | "and" | "because" | "please" | "pls" | "again" | "instead" | "so" | "it")
+        }),
+        _ => false,
+    }
+}
+
+/// How many, said as a bare number in a short ask: "que sean 10", "the 8 longest" (v153, d17: 4 -> 3 for 8).
+fn bare_total(message: &str) -> Option<usize> {
+    let plain = crate::routing::normalize(message);
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    // "Cambia las tarjetas 2 y 5" names two, by their numbers.
+    let places = (0..words.len()).any(|at| numbers_an_item(&words, at)) || numbers_joined(&plain, 40).len() >= 2;
+    (words.len() <= 8 && !places).then(|| words.iter().find_map(|w| count_word(w))).flatten().filter(|n| *n >= 2)
+}
+
 /// The item of a card a change names: "question 2", "la pregunta 4", "q3",
 /// "card 5", "la tarjeta 2", "the last question". One-based.
 fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
@@ -11538,6 +11570,9 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
         .join(" ");
     let words: Vec<&str> = spaced.split_whitespace().collect();
     let slides = len;
+    // "cambia la 3 por una pregunta más difícil": by its place alone. Two places are not one item.
+    let places: Vec<usize> = (0..words.len()).filter(|at| numbers_an_item(&words, *at)).filter_map(|at| count_word(words[at])).collect();
+    let by_its_place = places.first().copied().filter(|n| places.len() == 1 && *n <= len);
     // "la tercera té massa text", "the third one is too long": the place alone names it (v155, d03).
     let Some(at) = words.iter().position(|w| item_words.iter().any(|i| w.starts_with(i))) else {
         const ORDINAL: &[(&str, usize)] = &[
@@ -11545,6 +11580,9 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
             ("cuarta", 4), ("quarta", 4), ("fifth", 5), ("quinta", 5), ("cinquena", 5), ("sixth", 6), ("sexta", 6), ("sisena", 6), ("seventh", 7),
             ("septima", 7), ("setena", 7), ("eighth", 8), ("octava", 8), ("vuitena", 8),
         ];
+        if !places.is_empty() {
+            return by_its_place;
+        }
         if words.len() > 12 || words.iter().any(|w| matches!(*w, "time" | "vez" | "vegada" | "fois" | "place" | "lugar")) {
             return None;
         }
@@ -11556,7 +11594,7 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
     };
     // Several slides named ("slides 2 and 3") or a count ("10 slides") is not one slide.
     if words[at].ends_with('s') && !words[at].ends_with("ss") {
-        return None;
+        return by_its_place;
     }
     let near = |w: &&str| match *w {
         "first" | "primera" | "primer" | "1st" | "premiere" | "primeira" => Some(1),
@@ -11567,7 +11605,7 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
     };
     let after = words.get(at + 1).and_then(near);
     let before = at.checked_sub(1).and_then(|i| words.get(i)).filter(|w| w.parse::<usize>().is_err()).and_then(near);
-    after.or(before).filter(|n| (1..=slides).contains(n))
+    after.or(before).filter(|n| (1..=slides).contains(n)).or(by_its_place)
 }
 
 /// The deck after a change to one named slide: the old deck with only that slide
@@ -15579,6 +15617,12 @@ fn fit_with_earlier_note(
     question: &str,
     fits: &dyn Fn(&[db::StoredMessage]) -> Option<String>,
 ) -> Option<String> {
+    // Nothing was left out: the whole chat, as it is. The shorter ways below always fit too, so asked first they won.
+    if kept.len() == history.len() {
+        if let Some(prompt) = fits(kept) {
+            return Some(prompt);
+        }
+    }
     // Measuring only: the note as it was before 11-12, to compare on one build.
     if std::env::var_os("GREENCUBE_OLD_NOTE").is_some() {
         let with_note = |kept: &[db::StoredMessage]| -> Option<String> {
@@ -37573,6 +37617,8 @@ pub(crate) fn asked_item_count(message: &str) -> Option<u32> {
             .or_else(|| NUMBER_WORDS.iter().find(|(w, _)| *w == word).map(|(_, n)| *n))
             .filter(|n| (2..=40).contains(n))
     };
+    // "Cambia la 3 por una pregunta más difícil" asks for no three questions.
+    let count_at = |at: usize| number(words[at]).filter(|_| !numbers_an_item(&words, at));
     // "5 tarjetas", or up to two words between: "5 flash cards", "10 quiz
     // questions", "3 multiple-choice questions" ("multiple choice" is two
     // words once normalized: the 3 was missed and a 1-question quiz kept,
@@ -37582,12 +37628,12 @@ pub(crate) fn asked_item_count(message: &str) -> Option<u32> {
         .enumerate()
         .filter(|(_, word)| ITEMS.contains(*word))
         .find_map(|(i, _)| {
-            (1..=3).filter_map(|back| i.checked_sub(back)).find_map(|j| number(words[j]))
+            (1..=3).filter_map(|back| i.checked_sub(back)).find_map(count_at)
         })
         // "ponme 3 para practicar", "give me 5 more to practise": made a quiz of 6 (long-chat set L02, m81 Cube 2B).
         .or_else(|| {
             (0..words.len()).find_map(|at| {
-                let n = number(words[at])?;
+                let n = count_at(at)?;
                 let next = if words.get(at + 1).is_some_and(|w| ["mas", "more", "mes"].contains(w)) { at + 2 } else { at + 1 };
                 let to = words.get(next)?;
                 let verb = words.get(next + 1)?;
@@ -37602,9 +37648,9 @@ pub(crate) fn asked_item_count(message: &str) -> Option<u32> {
             if !words.iter().any(|word| ITEMS.contains(word)) {
                 return None;
             }
-            let found: Vec<usize> = (0..words.len()).filter(|at| number(words[*at]).is_some()).collect();
+            let found: Vec<usize> = (0..words.len()).filter(|at| count_at(*at).is_some()).collect();
             let [at] = found.as_slice() else { return None };
-            (*at == 0 || !NAMES_A_THING.contains(&words[*at - 1])).then(|| number(words[*at])).flatten()
+            (*at == 0 || !NAMES_A_THING.contains(&words[*at - 1])).then(|| count_at(*at)).flatten()
         })
 }
 
@@ -54134,12 +54180,7 @@ pub fn send_message_streaming(
                         let n = serde_json::from_str::<serde_json::Value>(&card.content).ok()?.get(field)?.as_array()?.len();
                         // "make it 10 qs but harder": the total asked wins (it kept 5, c19, 11-11).
                         let named = item_words_of(&card.kind).and_then(|(_, words)| item_named(&understood, n, words)).is_some();
-                        // "the 8 longest", "que sean 10": a bare total in a short ask (v153, d17: 4 -> 3 for 8).
-                        let bare_total = (crate::routing::normalize(&understood).split_whitespace().count() <= 8)
-                            .then(|| crate::routing::normalize(&understood).split_whitespace().find_map(count_word))
-                            .flatten()
-                            .filter(|t| *t >= 2);
-                        let n = asked_item_count(&understood).map(|n| n as usize).or(bare_total).filter(|n| (1..=40).contains(n) && !named).unwrap_or(n);
+                        let n = asked_item_count(&understood).map(|n| n as usize).or_else(|| bare_total(&understood)).filter(|n| (1..=40).contains(n) && !named).unwrap_or(n);
                         Some((if card.kind == "quiz" { "quiz" } else { "flashcards" }, Some(n)))
                     }
                     _ => None,
@@ -64718,6 +64759,30 @@ what is this".to_string() },
         assert!(small.lines().count() <= 4, "{small}");
     }
 
+    /// From the third question on, the oldest question and answer became a cut note with the window almost empty.
+    #[test]
+    fn a_chat_that_fits_goes_whole() {
+        let msg = |id: i64, role: &str, content: String| db::StoredMessage { id, role: role.to_string(), content };
+        let notes = (1..=12).map(|n| format!("Line {n} of the notes: the library opens at {n} on the day number {n}.")).collect::<Vec<_>>().join("\n");
+        let history = vec![
+            msg(1, "user", format!("Sum this up:\n{notes}")),
+            msg(2, "assistant", "FIRST ANSWER about the library.".to_string()),
+            msg(3, "user", "and on day 3?".to_string()),
+            msg(4, "assistant", "At 3.".to_string()),
+            msg(5, "user", "and on day 4?".to_string()),
+            msg(6, "assistant", "At 4.".to_string()),
+        ];
+        for length in [4, 6] {
+            let fitted = apply_chat_template_fitted(
+                None, &history[..length], "and on day 11?", &[], &[], "qwen-test.gguf", PromptFlavor::General, 32_768, false, None, Some(&fake_token_count),
+            );
+            assert_eq!(fitted.history_dropped, 0);
+            assert!(fitted.prompt.contains("FIRST ANSWER"), "{length} messages: the first answer is there");
+            assert!(fitted.prompt.contains(&notes), "{length} messages: the pasted notes are whole");
+            assert!(!fitted.prompt.contains("no longer fit"), "{length} messages: no note about messages left out");
+        }
+    }
+
     #[test]
     fn roomy_window_keeps_history_verbatim() {
         let history = vec![
@@ -73294,6 +73359,31 @@ mod one_slide_changes {
         assert!(out.contains("HARD b?") && out.contains(r#""question":"a?""#) && out.contains(r#""question":"c?""#));
         assert_eq!(super::item_named("explain q3", 5, &["question"]), Some(3));
         assert_eq!(super::item_named("make it 10 questions", 5, &["question"]), None);
+    }
+
+    #[test]
+    fn a_place_in_the_set_is_not_how_many() {
+        let named = |ask: &str| super::item_named(ask, 6, &["card", "tarjeta"]);
+        for ask in ["cambia la 4 por una de volcanes", "canvia la 4, massa facil", "change number 4 to one about rain", "swap the 4 for something harder", "the 4 is too easy", "rehaz la cuatro", "change 4 to one about ice"] {
+            assert_eq!((named(ask), super::bare_total(ask)), (Some(4), None), "{ask}");
+        }
+        for (ask, total) in [("que sean 5", 5), ("the 5 longest", 5), ("las 4 primeras", 4), ("make it 5", 5), ("solo las 3 mas dificiles", 3), ("cut it to 4", 4)] {
+            assert_eq!((named(ask), super::bare_total(ask)), (None, Some(total)), "{ask}");
+        }
+        assert_eq!(named("cambia la 1 por una de rios"), Some(1));
+        // The item's word comes after its number: still a place, and no number of cards.
+        for ask in ["canvia la 4 por una tarjeta de volcanes", "swap number 4 for a card on ice", "replace the 4 with an easier card", "cambia la 4 por 2 tarjetas de rios"] {
+            assert_eq!(named(ask), Some(4), "{ask}");
+        }
+        for ask in ["canvia la 4 por una tarjeta de volcanes", "swap number 4 for a card on ice", "replace the 4 with an easier card"] {
+            assert_eq!((super::asked_item_count(ask), super::bare_total(ask)), (None, None), "{ask}");
+        }
+        assert_eq!(named("in card 2 change the 5 to 6"), Some(2), "its own number comes first");
+        assert_eq!((named("cambia las tarjetas 2 y 5"), super::asked_item_count("cambia las tarjetas 2 y 5"), super::bare_total("cambia las tarjetas 2 y 5")), (None, None, None));
+        // Two places are neither one item nor a total: the set keeps its size.
+        assert_eq!((named("cambia la 2 y la 5"), super::bare_total("cambia la 2 y la 5")), (None, None));
+        assert_eq!(named("lo necesito para el 3"), None, "a day");
+        assert_eq!(named("change the 9 for another"), None, "there are six");
     }
 }
 
