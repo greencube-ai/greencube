@@ -240,23 +240,48 @@ fn model_identity_tokens(filename: &str) -> (Option<&'static str>, Option<String
         Some("gemma3")
     } else if lower.contains("qwen4") || lower.contains("qwen-4") {
         Some("qwen4")
-    } else if lower.contains("qwen3.8") || lower.contains("qwen-3.8") {
+    } else if lower.contains("qwen3.8")
+        || lower.contains("qwen-3.8")
+        || lower.contains("qwen38")
+        || lower.contains("qwen-38")
+    {
         Some("qwen3.8")
-    } else if lower.contains("qwen3.6") || lower.contains("qwen-3.6") {
+    } else if lower.contains("qwen3.6")
+        || lower.contains("qwen-3.6")
+        || lower.contains("qwen36")
+        || lower.contains("qwen-36")
+    {
         Some("qwen3.6")
-    } else if lower.contains("qwen3.5") || lower.contains("qwen-3.5") {
+    } else if lower.contains("qwen3.5")
+        || lower.contains("qwen-3.5")
+        || lower.contains("qwen35")
+        || lower.contains("qwen-35")
+    {
         Some("qwen3.5")
     } else if lower.contains("qwen3") || lower.contains("qwen-3") {
         Some("qwen3")
-    } else if lower.contains("llama-3.3") || lower.contains("llama3.3") {
+    } else if lower.contains("llama-3.3")
+        || lower.contains("llama3.3")
+        || lower.contains("llama33")
+    {
         Some("llama3.3")
-    } else if lower.contains("llama-3.2") || lower.contains("llama3.2") {
+    } else if lower.contains("llama-3.2")
+        || lower.contains("llama3.2")
+        || lower.contains("llama32")
+    {
         Some("llama3.2")
-    } else if lower.contains("llama-3.1") || lower.contains("llama3.1") {
+    } else if lower.contains("llama-3.1")
+        || lower.contains("llama3.1")
+        || lower.contains("llama31")
+    {
         Some("llama3.1")
     } else if lower.contains("lfm3") || lower.contains("lfm-3") {
         Some("lfm3")
-    } else if lower.contains("lfm2.5") || lower.contains("lfm-2.5") {
+    } else if lower.contains("lfm2.5")
+        || lower.contains("lfm-2.5")
+        || lower.contains("lfm25")
+        || lower.contains("lfm-25")
+    {
         Some("lfm2.5")
     } else if lower.contains("inkling-2") || lower.contains("inkling2") {
         Some("inkling2")
@@ -5922,6 +5947,28 @@ mod forced_artifact_grammar_tests {
         let orphan = root.join("Qwen3.5-9B-Q4_K_M.gguf");
         std::fs::write(&orphan, b"stub").unwrap();
         assert_eq!(speculative_companion_path(&orphan.to_string_lossy(), true), None);
+
+        // Dotless real Hugging Face filenames (e.g. `qwen35-4b-dflash-Q4_K_M.gguf`,
+        // `gemma4-26b-a4b-it-dflash-Q4_K_M.gguf`) match their dotted targets and prefer Q4 over Q8.
+        let qwen_dflash_q4 = root.join("dflash").join("qwen35-4b-dflash-Q4_K_M.gguf");
+        let gemma26_target = root.join("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf");
+        let gemma26_dflash = root.join("dflash").join("gemma4-26b-a4b-it-dflash-Q4_K_M.gguf");
+        let lfm3_dflash2_q4 = root.join("dflash").join("LFM3-1.7B-DFlash2-Q4_0.gguf");
+        for f in [&qwen_dflash_q4, &gemma26_target, &gemma26_dflash, &lfm3_dflash2_q4] {
+            std::fs::write(f, b"stub").unwrap();
+        }
+        assert_eq!(
+            speculative_companion_path(&qwen_target.to_string_lossy(), true),
+            Some(qwen_dflash_q4)
+        );
+        assert_eq!(
+            speculative_companion_path(&gemma26_target.to_string_lossy(), true),
+            Some(gemma26_dflash)
+        );
+        assert_eq!(
+            speculative_companion_path(&lfm3_target.to_string_lossy(), true),
+            Some(lfm3_dflash2_q4)
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }
