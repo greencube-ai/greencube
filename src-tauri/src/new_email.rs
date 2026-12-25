@@ -4,7 +4,9 @@
 //! message, or the person's own connected one. Nothing is sent until they press Send.
 
 use crate::mail_agent;
-use crate::new_email_weights::{ABOUT_BIAS, ABOUT_WEIGHTS, SELF_BIAS, SELF_WEIGHTS, SEND_BIAS, SEND_WEIGHTS};
+use crate::new_email_weights::{
+    ABOUT_BIAS, ABOUT_WEIGHTS, NEXT_BIAS, NEXT_WEIGHTS, OTHER_BIAS, OTHER_WEIGHTS, SELF_BIAS, SELF_WEIGHTS, SEND_BIAS, SEND_WEIGHTS,
+};
 
 #[derive(Debug, PartialEq)]
 pub enum To {
@@ -35,6 +37,43 @@ pub fn asked(message: &str) -> Option<To> {
     }
 }
 
+/// The addresses the next email goes to, in a chat that is about an email already: "and one to ana@example.com, thank
+/// her", "ana@example.com" alone. Such a message says nothing about email, so on its own it is no ask; not every
+/// address there is one either ("sign it with ana@example.com").
+pub fn next_to(message: &str) -> Option<Vec<String>> {
+    let to = mail_agent::addresses_in(message);
+    if to.is_empty() || mail_agent::is_no_new_email(message) {
+        return None;
+    }
+    let asked = match crate::embed_router::for_classifier(&with_one_address(message)) {
+        Some(vector) => says_yes(NEXT_BIAS, &NEXT_WEIGHTS, &vector),
+        None => message.split_whitespace().count() <= 6,
+    };
+    asked.then_some(to)
+}
+
+/// An email to somebody whose address is not there: "email the school that he is ill today". It is written, and its
+/// address asked for; "email" and "today" in it read the inbox instead.
+pub fn to_somebody_else(message: &str) -> bool {
+    message.split_whitespace().count() <= 60
+        && mail_agent::addresses_in(message).is_empty()
+        && crate::embed_router::for_classifier(message)
+            .is_some_and(|vector| says_yes(OTHER_BIAS, &OTHER_WEIGHTS, &vector) && !says_yes(SELF_BIAS, &SELF_WEIGHTS, &vector))
+}
+
+/// Whether an answer opens as an email does, with the "Subject:" line it was asked for: one word, a colon, the subject.
+pub fn opens_with_a_subject(answer: &str) -> bool {
+    answer.lines().filter(|line| !line.trim().is_empty()).take(3).any(|line| {
+        line.split_once(':').is_some_and(|(label, subject)| {
+            let label = label.trim_matches(|c: char| !c.is_alphabetic());
+            !subject.trim_matches(['*', ' ']).is_empty() && SUBJECT.contains(&crate::routing::normalize(label).trim())
+        })
+    })
+}
+
+/// "Subject" as the engines write it, in the languages of the app.
+const SUBJECT: &[&str] = &["subject", "asunto", "assumpte", "objet", "oggetto", "betreff", "assunto", "onderwerp", "temat", "amne", "emne", "subiect", "konu"];
+
 /// Whether the message is about email in any way ("can you send mail?", "write an email to my boss"), so the engine is
 /// told what GreenCube does with email. By meaning: 0 of 900 other messages were taken for one.
 pub fn is_about_email(message: &str) -> bool {
@@ -50,16 +89,18 @@ pub fn is_about_email(message: &str) -> bool {
 
 /// What the engine is told about email on a message about it that asks for no new one yet. Said nowhere, it answered
 /// "I cannot send emails" with the account connected and the Send card one message away.
-pub fn what_it_can_do(sends_from: Option<&str>, reads_inbox: bool) -> String {
+///
+/// `to_write`: an email to somebody whose address is not there yet.
+pub fn what_it_can_do(sends_from: Option<&str>, reads_inbox: bool, to_write: bool) -> String {
     let account = match sends_from {
-        Some(address) => format!("it sends from {address}"),
-        None => "no account is connected yet (Settings > Connections)".to_string(),
+        Some(address) => format!("from {address}"),
+        None => "once an account is connected (Settings > Connections)".to_string(),
     };
-    let inbox = if reads_inbox { "It can read their inbox." } else { "It cannot read their inbox yet." };
+    let inbox = if reads_inbox { "can" } else { "cannot yet" };
+    let now = if to_write { " Write the email now, its \"Subject:\" line first, then ask which address it goes to." } else { "" };
     format!(
-        "\n- GreenCube sends email: {account}. Once the person gives an email address, what you write goes on a card and \
-         leaves when they press Send. If they want it sent and gave no address, write the email first, then ask for the address \
-         of the person it goes to. {inbox}"
+        "\n- You can send emails, {account}: given an address, what you write goes on a card and leaves when the person presses \
+         Send. You {inbox} read their inbox.{now}"
     )
 }
 
@@ -95,11 +136,28 @@ mod tests {
 
     #[test]
     fn the_engine_is_told_what_is_true_now() {
-        let connected = what_it_can_do(Some("me@example.com"), false);
-        assert!(connected.contains("sends from me@example.com") && connected.contains("cannot read their inbox"));
-        let not_yet = what_it_can_do(None, false);
-        assert!(not_yet.contains("Settings > Connections") && !not_yet.contains("sends from"));
-        assert!(what_it_can_do(Some("me@example.com"), true).contains("can read their inbox"));
+        let connected = what_it_can_do(Some("me@example.com"), false, false);
+        assert!(connected.contains("send emails, from me@example.com") && connected.contains("cannot yet read their inbox"));
+        assert!(what_it_can_do(None, false, false).contains("Settings > Connections"));
+        assert!(what_it_can_do(Some("me@example.com"), true, false).contains("You can read their inbox"));
+        assert!(!connected.contains("which address") && what_it_can_do(None, false, true).contains("which address"));
+    }
+
+    #[test]
+    fn the_next_email_needs_an_address() {
+        assert_eq!(next_to("it's Ana@example.com"), Some(vec!["ana@example.com".to_string()]));
+        assert_eq!(next_to("and one for my sister too"), None);
+        assert!(!to_somebody_else("email ana@example.com that he is ill"), "the address is there");
+    }
+
+    #[test]
+    fn an_email_opens_with_its_subject() {
+        for email in ["Subject: Keys\n\nHi Bo,", "**Asunto:** Llaves\n\nHola", "Here it is.\n\nSubject: Keys\n\nHi", "Onderwerp: Sleutels\n\nHoi"] {
+            assert!(opens_with_a_subject(email), "{email}");
+        }
+        for other in ["Which address should it go to?", "Note: the shop is closed", "Subject:", "", "Hi Bo,\n\nThe keys are here."] {
+            assert!(!opens_with_a_subject(other), "{other}");
+        }
     }
 
     #[test]

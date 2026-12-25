@@ -13,10 +13,13 @@ impl Turn<'_> {
         let block = if self.has_file || which_inbox || answered { None } else { self.read(last_asked_about) };
         let scam_reply = block.as_deref().and_then(|block| block.strip_prefix(SCAM_WARNING_MARK)).map(str::to_string);
         // "vale ahora añade al final que le pago los 200 con el alquiler de diciembre" under a reply card read the
-        // lease and rewrote the contract: an edit of a waiting card reads nothing.
-        if editing_a_card(self.state, self.conversation_id, self.stored.as_ref().map_or(0, Vec::len), self.prompt) {
+        // lease and rewrote the contract: an edit of a waiting card reads nothing. With an address typed it may be the next
+        // email: "and one to ana@example.com" is no change of the one before.
+        let next_email = !mail_agent::addresses_in(self.prompt).is_empty() && block.as_deref().is_some_and(is_an_email_order);
+        let card = if next_email { None } else { card_being_edited(self.state, self.conversation_id, self.stored.as_ref().map_or(0, Vec::len), self.prompt) };
+        if let Some(card) = card {
             log_activity("mail", "an edit of the card on screen: nothing else read".to_string());
-            return (None, scam_reply);
+            return (changed_email_file(&card), scam_reply);
         }
         let block = block.filter(|_| scam_reply.is_none()).map(|block| {
             let block = self.and_their_email(self.and_the_file_named(block));
@@ -47,7 +50,7 @@ impl Turn<'_> {
 
     fn read(&self, last_asked_about: Option<String>) -> Option<String> {
         let (state, app, prompt) = (self.state, self.app, self.prompt);
-        if let Some(to) = new_email_goes_to(state, prompt).or_else(|| self.address_for_the_email_before()) {
+        if let Some(to) = new_email_goes_to(state, prompt).or_else(|| crate::new_email::next_to(prompt).filter(|_| self.on_an_email())) {
             self.doing("Writing your email");
             return mail_new_attached(state, app, &to);
         }
@@ -123,12 +126,10 @@ impl Turn<'_> {
             .or_else(|| self.as_the_classifier_hears_it())
     }
 
-    /// "ana@example.com", "it's ana@example.com" after an email was asked for with no address: the address it was missing.
-    fn address_for_the_email_before(&self) -> Option<Vec<String>> {
-        if crate::mail_agent::addresses_in(self.prompt).is_empty() || self.prompt.split_whitespace().count() > 6 {
-            return None;
-        }
-        new_email_goes_to(self.state, &format!("{} {}", self.question_before(self.typed)?, self.prompt))
+    /// The chat is about an email: one was written in the last two answers, or asked about in the last two questions.
+    fn on_an_email(&self) -> bool {
+        self.said_by("assistant").take(2).any(crate::new_email::opens_with_a_subject)
+            || self.said_by("user").filter(|asked| asked.trim() != self.typed.trim()).take(2).any(crate::new_email::is_about_email)
     }
 
     /// The file one of the last questions was about. Only after a question that asked for a file (Hector, 6 Dec: files

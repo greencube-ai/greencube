@@ -5492,6 +5492,9 @@ function replyTextFrom(content: string): string {
   return withoutReplyFraming(text);
 }
 
+/// "Subject: Running late", in the languages of the app (`new_email::SUBJECT` holds the same words).
+const SUBJECT_LINE = /^\s*\**(subject|asunto|assumpte|objet|oggetto|betreff|assunto|onderwerp|temat|ämne|emne|subiect|konu)\**\s*:\s*\**([^\n]*?)\**\s*$/im;
+
 /// The engine's words to the person around the email, not the email: "Here is a reply to
 /// Marcos:" went out as the first line of the real reply (test mailbox, 16 Nov). An opening
 /// line that speaks about the reply and ends with a colon, and a closing line offering changes,
@@ -5500,10 +5503,9 @@ function withoutReplyFraming(text: string): string {
   let parts = text.split(/\n\s*\n/);
   // A "Subject:" line in the first paragraphs: everything up to it is the engine talking to
   // the person, and the line itself is shown by the card (Cube 2B, Qwen, test mailbox, 17 Nov).
-  const subjectLine = /^\s*\**(subject|asunto|assumpte|objet|oggetto|betreff|assunto)\**\s*:[^\n]*$/im;
-  const at = parts.slice(0, 3).findIndex((p) => subjectLine.test(p));
+  const at = parts.slice(0, 3).findIndex((p) => SUBJECT_LINE.test(p));
   if (at >= 0) {
-    const rest = parts[at].replace(subjectLine, "").replace(/^\s*\n/, "");
+    const rest = parts[at].replace(SUBJECT_LINE, "").replace(/^\s*\n/, "");
     parts = (rest.trim() ? [rest] : []).concat(parts.slice(at + 1));
   }
   // "Hola Héctor, aquí tienes una versión más corta y amable, sin mencionar el gato:" went into the
@@ -5577,12 +5579,18 @@ function withoutRecipientSignature(text: string, to: string): string {
   return text;
 }
 
+/// A "To: ana@example.com" line the engine began the email with: the card shows who it goes to.
+function withoutToLine(text: string, to: string): string {
+  const [first, ...rest] = text.trimStart().split("\n");
+  const label = first.toLowerCase().replace(to.toLowerCase(), "").replace(/[<>*]/g, "").trim();
+  return first.toLowerCase().includes(to.toLowerCase()) && /^\p{L}{1,10}\s*:$/u.test(label) ? rest.join("\n").trimStart() : text;
+}
+
 /// The subject the engine wrote for a new email ("Subject: Running late"), which
 /// `withoutReplyFraming` keeps out of the text; "" when it wrote none.
 function draftSubjectFrom(content: string): string {
   const text = content.replace(/<greencube_artifact>[\s\S]*?<\/greencube_artifact>/gi, "");
-  const subjectLine = /^\s*\**(subject|asunto|assumpte|objet|oggetto|betreff|assunto)\**\s*:\s*\**([^\n]*?)\**\s*$/im;
-  const found = text.split(/\n\s*\n/).slice(0, 3).map((p) => p.match(subjectLine)).find(Boolean);
+  const found = text.split(/\n\s*\n/).slice(0, 3).map((p) => p.match(SUBJECT_LINE)).find(Boolean);
   return found ? found[2].trim() : "";
 }
 
@@ -5654,15 +5662,14 @@ function MailSendCard({
 /** The answer above a Send card, or a later answer repeating its whole text: one line pointing at the card. An answer that
  *  only starts like it is shown: "on the card above" stood over a card that still had the old date.
  *  The email showed twice, in the answer and on the card; a rewrite printed it again (Hector, 24 Nov).
- *  The line is in the language the person asked in. */
+ *  The line is in the language the person writes in, read from their last messages: "ana@example.com" alone has none. */
 function withoutCardText(content: string, cards: SavedCard[], index: number, asked: string): string {
   const flat = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
   const below = cards.find((c) => c.kind === "mail" && c.position === index + 1);
   const above = below ? undefined : [...cards].reverse().find((c) => c.kind === "mail" && c.position <= index && c.body.trim().length >= 12 && flat(content).includes(flat(c.body)));
   if (!below && !above) return content;
-  const said = `${asked} ${content}`;
-  const catalan = /\b(els|amb|perquè|teu|teva|aquí tens|respon|digues|escriu|dissabte|diumenge|dimecres|dijous|divendres|fes-ho|més|l'|d'|m'|t'|a l')/i.test(said);
-  const spanish = !catalan && /[áéíóúñ¿¡]|\b(el|la|que|para|tu|hola|dile|contesta|responde|escribe|hazlo|más)\b/i.test(said);
+  const catalan = /(?<!\p{L})((els|amb|perquè|teu|teva|aquí tens|respon|digues|escriu|dissabte|diumenge|dimecres|dijous|divendres|fes-ho|més)(?!\p{L})|[ldmt]'\p{L})/iu.test(asked);
+  const spanish = !catalan && /[áéíóúñ¿¡]|\b(el|la|que|para|tu|hola|dile|contesta|responde|escribe|hazlo|más)\b/i.test(asked);
   const again = below && cards.some((c) => c.kind === "mail" && c.status === "replaced" && c.position <= index);
   if (again) {
     return catalan
@@ -8123,6 +8130,8 @@ export default function MainArea({
     forward?: string;
     /** Messages on screen when a rewrite was asked: the card waits for the reply after them. */
     since?: number;
+    /** What the card said before that rewrite. */
+    was?: string;
     stage: "waiting" | "ready" | "sending" | "sent" | "dismissed" | "error";
     error?: string;
     /** Its kept copy in the chat (see `save_chat_card`). */
@@ -10572,7 +10581,7 @@ export default function MainArea({
           return;
         }
         if (mailDraft?.stage === "ready" && editsTheDraft) {
-          setMailDraft({ ...mailDraft, body: "", stage: "waiting", since: messages.length });
+          setMailDraft({ ...mailDraft, body: "", was: mailDraft.body, stage: "waiting", since: messages.length });
         }
         // A change to the project just offered to Code ("add dark mode", "it doesnt save, fix"): it
         // goes with the project, not to the chat, which said "I am a text-based assistant" (devil set,
@@ -11001,11 +11010,18 @@ export default function MainArea({
     if (mailDraft.since !== undefined && messages.length < mailDraft.since + 2) return;
     const last = messages[messages.length - 1];
     if (!last || last.role !== "assistant") return;
-    // A new email has no subject yet: the engine's "Subject:" line, if it wrote one.
-    const subject = mailDraft.subject || draftSubjectFrom(last.content);
-    const note = withoutRecipientSignature(withoutAppNotes(replyTextFrom(last.content)), mailDraft.to);
+    // A new email and a rewrite are asked for with a "Subject:" line. An answer without one is no email: "which neighbour
+    // do you mean?" went on the card, ready to send. It stays in the chat, and a card already there keeps its text.
+    const written = draftSubjectFrom(last.content);
+    const rewrite = mailDraft.was !== undefined;
+    if (!written && (rewrite || (!mailDraft.subject && !mailDraft.inReplyTo && !mailDraft.forward))) {
+      setMailDraft(rewrite ? { ...mailDraft, body: mailDraft.was ?? "", was: undefined, since: undefined, stage: "ready" } : null);
+      return;
+    }
+    const subject = mailDraft.subject || written;
+    const note = withoutToLine(withoutRecipientSignature(withoutAppNotes(replyTextFrom(last.content)), mailDraft.to), mailDraft.to);
     const body = mailDraft.forward ? `${note.trim()}\n\n${mailDraft.forward}` : note;
-    setMailDraft({ ...mailDraft, subject, body, stage: "ready" });
+    setMailDraft({ ...mailDraft, subject, body, was: undefined, stage: "ready" });
   }, [mailDraft, streaming, messages]);
 
   useEffect(() => {
@@ -11638,7 +11654,7 @@ export default function MainArea({
                       />
                     ) : (
                       <AssistantBubble
-                        content={withoutCardText(msg.content, savedCards, i, [...messages.slice(0, i)].reverse().find((m) => m.role === "user")?.content ?? "")}
+                        content={withoutCardText(msg.content, savedCards, i, messages.slice(0, i).filter((m) => m.role === "user").slice(-4).map((m) => m.content).join(" "))}
                         artifactKey={String(i)}
                         openArtifactKey={openArtifact?.key ?? null}
                         onOpenArtifact={(key, artifact) => setOpenArtifact({ key, artifact })}

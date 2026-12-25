@@ -5742,8 +5742,9 @@ fn new_email_goes_to(state: &State<AppState>, prompt: &str) -> Option<Vec<String
 static ABOUT_EMAIL: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
 fn tell_about_email(state: &State<AppState>, prompt: &str, mail_turn: bool) {
-    let note = (!mail_turn && crate::new_email::is_about_email(prompt))
-        .then(|| state.db.lock().ok().map(|db| crate::new_email::what_it_can_do(address_mail_is_sent_from(&db).as_deref(), connected_mail_address(&db).is_some())))
+    let to_write = !mail_turn && crate::new_email::to_somebody_else(prompt);
+    let note = (to_write || !mail_turn && crate::new_email::is_about_email(prompt))
+        .then(|| state.db.lock().ok().map(|db| crate::new_email::what_it_can_do(address_mail_is_sent_from(&db).as_deref(), connected_mail_address(&db).is_some(), to_write)))
         .flatten();
     if note.is_some() {
         log_activity("mail", "about email: the engine is told what GreenCube can do with it".to_string());
@@ -5773,6 +5774,25 @@ fn new_email_file(to: &[String], to_themselves: bool) -> String {
         crate::new_email::ORDER,
         to.join(", ")
     )
+}
+
+fn is_an_email_order(block: &str) -> bool {
+    block.contains(&format!("<file name=\"{}\"", crate::new_email::ORDER))
+}
+
+/// What the engine is given to change the email on the card with; None for a WhatsApp. Given nothing, it answered "make
+/// it warmer" with a question to the person, and the question went on the card.
+fn changed_email_file(card: &serde_json::Value) -> Option<String> {
+    let text = |key: &str| card[key].as_str().unwrap_or_default();
+    (text("kind") == "mail").then(|| {
+        format!(
+            "<file name=\"{}\">\nTo: {}\nSubject: {}\n\n{}\n\nThis email is not sent yet. Write it again whole with the change the person asks for and nothing else changed, in the same language unless they ask for another. First line: \"Subject:\" and the subject. Then only the email itself, with nothing said to the person before or after it.\n</file>",
+            crate::new_email::ORDER,
+            text("to"),
+            text("subject"),
+            text("body")
+        )
+    })
 }
 
 /// The message as the chat sends it to the engine when it asks for a new email, for the
@@ -5820,12 +5840,13 @@ fn plain_email_text(reply: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// An edit of the email or WhatsApp card waiting in this chat ("más corta", "añade al final que...", "no menciones lo del
-/// gato"): said as a change, with a card not yet sent.
-fn editing_a_card(state: &State<AppState>, conversation_id: Option<&str>, stored: usize, prompt: &str) -> bool {
-    let newest = conversation_id.and_then(|conv| state.db.lock().ok()?.list_chat_cards(conv).ok()?.pop());
-    newest.is_some_and(|(_, position, content)| content.contains("\"status\":\"draft\"") && card_still_talked_about(position, stored))
-        && crate::card_reply::to_the_card(prompt.rsplit("</file>").next().unwrap_or(prompt)) == crate::card_reply::Reply::Change
+/// The email or WhatsApp card waiting in this chat that the message changes ("más corta", "añade al final que...", "no
+/// menciones lo del gato"): said as a change, with a card not yet sent.
+fn card_being_edited(state: &State<AppState>, conversation_id: Option<&str>, stored: usize, prompt: &str) -> Option<serde_json::Value> {
+    let (_, position, content) = state.db.lock().ok()?.list_chat_cards(conversation_id?).ok()?.pop()?;
+    let card: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let waiting = card["status"] == "draft" && card_still_talked_about(position, stored);
+    (waiting && crate::card_reply::to_the_card(prompt.rsplit("</file>").next().unwrap_or(prompt)) == crate::card_reply::Reply::Change).then_some(card)
 }
 
 /// A card is changed only from right under it, or one exchange later: with a deck made since, "add a slide about Rome" is
@@ -72882,6 +72903,14 @@ mod history_reaches_the_engine {
         let left = |ask: &str| super::emails_as_lines(h.clone(), &cards, Some(ask)).iter().map(|m| m.id).collect::<Vec<_>>();
         assert_eq!(left("one more to di@example.com, thank her for the book"), [3, 4, 5]);
         assert_eq!(left("the same as Bo's, to di@example.com"), [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn a_change_of_the_email_on_the_card_carries_that_email() {
+        let card = |kind: &str| serde_json::json!({ "kind": kind, "to": "bo@example.com", "subject": "Keys", "body": "Hi Bo,\n\nThe keys are here.", "status": "draft" });
+        let order = super::changed_email_file(&card("mail")).unwrap();
+        assert!(super::is_an_email_order(&order) && order.contains("To: bo@example.com\nSubject: Keys\n\nHi Bo,\n\nThe keys are here."));
+        assert!(super::changed_email_file(&card("whatsapp")).is_none());
     }
 
     #[test]
