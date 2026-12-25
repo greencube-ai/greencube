@@ -182,6 +182,14 @@ fn under_headings(item: &Value, columns: &[Value], old: Option<&Value>) -> Optio
     all_known.then(|| columns.iter().enumerate().map(cell).collect())
 }
 
+/// Whether a table written again is still the first one: as many headings, and most of its rows by the names they begin with.
+pub fn goes_on_from(old: &Value, new: &Value) -> bool {
+    let list = |table: &Value, field: &str| table[field].as_array().cloned().unwrap_or_default();
+    let (rows, new_rows) = (list(old, "rows"), list(new, "rows"));
+    let kept = rows.iter().filter(|row| new_rows.iter().any(|new| same(&row[0], &new[0]))).count();
+    list(old, "columns").len() == list(new, "columns").len() && kept * 2 > rows.len()
+}
+
 /// Two cells that say the same, whatever their capitals, accents and marks.
 fn same(a: &Value, b: &Value) -> bool {
     let text = |cell: &Value| cell.as_str().map_or_else(|| cell.to_string(), str::to_string);
@@ -315,6 +323,15 @@ mod tests {
 
     fn put_right(body: &str) -> Option<Value> {
         super::put_right(&serde_json::from_str(body).unwrap(), body).map(|card| card["rows"].clone())
+    }
+
+    #[test]
+    fn a_table_written_again_is_still_the_first_one() {
+        let table = |rows: Value| json!({"columns": ["Tool", "Use"], "rows": rows});
+        let old = table(json!([["Saw", "cuts"], ["File", "smooths"], ["Drill", "bores"]]));
+        assert!(goes_on_from(&old, &table(json!([["saw", "cuts wood"], ["Drill", "bores"], ["Plane", "levels"], ["Vice", "holds"]]))));
+        assert!(!goes_on_from(&old, &table(json!([["cuts", "Saw"], ["smooths", "File"], ["Drill", "bores"], ["x", "y"]]))));
+        assert!(!goes_on_from(&old, &json!({"columns": ["Tool"], "rows": [["Saw"], ["File"], ["Drill"]]})));
     }
 
     #[test]
