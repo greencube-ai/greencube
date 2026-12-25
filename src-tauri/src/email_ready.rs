@@ -43,6 +43,12 @@ pub fn ready(email: &str, asked: &Asked) -> String {
     format!("{label}: {subject}\n{body}")
 }
 
+/// Whether the engine wrote the new email it was asked for, a subject line and a text, and not "Done, I have sent it".
+pub fn is_an_email(answer: &str) -> bool {
+    let Some((first, body)) = answer.trim_start().split_once('\n') else { return false };
+    subject_line(first).is_some() && body.chars().any(char::is_alphanumeric)
+}
+
 /// The emails in an answer, each from its subject line on.
 fn emails(text: &str) -> Vec<&str> {
     let Some((label, _)) = text.lines().next().and_then(subject_line) else { return vec![text] };
@@ -479,6 +485,16 @@ mod tests {
         assert!(to_both("Hi Mia,"), "one of two people");
         for both in ["Hi Bo and Mia,", "Hi both,", "The tent, at last:"] {
             assert!(!to_both(both), "{both}");
+        }
+    }
+
+    #[test]
+    fn an_email_is_known_by_its_subject() {
+        for email in ["Subject: Tent\n\nHi Bo,\n\nThe day has been changed to Friday.", "Asunto: Tienda\nHola Bo,\nHe enviado la tienda."] {
+            assert!(is_an_email(email), "{email}");
+        }
+        for other in ["I have sent the email to Bo.", "Done: I have sent it.", "Subject: Tent\n\n", "Who is Bo?\n\nTell me the address."] {
+            assert!(!is_an_email(other), "{other}");
         }
     }
 
