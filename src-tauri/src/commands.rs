@@ -11975,6 +11975,9 @@ fn set_with_added(kind: &str, set: &str, fresh: &[serde_json::Value]) -> Option<
 /// same five, and nothing was added. No message pays for it otherwise.
 const DIFFERENT_ITEMS_NOTE: &str = "(Write new ones, different from those already in the set.)";
 
+/// Said once more when the engine wrote an email of the chat again.
+const NEW_EMAIL_NOTE: &str = "(Write the email asked for in this message. Repeat an earlier one only if this message asks for the same.)";
+
 /// A new card written in answer to "add 3 more cards", while a card of its
 /// kind is being changed: its items become an addition to that card instead of
 /// a card of their own. Qwen3.5 answered "add 3 more cards" to a set of 5 with
@@ -56177,7 +56180,19 @@ pub fn send_message_streaming(
                         let mut plain = plain_email_text(&full_response[start..]);
                         if let Some(before) = &new_email {
                             let before = before.as_ref().map(|(subject, body)| (subject.as_str(), body.as_str()));
-                            plain = crate::email_ready::ready(&plain, &crate::email_ready::Asked { message: &typed_prompt, given: &full_prompt, before });
+                            let own_name = known_user_name();
+                            let asked = crate::email_ready::Asked { message: &typed_prompt, given: &full_prompt, before, own_name: own_name.as_deref() };
+                            plain = crate::email_ready::ready(&plain, &asked);
+                            // The email before, word for word, for somebody else: asked once more. The same again is what they want.
+                            if crate::email_ready::repeats_the_last(&plain, &asked) {
+                                log::info!("[mail] the new email is one the chat has: asked once more");
+                                let stopped = || !generation_is_current() || stop_flag.load(Ordering::Relaxed);
+                                let again = crate::inference::generate_with_cancel(&ls.inner.backend, &ls.inner.model, &with_note(NEW_EMAIL_NOTE), 900, ls.context_size, stopped);
+                                let again = again.map(|again| crate::email_ready::ready(&plain_email_text(&again), &asked)).unwrap_or_default();
+                                if !stopped() && crate::new_email::opens_with_a_subject(&again) {
+                                    plain = again;
+                                }
+                            }
                         }
                         if plain != full_response[start..] {
                             rewrite_answer(&app, chat_generation_id, &mut full_response, start, &plain);
