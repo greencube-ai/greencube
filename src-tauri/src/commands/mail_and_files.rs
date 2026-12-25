@@ -14,7 +14,7 @@ impl Turn<'_> {
         let scam_reply = block.as_deref().and_then(|block| block.strip_prefix(SCAM_WARNING_MARK)).map(str::to_string);
         // "vale ahora añade al final que le pago los 200 con el alquiler de diciembre" under a reply card read the
         // lease and rewrote the contract: an edit of a waiting card reads nothing.
-        if editing_a_card(self.state, self.conversation_id, self.prompt) {
+        if editing_a_card(self.state, self.conversation_id, self.stored.as_ref().map_or(0, Vec::len), self.prompt) {
             log_activity("mail", "an edit of the card on screen: nothing else read".to_string());
             return (None, scam_reply);
         }

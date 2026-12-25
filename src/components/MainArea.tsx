@@ -10447,6 +10447,13 @@ export default function MainArea({
       if (isTextOnly && !options?.deckMode) {
         const said = draftText.trim().toLowerCase();
         const short = said.split(/\s+/).length <= 6;
+        // What it does to the email or WhatsApp card waiting on screen, heard by meaning (see card_reply.rs).
+        // Only from right under it, or one exchange later: with a deck made since, "add a slide" is about the deck.
+        const cardWaits = [mailDraft, waDraft].some((draft) => {
+          const kept = draft?.stage === "ready" && savedCards.find((c) => c.id === draft.cardId);
+          return !!kept && messages.length - kept.position <= 2;
+        });
+        const toCard = cardWaits ? await invoke<string>("card_reply", { prompt: draftText }).catch(() => "other") : "other";
         const hedged = /\b(no|not|don'?t|but|pero|però|wait|espera|menos|except|excepto|keep|deja|primero|first)\b/.test(said);
         const goAhead = short && !hedged && /^(ok(ay)?|vale|va|venga|dale|s[ií]|yes|yep|yeah|sure|go|adelante|endavant|d'acord|perfect[oe]?|confirm[oa]?|hazlo|do it|fes-?ho)\b/.test(said);
         const undo = /\b(undo|deshaz(lo)?|desfes|desfés|desfes-ho|put (them|it|everything) back|como estaba|com estava|as it was|revert)\b/.test(said);
@@ -10524,8 +10531,7 @@ export default function MainArea({
             return;
           }
         }
-        // "send it to me instead" changes who the card goes to (below), it is no typed send.
-        const typedSend = short && !hedged && !/(to me\b|to myself|to my (own )?(email|address)|m[aá]ndamelo|env[ií]amelo|reenv[ií]amelo|a m[ií] (mismo|misma|mejor|en vez)|envia-?me-?l)/.test(said) && /\b(send( it)?|sent|env[ií]a(lo|la|le)?|m[aá]nda(lo|la|le)?|envia-?l[ao]?|envia'l|ja pots enviar)\b/.test(said);
+        const typedSend = toCard === "send";
         if (typedSend && (mailDraft?.stage === "ready" || waDraft?.stage === "ready")) {
           const spanishAsk = /[áéíóúñ]|\b(env[ií]a|m[aá]nda|vale|venga|dale|ya)\b/.test(said);
           const catalanAsk = /\b(envia-?l|envia'l|ja pots|va,?)\b/.test(said);
@@ -10540,18 +10546,15 @@ export default function MainArea({
         // A change to the email on the Send card ("make it more formal and in spanish pls"): the
         // rewrite becomes the card's text, still to the same person, still not sent (devil set, m32,
         // 22 Nov: the card kept the old text and the chat wrote about PowerPoint).
-        const editsTheDraft = /^(make it|more|less|shorter|longer|rewrite|change|add|say|put|in (spanish|english|catalan)|en (espa[ñn]ol|ingl[eé]s|catal[aà])|hazlo|ponlo|ponle|m[aá]s |menos|cambia|a[ñn]ade|quita|reescribe|fes-?ho|fes-lo|tradu|tradueix|escr[ií]belo|que sea)\b/.test(said);
+        const editsTheDraft = toCard === "change";
         // The same for the WhatsApp card ("ponlo más simpático"): the rewrite becomes its message.
-        if (waDraft?.stage === "ready" && editsTheDraft && said.split(/\s+/).length <= 20) {
+        if (waDraft?.stage === "ready" && editsTheDraft) {
           setWaDraft({ ...waDraft, stage: "waiting", since: messages.length });
         }
         // "actually no, not Marcos, send it to me instead": the waiting card goes to their own address.
         // A deck was edited and "the change came out broken" (fresh set e, m37, 24 Nov).
-        const toThemselves = /(send it to me\b|to me instead|to myself|to my (own )?(email|address|inbox)|a m[ií] (mismo|misma|mejor|en vez|en lugar)|m[aá]ndamelo|env[ií]amelo|reenv[ií]amelo|a mi (propio )?correo|envia-?me-?l|reenvia-?me-?l|a mi mateix|a mi mateixa)/.test(said);
-        // "email this to myself: call the bank", "send an email to myself saying...": a new email with its own words,
-        // not the one on the card. It got the card's old text, now addressed to them.
-        const newEmail = /:\s*\S|\b(an?|new|another|one more|un|nou|nuevo|otro|altre) (\S+ )?(e-?mail|mail|correo|correu)\b/.test(said);
-        if (mailDraft?.stage === "ready" && toThemselves && !newEmail && said.split(/\s+/).length <= 16) {
+        const toThemselves = toCard === "to_themselves";
+        if (mailDraft?.stage === "ready" && toThemselves) {
           const draft = mailDraft;
           keepAsked(draftText);
           void invoke<[boolean, string | null, string]>("mail_request", { prompt: draftText })
@@ -10567,7 +10570,7 @@ export default function MainArea({
             .catch(() => null);
           return;
         }
-        if (mailDraft?.stage === "ready" && editsTheDraft && said.split(/\s+/).length <= 20) {
+        if (mailDraft?.stage === "ready" && editsTheDraft) {
           setMailDraft({ ...mailDraft, body: "", stage: "waiting", since: messages.length });
         }
         // A change to the project just offered to Code ("add dark mode", "it doesnt save, fix"): it

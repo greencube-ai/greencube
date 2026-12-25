@@ -1,0 +1,95 @@
+//! What a message does to the email or WhatsApp card waiting on screen: change its words, send it to themselves instead,
+//! send it (only the button does that, and the app says so), or nothing, because it is about something else. Heard by
+//! meaning. Two lists of words decided before, one for the screen and one for the engine, and disagreed: "too cold, warm
+//! it up a little" was a change for neither.
+
+use crate::card_reply_weights::{BIAS, WEIGHTS};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reply {
+    Other,
+    Change,
+    ToThemselves,
+    Send,
+}
+
+/// Under this the message goes to the engine as any other: a wrong yes answers for it.
+const FLOOR: f32 = 0.5;
+/// Longer than this is not a word about a card.
+const MOST_WORDS: usize = 30;
+
+pub fn to_the_card(message: &str) -> Reply {
+    if message.split_whitespace().count() > MOST_WORDS {
+        return Reply::Other;
+    }
+    crate::embed_router::for_classifier(message).map_or_else(|| by_words(message), |vector| from(&vector))
+}
+
+fn from(vector: &[f32]) -> Reply {
+    let scores: Vec<f32> = BIAS.iter().zip(&WEIGHTS).map(|(b, row)| b + row.iter().zip(vector).map(|(w, x)| w * x).sum::<f32>()).collect();
+    let top = scores.iter().copied().fold(f32::MIN, f32::max);
+    let total: f32 = scores.iter().map(|s| (s - top).exp()).sum();
+    let best = scores.iter().position(|s| *s == top).unwrap_or(0);
+    if 1.0 / total < FLOOR {
+        return Reply::Other;
+    }
+    [Reply::Other, Reply::Change, Reply::ToThemselves, Reply::Send][best]
+}
+
+/// A computer without room for the meaning model: the plainest ways to say it.
+fn by_words(message: &str) -> Reply {
+    const TO_ME: &[&str] = &[" to me ", " to myself ", " a mi ", " mandamelo ", " enviamelo ", " a mi mateix "];
+    const SEND: &[&str] = &["send", "send it", "ok send", "envialo", "mandalo", "envia l", "envia ho"];
+    const CHANGE: &[&str] = &[
+        " make it ", " shorter ", " longer ", " formal ", " add ", " change ", " remove ", " rewrite ", " hazlo ", " corto ", " corta ", " largo ", " larga ", " anade ",
+        " cambia ", " quita ", " fes ho ", " fes lo ", " afegeix ", " canvia ", " treu ",
+    ];
+    let plain = format!(" {} ", crate::routing::normalize(message));
+    let says = |list: &[&str]| list.iter().any(|words| plain.contains(words));
+    if SEND.contains(&plain.trim()) {
+        Reply::Send
+    } else if says(TO_ME) {
+        Reply::ToThemselves
+    } else if says(CHANGE) {
+        Reply::Change
+    } else {
+        Reply::Other
+    }
+}
+
+/// The same, for the screen.
+#[tauri::command(async)]
+pub fn card_reply(prompt: String) -> &'static str {
+    match to_the_card(&prompt) {
+        Reply::Other => "other",
+        Reply::Change => "change",
+        Reply::ToThemselves => "to_themselves",
+        Reply::Send => "send",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Tests run without the meaning model: these are the rules around it.
+    #[test]
+    fn the_plainest_words_are_heard_without_the_model() {
+        assert_eq!(to_the_card("make it shorter"), Reply::Change);
+        assert_eq!(to_the_card("Envíalo"), Reply::Send);
+        assert_eq!(to_the_card("no, to me"), Reply::ToThemselves);
+        assert_eq!(to_the_card("what is the capital of Peru?"), Reply::Other);
+    }
+
+    #[test]
+    fn a_long_message_is_no_word_about_the_card() {
+        assert_eq!(to_the_card(&"make it shorter ".repeat(12)), Reply::Other);
+    }
+
+    #[test]
+    fn an_unsure_vector_is_left_to_the_engine() {
+        // Nothing but the biases: no reply is likely enough to act on.
+        let empty = from(&[0.0; 768]);
+        assert!(matches!(empty, Reply::Other), "{empty:?}");
+    }
+}

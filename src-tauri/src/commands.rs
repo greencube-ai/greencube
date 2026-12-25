@@ -5806,28 +5806,18 @@ fn plain_email_text(reply: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// An edit of the reply or WhatsApp card waiting in this chat ("más corta", "añade al final que...",
-/// "no menciones lo del gato"): short, said as a change, with a card not yet sent.
-fn editing_a_card(state: &State<AppState>, conversation_id: Option<&str>, prompt: &str) -> bool {
-    let Some(conv) = conversation_id else { return false };
-    let typed = prompt.rsplit("</file>").next().unwrap_or(prompt);
-    let plain = format!(" {} ", crate::routing::normalize(typed));
-    if plain.split_whitespace().count() > 30 {
-        return false;
-    }
-    const EDITS: &[&str] = &[
-        " anade", " add ", " quita", " quitale", " cambia", " change", " make it", " hazlo", " mas corta", " mas corto", " shorter", " longer", " mas larga", " mas largo",
-        " mas formal", " more formal", " less formal", " menos borde", " pon ", " ponle", " remove", " incluye", " include", " menciona", " mention", " no menciones", " dont mention",
-        " don t mention", " afegeix", " canvia", " treu", " fes ho", " say also", " di tambien", " y di ", " and say ", " al final", " at the end", " rewrite", " reescribe",
-    ];
-    if !EDITS.iter().any(|w| plain.contains(w)) {
-        return false;
-    }
-    let Ok(db) = state.db.lock() else { return false };
-    db.list_chat_cards(conv)
-        .ok()
-        .and_then(|cards| cards.last().cloned())
-        .is_some_and(|(_, _, content)| content.contains("\"status\":\"draft\""))
+/// An edit of the email or WhatsApp card waiting in this chat ("más corta", "añade al final que...", "no menciones lo del
+/// gato"): said as a change, with a card not yet sent.
+fn editing_a_card(state: &State<AppState>, conversation_id: Option<&str>, stored: usize, prompt: &str) -> bool {
+    let newest = conversation_id.and_then(|conv| state.db.lock().ok()?.list_chat_cards(conv).ok()?.pop());
+    newest.is_some_and(|(_, position, content)| content.contains("\"status\":\"draft\"") && card_still_talked_about(position, stored))
+        && crate::card_reply::to_the_card(prompt.rsplit("</file>").next().unwrap_or(prompt)) == crate::card_reply::Reply::Change
+}
+
+/// A card is changed only from right under it, or one exchange later: with a deck made since, "add a slide about Rome" is
+/// about the deck. The screen keeps the same distance (MainArea.tsx, `cardWaits`).
+fn card_still_talked_about(position: i64, stored: usize) -> bool {
+    stored as i64 - position <= 2
 }
 
 /// A reply that says to use one of their documents: "contesta a Pepa, usa lo que pone el contrato".
@@ -72854,6 +72844,13 @@ mod history_reaches_the_engine {
 
     fn msg(id: i64, role: &str, content: &str) -> StoredMessage {
         StoredMessage { id, role: role.into(), content: content.into() }
+    }
+
+    #[test]
+    fn a_card_is_changed_only_while_it_is_talked_about() {
+        assert!(super::card_still_talked_about(2, 2), "right under it");
+        assert!(super::card_still_talked_about(2, 4), "one exchange later");
+        assert!(!super::card_still_talked_about(2, 6), "other things came since");
     }
 
     #[test]

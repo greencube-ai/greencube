@@ -153,6 +153,8 @@ pub mod files_agent;
 pub mod mail_actions;
 pub mod subscriptions;
 pub mod agent_intent;
+pub mod card_reply;
+mod card_reply_weights;
 pub mod new_email;
 mod new_email_weights;
 pub mod agent_intent_weights;
@@ -837,6 +839,7 @@ pub fn run() {
             commands::webpage_needs_confirmation,
             commands::deck_needs_choice,
             commands::tidy_request,
+            card_reply::card_reply,
             commands::mail_request,
             commands::mail_google_available,
             commands::mail_action_plan,
