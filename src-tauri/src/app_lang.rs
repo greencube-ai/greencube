@@ -130,6 +130,11 @@ pub fn of(message: &str) -> Lang {
     of_in(message, ui())
 }
 
+/// `of`, by what the message shows alone: the app's own language is no sign of the one typed.
+pub fn shown(message: &str) -> Lang {
+    of_in(message, None)
+}
+
 /// `of`, with the app's language given.
 fn of_in(message: &str, ui: Option<Lang>) -> Lang {
     let lower = crate::text_safe::lower(&message);
@@ -1064,9 +1069,52 @@ pub fn es_or_ca_by_words(message: &str) -> Option<Lang> {
     }
 }
 
+/// `es_or_ca_by_words` where a wrong guess costs a whole answer: only words no other language writes count, the short
+/// forms before an apostrophe ("l'", "d'": French and Italian too) do not.
+pub fn es_or_ca_surely(message: &str) -> Option<Lang> {
+    // Also German, Dutch, French, Italian, Portuguese, English or a name.
+    const SHARED: &[&str] = &[
+        "als", "ja", "dels", "pels", "pel", "dient", "ets", "mai", "res", "fer", "fes", "sense", "quant", "quants", "quanta", "quantes", "quan", "quin", "seva", "teva",
+        "meu", "teu", "meus", "havia", "pero", "ni", "q", "nada", "algo", "nunca", "porque", "pagar", "pago", "pagando", "cobra", "dime", "dame", "domingo", "martes", "lunes", "sigo", "tengo",
+    ];
+    let lower = crate::text_safe::lower(message);
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '·')
+        .map(|w| w.split_once('\'').filter(|(short, _)| short.chars().count() == 1).map_or(w, |(_, rest)| rest))
+        .filter(|w| !w.is_empty() && !SHARED.contains(w))
+        .collect();
+    es_or_ca_by_words(&words.join(" "))
+}
+
+/// English with a foreign word or a name in it ("what does mañana mean"): two everyday English words or more.
+pub fn plainly_english(message: &str) -> bool {
+    // Those a Catalan or Spanish message has too ("any" is a year).
+    const BORROWED: &[&str] = &["any", "all", "ok", "email", "emails", "play", "stop", "song", "music"];
+    let lower = crate::text_safe::lower(message);
+    lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| (MARKS[0].1.contains(w) || ENGLISH_EVERYDAY.contains(w)) && !BORROWED.contains(w))
+        .count()
+        >= 2
+}
+
 #[cfg(test)]
 mod catalan_more_tests {
     use super::*;
+    #[test]
+    fn a_word_other_languages_write_too_is_no_sign() {
+        for other in [
+            "Ist Holz leichter als Wasser?", "ja, bitte noch einmal kürzer", "is een tomaat groter dan als je hem kookt", "il ne reste plus d'eau, quant au pain",
+            "non ho mai visto la neve", "porque o mar nunca fica quieto", "does it make sense to go to Fes in May",
+        ] {
+            assert_eq!(es_or_ca_surely(other), None, "{other}");
+        }
+        assert!(plainly_english("what does mañana mean"));
+        assert!(!plainly_english("quin any van fer el email, ho saps?"));
+        assert_eq!(es_or_ca_surely("quines plantes aguanten el sol"), Some(Lang::Ca));
+        assert_eq!(es_or_ca_surely("quiero saber por qué flota un barco"), Some(Lang::Es));
+    }
+
     #[test]
     fn catalan_with_no_accent_marks_is_catalan() {
         assert_eq!(of_in("quant em costaria anar-me'n del pis al març?", None), Lang::Ca);
