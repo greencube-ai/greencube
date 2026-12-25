@@ -17,6 +17,7 @@ pub mod agent_common;
 pub mod google_drive;
 pub mod mail_accounts;
 pub mod agent_core;
+pub mod agent_formats;
 pub mod exonyms;
 pub mod connector_media;
 pub mod connector_booking;

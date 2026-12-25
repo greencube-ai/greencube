@@ -1,8 +1,9 @@
-//! GreenCube's model for other apps: a local server in OpenAI's chat format.
+//! GreenCube's model for other apps: a local server in the formats agents speak.
 //!
 //! Coding agents (OpenCode, Pi, Aider, Crush and the rest) talk to a model over
-//! `POST /v1/chat/completions`. This serves the model GreenCube runs for the
-//! chat, through the same engine path (the conversation kept in memory between
+//! `POST /v1/chat/completions`; some only over `/v1/responses` or `/v1/messages`,
+//! which `agent_formats` translates to and from the first. This serves the model
+//! GreenCube runs for the chat, through the same engine path (the conversation kept in memory between
 //! turns, the helper model writing ahead, the hardware rules), so an agent gets
 //! the same speed the chat does. Each request is rendered with the model's own
 //! template, tools included, and the reply is read back by that template's own
@@ -27,6 +28,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
+use crate::agent_formats::{self, Event, Finish, Format, Reply, Tools};
 use crate::commands::{self, AppState};
 use crate::llm_text::{AddBos, ModelText};
 use crate::inference::{self, ClientGrammar, ClientSampling, ClientTurn, StreamStop};
@@ -269,7 +271,8 @@ fn send_json(stream: &mut TcpStream, status: u16, body: &Value) {
 
 fn send_error(stream: &mut TcpStream, status: u16, message: &str) {
     let kind = if status >= 500 { "server_error" } else { "invalid_request_error" };
-    send_json(stream, status, &json!({ "error": { "message": message, "type": kind, "code": status } }));
+    // The outer "type" is how the Messages format knows an error.
+    send_json(stream, status, &json!({ "type": "error", "error": { "message": message, "type": kind, "code": status } }));
 }
 
 /// A streamed reply: server-sent events in HTTP chunks.
@@ -286,18 +289,24 @@ impl<'a> EventStream<'a> {
     }
 
     /// False once the client has gone: the reply then stops.
-    fn send(&mut self, data: &str) -> bool {
-        if !self.open {
-            return false;
+    fn send(&mut self, events: Vec<Event>) -> bool {
+        if !self.open || events.is_empty() {
+            return self.open;
         }
-        let event = format!("data: {data}\n\n");
+        let mut event = String::new();
+        for Event { name, data } in events {
+            if let Some(name) = name {
+                event.push_str(&format!("event: {name}\n"));
+            }
+            event.push_str(&format!("data: {data}\n\n"));
+        }
         let chunk = format!("{:x}\r\n{event}\r\n", event.len());
         self.open = self.stream.write_all(chunk.as_bytes()).and_then(|_| self.stream.flush()).is_ok();
         self.open
     }
 
     fn end(mut self) {
-        if self.send("[DONE]") {
+        if self.open {
             let _ = self.stream.write_all(b"0\r\n\r\n");
             let _ = self.stream.flush();
         }
@@ -324,8 +333,11 @@ fn answer(host: &dyn ModelHost, mut stream: TcpStream) {
             200,
             &json!({ "object": "list", "data": [{ "id": MODEL_ID, "object": "model", "created": 0, "owned_by": "greencube" }] }),
         ),
-        ("POST", "/v1/chat/completions" | "/chat/completions") => chat(host, &request.body, &mut stream),
-        _ => send_error(&mut stream, 404, "Not found. GreenCube serves /v1/models and /v1/chat/completions."),
+        ("POST", "/v1/messages/count_tokens") => chat(host, Format::Messages, true, &request.body, &mut stream),
+        (method, path) => match Format::at(path).filter(|_| method == "POST") {
+            Some(format) => chat(host, format, false, &request.body, &mut stream),
+            None => send_error(&mut stream, 404, "Not found. GreenCube serves /v1/models, /v1/chat/completions, /v1/responses and /v1/messages."),
+        },
     }
     let _ = stream.shutdown(Shutdown::Both);
 }
@@ -553,28 +565,39 @@ fn deltas(message: &Value, sent: &mut Sent, finished: bool) -> Vec<Value> {
     out
 }
 
-fn chat(host: &dyn ModelHost, body: &[u8], stream: &mut TcpStream) {
+/// `count_only` answers with the length of the request in tokens and writes no reply.
+fn chat(host: &dyn ModelHost, format: Format, count_only: bool, body: &[u8], stream: &mut TcpStream) {
     let request: Value = match serde_json::from_slice(body) {
         Ok(request) => request,
         Err(error) => return send_error(stream, 400, &format!("The request is not valid JSON: {error}")),
     };
-    if !request.get("messages").is_some_and(Value::is_array) {
-        return send_error(stream, 400, "The request needs a messages list.");
-    }
+    let (request, tools) = match agent_formats::into_chat(format, request) {
+        Ok(read) => read,
+        Err(error) => return send_error(stream, 400, &error),
+    };
     let mut for_template = Map::new();
     for key in ["messages", "tools", "tool_choice", "parallel_tool_calls"] {
         if let Some(value) = request.get(key).filter(|v| !v.is_null()) {
             for_template.insert(key.to_string(), value.clone());
         }
     }
-    let lent = host.lend(&mut |served| reply(served, &request, &for_template, stream));
+    let mut tools = Some(tools);
+    let lent = host.lend(&mut |served| reply(served, format, count_only, tools.take().unwrap_or_default(), &request, &for_template, stream));
     if let Err(error) = lent {
         send_error(stream, 503, &error);
     }
 }
 
 /// One reply with the lent model.
-fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, stream: &mut TcpStream) {
+fn reply(
+    served: &Served,
+    format: Format,
+    count_only: bool,
+    tools: Tools,
+    request: &Value,
+    base_template: &Map<String, Value>,
+    stream: &mut TcpStream,
+) {
     let model = served.model;
     let path = served.file.to_string();
     let mut for_template_map = base_template.clone();
@@ -619,8 +642,6 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
     let streaming = request.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let with_usage = request.pointer("/stream_options/include_usage").and_then(Value::as_bool).unwrap_or(false);
     let model_name = request.get("model").and_then(Value::as_str).unwrap_or(MODEL_ID).to_string();
-    let id = format!("chatcmpl-{}", uuid::Uuid::new_v4().simple());
-    let created = now_secs();
     let prompt_tokens = model.str_to_token(&prompt, AddBos::Always).map(|tokens| tokens.len()).unwrap_or(0);
     log::info!(
         "Model server: {} messages, {} tools, {prompt_tokens} prompt tokens, format {}",
@@ -629,14 +650,13 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
         rendered.get("format").and_then(Value::as_str).unwrap_or("?")
     );
 
-    let chunk = |delta: Value, finish: Option<&str>| {
-        json!({ "id": id, "object": "chat.completion.chunk", "created": created, "model": model_name,
-            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
-        .to_string()
-    };
+    if count_only {
+        return send_json(stream, 200, &json!({ "input_tokens": prompt_tokens }));
+    }
+    let mut answer = Reply::new(format, model_name, now_secs(), prompt_tokens, with_usage, tools);
     let mut events = streaming.then(|| EventStream::begin(stream));
     if let Some(events) = events.as_mut() {
-        events.send(&chunk(json!({ "role": "assistant", "content": "" }), None));
+        events.send(answer.open());
     }
 
     if let Some(head) = next_request_parts_at(&prompt, rendered.get("generation_prompt").and_then(Value::as_str).unwrap_or_default()) {
@@ -665,7 +685,7 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
             if let Some(events) = events.as_mut() {
                 if let Ok(message) = session.parse(&text, true).and_then(|m| serde_json::from_str::<Value>(&m).map_err(|e| e.to_string())) {
                     for delta in deltas(&message, &mut sent, false) {
-                        if !events.send(&chunk(delta, None)) {
+                        if !events.send(answer.delta(delta)) {
                             alive.store(false, Ordering::Relaxed);
                             return false;
                         }
@@ -682,7 +702,7 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
             log::warn!("Model server reply failed: {error}");
             match events {
                 Some(mut events) => {
-                    events.send(&json!({ "error": { "message": error.to_string(), "type": "server_error" } }).to_string());
+                    events.send(answer.fail(&error.to_string()));
                     events.end();
                 }
                 None => send_error(stream, 500, &error.to_string()),
@@ -701,27 +721,20 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
         .unwrap_or_else(|| json!({ "role": "assistant", "content": text }));
     let has_calls = message.get("tool_calls").and_then(Value::as_array).is_some_and(|calls| !calls.is_empty());
     let finish = if has_calls {
-        "tool_calls"
+        Finish::Calls
     } else if stop == StreamStop::Cap {
-        "length"
+        Finish::Cut
     } else {
-        "stop"
+        Finish::Said
     };
-    let usage = json!({ "prompt_tokens": prompt_tokens, "completion_tokens": written, "total_tokens": prompt_tokens + written });
-    log::info!("Model server: {written} tokens, finish {finish}");
+    log::info!("Model server: {written} tokens, finish {finish:?}");
 
     match events {
         Some(mut events) => {
             for delta in deltas(&message, &mut sent, true) {
-                events.send(&chunk(delta, None));
+                events.send(answer.delta(delta));
             }
-            events.send(&chunk(json!({}), Some(finish)));
-            if with_usage {
-                events.send(
-                    &json!({ "id": id, "object": "chat.completion.chunk", "created": created, "model": model_name, "choices": [], "usage": usage })
-                        .to_string(),
-                );
-            }
+            events.send(answer.close(finish, written));
             events.end();
         }
         None => {
@@ -749,12 +762,7 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
                     .collect();
                 reply.insert("tool_calls".into(), Value::Array(calls));
             }
-            send_json(
-                stream,
-                200,
-                &json!({ "id": id, "object": "chat.completion", "created": created, "model": model_name,
-                    "choices": [{ "index": 0, "message": Value::Object(reply), "finish_reason": finish }], "usage": usage }),
-            );
+            send_json(stream, 200, &answer.whole(Value::Object(reply), finish, written));
         }
     }
 }
