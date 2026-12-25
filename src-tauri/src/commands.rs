@@ -11388,6 +11388,7 @@ fn slides_for_a_rewrite(message: &str, deck: &str) -> Option<usize> {
     let asked = words
         .iter()
         .enumerate()
+        .filter(|(i, _)| !numbers_an_item(&words, *i))
         .find_map(|(i, w)| count_word(w).filter(|_| !words[i + 1..(i + 3).min(words.len())].iter().any(|n| NOT_SLIDES.contains(n))))
         .filter(|n| (3..=have).contains(n));
     Some(asked.unwrap_or(have).clamp(3, 20))
@@ -11490,6 +11491,36 @@ fn slide_named(message: &str, slides: usize) -> Option<usize> {
     item_named(message, slides, &["slide", "diapo", "transparenc"])
 }
 
+/// Whether the number at `at` is an item's place and not how many: "cambia la 3", "change number 3", "the 3 is too easy".
+/// "Las 3 primeras", "the 8 longest" and "que sean 10" are totals. A set of six was written again as three for "la 3".
+fn numbers_an_item(words: &[&str], at: usize) -> bool {
+    let before = |back: usize| at.checked_sub(back).map(|i| words[i]).unwrap_or_default();
+    let next = words.get(at + 1).copied();
+    // "la 1" is the first; "la una" and "the one" are no numbers here.
+    if words.get(at).is_none_or(|w| count_word(w).is_none_or(|n| n < 2 && *w != "1")) {
+        return false;
+    }
+    match before(1) {
+        "number" | "numero" | "num" | "nº" | "nr" | "nummer" => true,
+        // One of them, by its article. A day has it too: "para el 3", "el 3 de mayo".
+        "la" | "le" => true,
+        "el" => next != Some("de") && !matches!(before(2), "para" | "per" | "desde" | "fins" | "hasta"),
+        // English has one article for one and for several: what follows tells them apart.
+        "the" | "change" | "replace" | "swap" | "redo" | "fix" => next.is_none_or(|w| {
+            matches!(w, "for" | "to" | "with" | "by" | "into" | "about" | "is" | "isnt" | "has" | "and" | "because" | "please" | "pls" | "again" | "instead" | "so" | "it")
+        }),
+        _ => false,
+    }
+}
+
+/// How many, said as a bare number in a short ask: "que sean 10", "the 8 longest" (v153, d17: 4 -> 3 for 8).
+fn bare_total(message: &str) -> Option<usize> {
+    let plain = crate::routing::normalize(message);
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    let places = words.iter().enumerate().any(|(at, _)| numbers_an_item(&words, at));
+    (words.len() <= 8 && !places).then(|| words.iter().find_map(|w| count_word(w))).flatten().filter(|n| *n >= 2)
+}
+
 /// The item of a card a change names: "question 2", "la pregunta 4", "q3",
 /// "card 5", "la tarjeta 2", "the last question". One-based.
 fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
@@ -11512,6 +11543,11 @@ fn item_named(message: &str, len: usize, item_words: &[&str]) -> Option<usize> {
             ("cuarta", 4), ("quarta", 4), ("fifth", 5), ("quinta", 5), ("cinquena", 5), ("sixth", 6), ("sexta", 6), ("sisena", 6), ("seventh", 7),
             ("septima", 7), ("setena", 7), ("eighth", 8), ("octava", 8), ("vuitena", 8),
         ];
+        // By its number: "cambia la 3 por una de Roma". Two of them are not one item.
+        let numbered: Vec<usize> = (0..words.len()).filter(|at| numbers_an_item(&words, *at)).filter_map(|at| count_word(words[at])).collect();
+        if let Some(n) = numbered.first() {
+            return Some(*n).filter(|n| numbered.len() == 1 && *n <= len);
+        }
         if words.len() > 12 || words.iter().any(|w| matches!(*w, "time" | "vez" | "vegada" | "fois" | "place" | "lugar")) {
             return None;
         }
@@ -54093,12 +54129,7 @@ pub fn send_message_streaming(
                         let n = serde_json::from_str::<serde_json::Value>(&card.content).ok()?.get(field)?.as_array()?.len();
                         // "make it 10 qs but harder": the total asked wins (it kept 5, c19, 11-11).
                         let named = item_words_of(&card.kind).and_then(|(_, words)| item_named(&understood, n, words)).is_some();
-                        // "the 8 longest", "que sean 10": a bare total in a short ask (v153, d17: 4 -> 3 for 8).
-                        let bare_total = (crate::routing::normalize(&understood).split_whitespace().count() <= 8)
-                            .then(|| crate::routing::normalize(&understood).split_whitespace().find_map(count_word))
-                            .flatten()
-                            .filter(|t| *t >= 2);
-                        let n = asked_item_count(&understood).map(|n| n as usize).or(bare_total).filter(|n| (1..=40).contains(n) && !named).unwrap_or(n);
+                        let n = asked_item_count(&understood).map(|n| n as usize).or_else(|| bare_total(&understood)).filter(|n| (1..=40).contains(n) && !named).unwrap_or(n);
                         Some((if card.kind == "quiz" { "quiz" } else { "flashcards" }, Some(n)))
                     }
                     _ => None,
@@ -73240,6 +73271,22 @@ mod one_slide_changes {
         assert!(out.contains("HARD b?") && out.contains(r#""question":"a?""#) && out.contains(r#""question":"c?""#));
         assert_eq!(super::item_named("explain q3", 5, &["question"]), Some(3));
         assert_eq!(super::item_named("make it 10 questions", 5, &["question"]), None);
+    }
+
+    #[test]
+    fn a_place_in_the_set_is_not_how_many() {
+        let named = |ask: &str| super::item_named(ask, 6, &["card", "tarjeta"]);
+        for ask in ["cambia la 4 por una de volcanes", "canvia la 4, massa facil", "change number 4 to one about rain", "swap the 4 for something harder", "the 4 is too easy", "rehaz la cuatro", "change 4 to one about ice"] {
+            assert_eq!((named(ask), super::bare_total(ask)), (Some(4), None), "{ask}");
+        }
+        for (ask, total) in [("que sean 5", 5), ("the 5 longest", 5), ("las 4 primeras", 4), ("make it 5", 5), ("solo las 3 mas dificiles", 3), ("cut it to 4", 4)] {
+            assert_eq!((named(ask), super::bare_total(ask)), (None, Some(total)), "{ask}");
+        }
+        assert_eq!(named("cambia la 1 por una de rios"), Some(1));
+        // Two places are neither one item nor a total: the set keeps its size.
+        assert_eq!((named("cambia la 2 y la 5"), super::bare_total("cambia la 2 y la 5")), (None, None));
+        assert_eq!(named("lo necesito para el 3"), None, "a day");
+        assert_eq!(named("change the 9 for another"), None, "there are six");
     }
 }
 
