@@ -53324,7 +53324,7 @@ pub(crate) fn preload_model_on_startup(
                     // launch. Timed with it, the card rules made a slower PC take every
                     // launch for a first one (Qwen3.5 4B: 7.5-12 s + 7.9 s, review 21 Dec).
                     prime_card_rules(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
-                    crate::inference::prepare_step_sizes(&ls.inner.backend, &ls.inner.model, std::time::Duration::from_secs(45));
+                    crate::inference::prepare_step_sizes(&ls.inner.backend, &ls.inner.model, std::time::Duration::from_secs(90));
                 }
             }
             Err(e) => {
