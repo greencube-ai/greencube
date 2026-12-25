@@ -250,6 +250,155 @@ impl DraftDepth {
     }
 }
 
+/// Two-state adaptive controller (`OFF` vs `FULL_BLOCK`) for parallel block-diffusion
+/// drafters (`DFlash`, `DFlash2`, `DSpark`, `LiliCorr`).
+///
+/// Unlike sequential MTP heads, block-diffusion drafters generate their entire block
+/// in one parallel pass, so shallow depths (1 or 2) cost full-block latency without
+/// full-block reward. At the same time, always-on full-block drafting can slow plain
+/// prose on MoE or tiny models by 8% to 21% when average acceptance is ~2.1 tokens.
+/// `BlockDraftGate` measures real net tokens/sec for `OFF` vs `FULL_BLOCK`, rests on
+/// low-acceptance prose, and probes every 24 resting tokens so a mid-answer shift into
+/// code, JSON, or tables snaps back to full-block speed immediately.
+#[derive(Debug, Clone)]
+pub struct BlockDraftGate {
+    deepest: usize,
+    off_step_s: f32,
+    off_samples: u32,
+    on_step_s: f32,
+    on_samples: u32,
+    mean_tokens: f32,
+    on_steps_in_answer: u32,
+    resting_steps: u32,
+    resting: bool,
+}
+
+impl BlockDraftGate {
+    const BASELINE_SAMPLES: u32 = 2;
+    const WARMUP_ON_STEPS: u32 = 4;
+    const PROBE_EVERY: u32 = 24;
+    /// Keep drafting enabled as long as net speed is within 2% of baseline (avoids
+    /// oscillating on Qwen 3.5 4B chat where DFlash is ~0.98x-1.08x).
+    const KEEP_ON_RATIO: f32 = 0.98;
+    const INITIAL_MEAN_TOKENS: f32 = 4.0;
+
+    pub fn new(deepest: usize) -> Self {
+        Self {
+            deepest,
+            off_step_s: 0.0,
+            off_samples: 0,
+            on_step_s: 0.0,
+            on_samples: 0,
+            mean_tokens: Self::INITIAL_MEAN_TOKENS,
+            on_steps_in_answer: 0,
+            resting_steps: 0,
+            resting: false,
+        }
+    }
+
+    pub const fn deepest(&self) -> usize {
+        self.deepest
+    }
+
+    pub const fn is_resting(&self) -> bool {
+        self.resting
+    }
+
+    /// Reset text-specific acceptance for a new answer while keeping learned PC step timings.
+    pub fn begin_answer(&mut self) {
+        self.mean_tokens = Self::INITIAL_MEAN_TOKENS;
+        self.on_steps_in_answer = 0;
+        self.resting_steps = 0;
+        self.resting = false;
+    }
+
+    /// Returns `0` (rest / baseline) or `self.deepest` (full parallel block).
+    pub fn next(&mut self) -> usize {
+        if self.deepest == 0 {
+            return 0;
+        }
+        // Learn this machine's exact 0-draft baseline step time once per loaded model.
+        if self.off_samples < Self::BASELINE_SAMPLES {
+            return 0;
+        }
+        if !self.resting {
+            return self.deepest;
+        }
+        self.resting_steps += 1;
+        if self.resting_steps >= Self::PROBE_EVERY {
+            self.resting_steps = 0;
+            return self.deepest;
+        }
+        0
+    }
+
+    /// Record a finished step (`guessed == 0` for baseline, `guessed > 0` for full block).
+    pub fn learn(&mut self, guessed: usize, right: usize, seconds: Option<f32>) {
+        if guessed == 0 {
+            if let Some(took) = seconds {
+                let took = took.max(1e-6);
+                self.off_step_s = match self.off_samples {
+                    0 => took,
+                    1 => self.off_step_s.min(took),
+                    _ => self.off_step_s + 0.2 * (took.min(2.0 * self.off_step_s) - self.off_step_s),
+                };
+                self.off_samples = self.off_samples.saturating_add(1);
+            }
+            return;
+        }
+
+        let produced = (1 + right) as f32;
+        if let Some(took) = seconds {
+            let took = took.max(1e-6);
+            self.on_step_s = match self.on_samples {
+                0 => took,
+                1 => self.on_step_s.min(took),
+                _ => self.on_step_s + 0.2 * (took.min(2.0 * self.on_step_s) - self.on_step_s),
+            };
+            self.on_samples = self.on_samples.saturating_add(1);
+        }
+
+        if self.resting {
+            // A probe step landed while resting: if net speed beats baseline, snap right back ON.
+            if self.on_samples > 0
+                && self.off_samples >= Self::BASELINE_SAMPLES
+                && (produced / self.on_step_s) >= Self::KEEP_ON_RATIO * (1.0 / self.off_step_s)
+            {
+                self.resting = false;
+                self.mean_tokens = produced.max(Self::INITIAL_MEAN_TOKENS);
+                self.on_steps_in_answer = 1;
+                self.resting_steps = 0;
+            }
+            return;
+        }
+
+        self.on_steps_in_answer = self.on_steps_in_answer.saturating_add(1);
+        let alpha = (1.0 / (self.on_steps_in_answer as f32 + 2.0)).max(0.2);
+        self.mean_tokens += alpha * (produced - self.mean_tokens);
+
+        if self.on_steps_in_answer >= Self::WARMUP_ON_STEPS
+            && self.on_samples >= 2
+            && self.off_samples >= Self::BASELINE_SAMPLES
+        {
+            let speed_on = self.mean_tokens / self.on_step_s;
+            let speed_off = 1.0 / self.off_step_s;
+            if speed_on < Self::KEEP_ON_RATIO * speed_off {
+                self.resting = true;
+                self.resting_steps = 0;
+            }
+        }
+    }
+
+    pub fn summary(&self) -> (u32, u32, f32, bool) {
+        (
+            (self.off_step_s * 1000.0).round() as u32,
+            (self.on_step_s * 1000.0).round() as u32,
+            self.mean_tokens,
+            self.resting,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +571,69 @@ mod tests {
         assert_eq!(copied.next_copied(), 6);
         for _ in 0..30 { copied.learn(6, 0, Some(0.100)); }
         assert!(copied.next_copied() <= 2);
+    }
+
+    #[test]
+    fn block_gate_stays_on_for_code_and_json() {
+        // Measured Qwen 3.5 4B on T4: ~18 ms baseline, ~45 ms full DFlash block, ~10 tokens/step on code.
+        let mut gate = BlockDraftGate::new(15);
+        let mut on_count = 0;
+        for _ in 0..40 {
+            let g = gate.next();
+            if g > 0 {
+                on_count += 1;
+                gate.learn(g, 9, Some(0.045));
+            } else {
+                gate.learn(0, 0, Some(0.018));
+            }
+        }
+        assert!(!gate.is_resting());
+        assert_eq!(on_count, 38); // 2 baseline samples + 38 full-block steps
+    }
+
+    #[test]
+    fn block_gate_rests_on_slow_moe_plain_chat_and_snaps_back_on_for_code() {
+        // Measured Gemma 4 26B-A4B MoE on L4: ~17.4 ms baseline, ~47 ms full block, ~2.1 tokens/step on chat
+        // -> net speed 44.7 tok/s < 57.5 tok/s baseline -> must rest during prose!
+        let mut gate = BlockDraftGate::new(15);
+        for _ in 0..20 {
+            let g = gate.next();
+            if g > 0 {
+                gate.learn(g, 1, Some(0.047)); // 2 tokens/step (below breakeven 2.7)
+            } else {
+                gate.learn(0, 0, Some(0.0174));
+            }
+        }
+        assert!(gate.is_resting(), "should rest when MoE plain chat slows down");
+
+        // Now the answer transitions into a code block (9 accepted = 10 tokens/step).
+        // Within 24 resting tokens a probe fires and snaps DFlash right back ON.
+        for _ in 0..30 {
+            let g = gate.next();
+            if g > 0 {
+                gate.learn(g, 9, Some(0.047));
+            } else {
+                gate.learn(0, 0, Some(0.0174));
+            }
+        }
+        assert!(!gate.is_resting(), "probe must snap DFlash back ON when code starts");
+    }
+
+    #[test]
+    fn block_gate_new_answer_wakes_up_while_keeping_pc_timings() {
+        let mut gate = BlockDraftGate::new(15);
+        for _ in 0..12 {
+            let g = gate.next();
+            if g > 0 {
+                gate.learn(g, 0, Some(0.050));
+            } else {
+                gate.learn(0, 0, Some(0.018));
+            }
+        }
+        assert!(gate.is_resting());
+        gate.begin_answer();
+        assert!(!gate.is_resting());
+        // Does not need to re-measure baseline steps on the next answer.
+        assert_eq!(gate.next(), 15);
     }
 }

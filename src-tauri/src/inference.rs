@@ -4,7 +4,7 @@ use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context, Result};
 
-use crate::draft_depth::DraftDepth;
+use crate::draft_depth::{BlockDraftGate, DraftDepth};
 use crate::routing::Route;
 use llama_cpp_2::{
     context::{
@@ -408,12 +408,17 @@ pub(crate) fn clear_mtp_draft_model() {
     if let Ok(mut learned) = DRAFT_DEPTH.lock() {
         *learned = None;
     }
+    if let Ok(mut gate) = BLOCK_DRAFT_GATE.lock() {
+        *gate = None;
+    }
 }
 
 /// What the loaded engine and its helper have taught `DraftDepth` so far, kept
 /// from one answer to the next: for the helper's guesses, and for the words copied
 /// from the text so far.
 static DRAFT_DEPTH: Mutex<Option<(DraftDepth, DraftDepth)>> = Mutex::new(None);
+/// Learned `OFF` vs `FULL_BLOCK` timings for parallel block drafters (DFlash/DFlash2).
+static BLOCK_DRAFT_GATE: Mutex<Option<BlockDraftGate>> = Mutex::new(None);
 
 /// Where to place the companion MTP speculative drafter relative to the target model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4740,17 +4745,27 @@ where
         let mut accepted_total = 0usize;
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
-        // Block-diffusion drafters (DFlash/DFlash2/DSpark/LiliCorr) compute their full
-        // block in one parallel pass; stepping 1->2->0 in DraftDepth would pay full-block
-        // latency for 1 token and falsely turn drafting off.
-        let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some()
-            || mtp.kind().is_block_drafter();
+        // Parallel block drafters (DFlash/DFlash2/DSpark/LiliCorr) use `BlockDraftGate`
+        // (OFF vs FULL_BLOCK) instead of DraftDepth's sequential 1->2->3 ladder, unless
+        // `GREENCUBE_MTP_N_MAX` forces a fixed depth.
+        let is_block_drafter = mtp.kind().is_block_drafter();
+        let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
         let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
         let (mut depth, mut copied) = learned
             .filter(|(depth, _)| depth.deepest() == deepest)
             .unwrap_or_else(|| (DraftDepth::new(deepest), DraftDepth::copied(PROMPT_LOOKUP_DRAFT)));
         depth.begin_answer();
         copied.begin_answer();
+        let mut block_gate = is_block_drafter.then(|| {
+            let mut g = BLOCK_DRAFT_GATE
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take())
+                .filter(|g| g.deepest() == deepest)
+                .unwrap_or_else(|| BlockDraftGate::new(deepest));
+            g.begin_answer();
+            g
+        });
         // The first step of an answer can include one-off work of the graphics driver.
         let mut first_step = true;
 
@@ -4791,7 +4806,10 @@ where
             } else {
                 Vec::new()
             };
-            let using_pld = !pld_draft.is_empty() && (fixed_depth || copied.preferred_to(&depth));
+            let block_active = block_gate.as_ref().is_some_and(|g| !g.is_resting());
+            let using_pld = !pld_draft.is_empty()
+                && !block_active
+                && (fixed_depth || copied.preferred_to(&depth));
             if using_pld && !fixed_depth {
                 pld_draft.truncate(copied.next_copied());
             }
@@ -4799,12 +4817,22 @@ where
             let raw_draft = if using_pld {
                 pld_draft
             } else if rem_after > 0 {
-                let guesses = if fixed_depth { deepest } else { depth.next() };
-                if guesses == 0 && depth.wants_silent_guess() {
+                let guesses = if fixed_depth {
+                    deepest
+                } else if let Some(gate) = block_gate.as_mut() {
+                    gate.next()
+                } else {
+                    depth.next()
+                };
+                if guesses == 0 && !is_block_drafter && depth.wants_silent_guess() {
                     let guess = mtp.draft(n_cur, next_token, &read_tokens, 1).unwrap_or_default();
                     silent_guess = guess.first().copied();
                 }
-                mtp.draft(n_cur, next_token, &read_tokens, guesses.min(rem_after)).unwrap_or_default()
+                if guesses == 0 {
+                    Vec::new()
+                } else {
+                    mtp.draft(n_cur, next_token, &read_tokens, guesses.min(rem_after)).unwrap_or_default()
+                }
             } else {
                 Vec::new()
             };
@@ -4917,6 +4945,11 @@ where
             }
             if using_pld {
                 copied.learn(draft.len(), n_accepted as usize, seconds);
+            } else if let Some(gate) = block_gate.as_mut() {
+                gate.learn(draft.len(), n_accepted as usize, seconds);
+                if draft.is_empty() {
+                    copied.learn(0, 0, seconds);
+                }
             } else {
                 depth.learn(draft.len(), n_accepted as usize, seconds);
                 if draft.is_empty() {
@@ -4928,6 +4961,16 @@ where
         let (best_depth, step_ms, copy_ms) = (depth.best(), depth.milliseconds(), copied.milliseconds());
         if let Ok(mut learned) = DRAFT_DEPTH.lock() {
             *learned = Some((depth, copied));
+        }
+        if let Some(gate) = block_gate {
+            let (off_ms, on_ms, mean_toks, rested) = gate.summary();
+            log::info!(
+                "Block drafter gate ({}): off={off_ms}ms, on={on_ms}ms, mean_toks={mean_toks:.2}, rested={rested}",
+                mtp.kind().label()
+            );
+            if let Ok(mut slot) = BLOCK_DRAFT_GATE.lock() {
+                *slot = Some(gate);
+            }
         }
 
         if drafted_total > 0 {

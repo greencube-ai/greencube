@@ -59601,16 +59601,18 @@ pub fn download_model(model_id: String, app: AppHandle) -> Result<(), String> {
             )
         });
 
-    // For Gemma 4 models, also auto-download the compact MTP speculative turbo helper
-    // (R2 CDN first, silent public ungated HF fallback — zero user account needed).
-    let mtp_info: Option<(String, String, std::path::PathBuf, u64)> =
-        models::mtp_companion_asset(model.id).map(|(filename, hf_url, bytes)| {
-            let cdn_url = format!("{}/{}", models::MODEL_CDN_BASE_URL, filename);
+    // Auto-download the model's speculative turbo companion (Gemma 4 MTP on any PC,
+    // Qwen 3.5 4B DFlash only when a discrete GPU with >= 4 GB VRAM is present;
+    // R2 CDN first, silent public ungated HF fallback — zero user account needed).
+    let has_discrete_gpu = crate::hardware::detect_gpu_vram_gb() >= 4;
+    let mtp_info: Option<(String, String, std::path::PathBuf, u64, Option<&'static str>)> =
+        models::speculative_companion_asset(model.id, has_discrete_gpu).map(|asset| {
+            let cdn_url = format!("{}/{}", models::MODEL_CDN_BASE_URL, asset.filename);
             let dest = dest_path
                 .parent()
-                .map(|p| p.join(filename))
-                .unwrap_or_else(|| models::models_dir().join(filename));
-            (cdn_url, hf_url.to_string(), dest, bytes)
+                .map(|p| p.join(asset.filename))
+                .unwrap_or_else(|| models::models_dir().join(asset.filename));
+            (cdn_url, asset.hf_url.to_string(), dest, asset.size_bytes, asset.sha256)
         });
 
     std::thread::spawn(move || {
@@ -59620,8 +59622,8 @@ pub fn download_model(model_id: String, app: AppHandle) -> Result<(), String> {
         let mmproj_ref = mmproj_info
             .as_ref()
             .map(|(url, dest, size)| (url.as_str(), dest.as_path(), *size));
-        let mtp_ref = mtp_info.as_ref().map(|(cdn, hf, dest, size)| {
-            (cdn.as_str(), hf.as_str(), dest.as_path(), *size)
+        let mtp_ref = mtp_info.as_ref().map(|(cdn, hf, dest, size, sha)| {
+            (cdn.as_str(), hf.as_str(), dest.as_path(), *size, *sha)
         });
 
         if let Err(e) = run_download(
@@ -59972,8 +59974,30 @@ fn download_single_file_with_fallback(
     }
 }
 
+/// Stream-verify a downloaded file against a lowercase hex SHA-256 digest.
+fn verify_file_sha256(path: &std::path::Path, expected_hex: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    let digest = hasher.finalize();
+    let actual: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    actual.eq_ignore_ascii_case(expected_hex)
+}
+
 /// Orchestrate downloading the main model file, any split shards, its optional mmproj
-/// vision companion, and its optional MTP turbo helper.
+/// vision companion, and its optional speculative turbo helper (MTP or DFlash).
 /// Emits download-complete only after all required files are present.
 #[allow(clippy::too_many_arguments)]
 fn run_download(
@@ -59985,7 +60009,7 @@ fn run_download(
     size_hint: u64,
     extra_parts: &[(String, String, std::path::PathBuf, u64)],
     mmproj: Option<(&str, &std::path::Path, u64)>,
-    mtp: Option<(&str, &str, &std::path::Path, u64)>,
+    mtp: Option<(&str, &str, &std::path::Path, u64, Option<&str>)>,
 ) -> anyhow::Result<()> {
     download_single_file_with_fallback(app, model_id, url, fallback_url, dest, size_hint)?;
 
@@ -60021,11 +60045,11 @@ fn run_download(
         }
     }
 
-    // Auto-fetch the compact Gemma 4 MTP speculative turbo helper (non-fatal if unavailable).
-    if let Some((mtp_cdn, mtp_hf, mtp_dest, mtp_size)) = mtp {
+    // Auto-fetch the speculative turbo helper (Gemma 4 MTP or discrete-GPU DFlash; non-fatal if unavailable).
+    if let Some((mtp_cdn, mtp_hf, mtp_dest, mtp_size, mtp_sha256)) = mtp {
         let already_has_mtp = crate::inference::mtp_companion_path(&dest.to_string_lossy()).is_some();
         if !already_has_mtp {
-            if let Err(e) = download_single_file_with_fallback(
+            match download_single_file_with_fallback(
                 app,
                 model_id,
                 mtp_cdn,
@@ -60033,12 +60057,25 @@ fn run_download(
                 mtp_dest,
                 mtp_size,
             ) {
-                log::warn!(
-                    "Could not download optional MTP turbo helper for '{model_id}' ({e}); \
-                     the model is installed and will run normally."
-                );
-                if mtp_dest.exists() {
-                    let _ = std::fs::remove_file(mtp_dest);
+                Ok(()) => {
+                    if let Some(expected) = mtp_sha256 {
+                        if !verify_file_sha256(mtp_dest, expected) {
+                            log::warn!(
+                                "Speculative turbo helper checksum mismatch for '{model_id}'; \
+                                 removing corrupted helper so the base model runs cleanly."
+                            );
+                            let _ = std::fs::remove_file(mtp_dest);
+                        }
+                    }
+                }
+                Err(e) => {
+                    log::warn!(
+                        "Could not download optional speculative turbo helper for '{model_id}' ({e}); \
+                         the model is installed and will run normally."
+                    );
+                    if mtp_dest.exists() {
+                        let _ = std::fs::remove_file(mtp_dest);
+                    }
                 }
             }
         }
@@ -60272,10 +60309,11 @@ pub fn replace_model(
             )
         });
 
-    let mtp_info: Option<(String, String, std::path::PathBuf, u64)> =
-        models::mtp_companion_asset(new_model.id).map(|(filename, hf_url, bytes)| {
-            let cdn_url = format!("{}/{}", models::MODEL_CDN_BASE_URL, filename);
-            (cdn_url, hf_url.to_string(), own_dir.join(filename), bytes)
+    let has_discrete_gpu = crate::hardware::detect_gpu_vram_gb() >= 4;
+    let mtp_info: Option<(String, String, std::path::PathBuf, u64, Option<&'static str>)> =
+        models::speculative_companion_asset(new_model.id, has_discrete_gpu).map(|asset| {
+            let cdn_url = format!("{}/{}", models::MODEL_CDN_BASE_URL, asset.filename);
+            (cdn_url, asset.hf_url.to_string(), own_dir.join(asset.filename), asset.size_bytes, asset.sha256)
         });
 
     let loaded_arc = state.loaded.clone();
@@ -60291,8 +60329,8 @@ pub fn replace_model(
         let mmproj_ref = mmproj_info
             .as_ref()
             .map(|(url, dest, size)| (url.as_str(), dest.as_path(), *size));
-        let mtp_ref = mtp_info.as_ref().map(|(cdn, hf, dest, size)| {
-            (cdn.as_str(), hf.as_str(), dest.as_path(), *size)
+        let mtp_ref = mtp_info.as_ref().map(|(cdn, hf, dest, size, sha)| {
+            (cdn.as_str(), hf.as_str(), dest.as_path(), *size, *sha)
         });
 
         match run_download(
