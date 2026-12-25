@@ -384,6 +384,12 @@ fn words(query: &str) -> Vec<Word> {
             last = ' ';
             continue;
         }
+        if ch == '.' && chars.peek() == Some(&'.') {
+            // Pause dots ("...400", "..80") are punctuation, never a leading decimal point.
+            while chars.next_if_eq(&'.').is_some() {}
+            last = ' ';
+            continue;
+        }
         if matches!(ch, '.' | ',') && !last.is_ascii_alphanumeric() && chars.peek().is_some_and(char::is_ascii_digit) {
             // Leading decimal like ".75" or "$.25" means "0.75", never "75".
             raw.push("0.".to_string());
@@ -739,6 +745,9 @@ mod tests {
         assert_eq!(pair(".75 euros in dollars"), is("EUR", "USD", 0.75));
         assert_eq!(pair("$.25 to eur"), is("USD", "EUR", 0.25));
         assert_eq!(pair(",5 pounds to eur"), is("GBP", "EUR", 0.5));
+        assert_eq!(pair("...400 yen in euros"), is("JPY", "EUR", 400.0));
+        assert_eq!(pair("uh..80 dollars in euros"), is("USD", "EUR", 80.0));
+        assert_eq!(pair("well...50 pounds to eur"), is("GBP", "EUR", 50.0));
         assert_eq!(pair("40 euros into dollars"), is("EUR", "USD", 40.0));
         assert!(bare("40 euros into dollars"));
         assert!(bare(".75 euros in dollars"));
