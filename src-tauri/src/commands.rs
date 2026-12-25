@@ -11707,10 +11707,59 @@ fn item_words_of(kind: &str) -> Option<(&'static str, &'static [&'static str])> 
     }
 }
 
+fn asks_to_remove_an_item(message: &str) -> bool {
+    let plain = format!(" {} ", crate::routing::normalize(message));
+    [" remove ", " delete ", " quita ", " quitala ", " borra ", " elimina ", " treu ", " tira ", " supprime ", " enleve ", " drop ", " get rid "].iter().any(|w| plain.contains(w))
+}
+
+/// One named card or question to change ("cambia la 3 por una sobre el mármol"): the engine writes that one, after the
+/// others as they stand, and the app puts it in its place. Asked for the whole set again, Gemma E2B left the old third
+/// out and went on with the fourth: that one stood there twice, the copy was dropped, and six cards were five.
+struct OneItem {
+    at: usize,
+    /// The set without it.
+    others: String,
+    /// The reply so far: the others, open for one more.
+    start: String,
+    /// Said under their message.
+    note: String,
+}
+
+impl OneItem {
+    fn named(kind: &str, set: &str, message: &str) -> Option<Self> {
+        if asks_to_remove_an_item(message) {
+            return None;
+        }
+        let (field, item_words) = item_words_of(kind)?;
+        let mut card: serde_json::Value = serde_json::from_str(set).ok()?;
+        let items = card.get_mut(field)?.as_array_mut()?;
+        let at = item_named(message, items.len(), item_words)? - 1;
+        let old = items.remove(at);
+        let others = serde_json::to_string(&card).ok()?;
+        let what = if kind == "quiz" { "question" } else { "card" };
+        let note = format!("(Write only the new {what} {}, with this change. It takes the place of: {old})", at + 1);
+        Some(Self { at, start: set_so_far(kind, &others)?, others, note })
+    }
+
+    /// The set with the item the engine wrote; None when it wrote the old one again, or one of the others.
+    fn put_in(&self, kind: &str, set: &str, reply: &str) -> Option<String> {
+        let new = added_items_written(kind, &self.others, reply)?.into_iter().next()?;
+        let mut card: serde_json::Value = serde_json::from_str(set).ok()?;
+        let old = card.get_mut(artifact_item_field(kind)?)?.as_array_mut()?.get_mut(self.at)?;
+        if *old == new {
+            return None;
+        }
+        *old = new;
+        serde_json::to_string(&card).ok()
+    }
+}
+
 /// The card after a change to one named item ("la pregunta 2 es demasiado fácil,
 /// cámbiala", "replace card 3"): the old card with only that item taken from the
 /// rewrite, or removed. A whole quiz rewritten for one easy question came back with
 /// 5 of 6 answer keys wrong (c17, 11-11).
+///
+/// A set short enough gets its new item alone (see `OneItem`); this is for the longer ones and for decks.
 fn one_item_changed(kind: &str, old_card: &str, reply: &str, message: &str) -> Option<String> {
     let (field, item_words) = item_words_of(kind)?;
     let mut old: serde_json::Value = serde_json::from_str(old_card).ok()?;
@@ -11720,12 +11769,8 @@ fn one_item_changed(kind: &str, old_card: &str, reply: &str, message: &str) -> O
     let body_start = open + "<greencube_artifact>".len();
     let close = reply[body_start..].find("</greencube_artifact>").map(|c| body_start + c)?;
     let new: serde_json::Value = serde_json::from_str(&reply[body_start..close]).ok()?;
-    let plain = format!(" {} ", crate::routing::normalize(message));
-    let removes = [" remove ", " delete ", " quita ", " quitala ", " borra ", " elimina ", " treu ", " tira ", " supprime ", " enleve ", " drop ", " get rid "]
-        .iter()
-        .any(|w| plain.contains(w));
     let items = old.get_mut(field)?.as_array_mut()?;
-    if removes {
+    if asks_to_remove_an_item(message) {
         if have < 2 {
             return None;
         }
@@ -54147,10 +54192,11 @@ pub fn send_message_streaming(
             if let Some((kind, n)) = &card_rewrite {
                 log::info!("[card] the {kind} written again with the change ({n:?} items)");
             }
+            let one_item = card_rewrite.and_then(|(kind, _)| OneItem::named(kind, &ArtifactInProgress::peek()?.content, &understood));
             let rewritten_in_chat = matches!(card_rewrite, Some(("document", _))) && writing_on_screen().is_some();
             // The reply is a card from its first word.
             let opens_a_card = deck_build || doc_build || card_build.is_some() || more_slides.is_some() || (card_rewrite.is_some() && !rewritten_in_chat);
-            let artifact_start = continued_set.as_deref().unwrap_or(crate::inference::ARTIFACT_GRAMMAR_TRIGGER);
+            let artifact_start = one_item.as_ref().map(|item| item.start.as_str()).or(continued_set.as_deref()).unwrap_or(crate::inference::ARTIFACT_GRAMMAR_TRIGGER);
             if opens_a_card {
                 watch_for_refusal.set(false);
                 full_response.push_str(artifact_start);
@@ -54368,7 +54414,11 @@ pub fn send_message_streaming(
                 crate::inference::ForcedGrammar::set(if let Some((n, _)) = &more_slides {
                     crate::inference::forced_more_items_grammar("slides", Some(*n))
                 } else if let Some((kind, n)) = &card_rewrite {
-                    crate::inference::forced_artifact_grammar(kind, *n)
+                    if one_item.is_some() {
+                        crate::inference::forced_more_items_grammar(kind, Some(1))
+                    } else {
+                        crate::inference::forced_artifact_grammar(kind, *n)
+                    }
                 } else if deck_build {
                     let count = asked_slide_count(&understood);
                     let grammar = crate::inference::forced_artifact_grammar("slides", count);
@@ -54410,18 +54460,22 @@ pub fn send_message_streaming(
                 .then(|| writing_to_translate(typed_part(&understood)))
                 .flatten()
                 .and_then(|ask| render_instruction_no_think(&ls.inner.model, &ls.path, &ask).ok());
-            let generation_prompt = if opens_a_card {
+            let with_note = |note: &str| {
+                let message = prompt.trim();
+                match full_prompt.rfind(message).filter(|_| !message.is_empty()).map(|at| at + message.len()) {
+                    Some(at) => format!("{}\n\n{note}{}", &full_prompt[..at], &full_prompt[at..]),
+                    None => full_prompt.clone(),
+                }
+            };
+            let generation_prompt = if let Some(item) = &one_item {
+                format!("{}{artifact_start}", with_note(&item.note))
+            } else if opens_a_card {
                 format!("{full_prompt}{artifact_start}")
             } else if let Some(alone) = translation {
                 log::info!("[card] the text translated on its own");
                 alone
             } else {
-                let message = prompt.trim();
-                let under_it = full_prompt.rfind(message).filter(|_| !message.is_empty()).map(|at| at + message.len());
-                match only_this.zip(under_it) {
-                    Some((note, at)) => format!("{}\n\n({note}){}", &full_prompt[..at], &full_prompt[at..]),
-                    None => full_prompt.clone(),
-                }
+                only_this.map_or_else(|| full_prompt.clone(), |note| with_note(&format!("({note})")))
             };
             let mut primary_result = if look_change.is_some() || flipped.is_some() { Ok(crate::inference::StreamStop::Eos) } else { run_generation(&generation_prompt) };
             drop(_deck_grammar);
@@ -55059,10 +55113,36 @@ pub fn send_message_streaming(
                             full_response = fitted;
                         }
                     }
+                    // One card or question named: the new one in its place, the rest word for word. Written again once when it
+                    // is one the set has; the same again, and the set stays, and the reply says so.
+                    if let (Some(item), Some((kind, _)), Some(before)) = (&one_item, card_rewrite, ArtifactInProgress::peek()) {
+                        let changed = item.put_in(kind, &before.content, &full_response).or_else(|| {
+                            if !generation_is_current() || stop_flag.load(Ordering::Relaxed) {
+                                return None;
+                            }
+                            log::info!("[card] the new item is one the set has: asked once more");
+                            let again = format!("{}{}", with_note(&format!("{} {DIFFERENT_ITEMS_NOTE}", item.note)), item.start);
+                            let grammar = crate::inference::forced_more_items_grammar(kind, Some(1));
+                            let written = crate::inference::generate_form(&ls.inner.backend, &ls.inner.model, &again, ls.context_size, &grammar, 500).ok()?;
+                            item.put_in(kind, &before.content, &format!("{}{written}", item.start))
+                        });
+                        full_response.truncate(prefix_len.min(full_response.len()));
+                        match changed {
+                            Some(set) => {
+                                log::info!("[card] only the {kind} item named was written");
+                                full_response.push_str(&format!("<greencube_artifact>{set}</greencube_artifact>"));
+                            }
+                            None => {
+                                log::warn!("[card] the item named could not be changed; the set stays, and the reply says so");
+                                full_response.push_str(crate::app_lang::kept_broken_rewrite_note(lang_here));
+                            }
+                        }
+                    }
                     // One slide named ("Brew Haven on slide 1", "quita la diapositiva 3"):
                     // only that slide changes; the rest stay as they were, word for word.
                     // Whole-deck rewrites drifted to a narrower topic and lost slides (11-11).
                     if let Some(spliced) = card_rewrite
+                        .filter(|_| one_item.is_none())
                         .and_then(|(kind, _)| Some((kind, ArtifactInProgress::peek()?)))
                         .and_then(|(kind, before)| one_item_changed(kind, &before.content, &full_response, &understood))
                     {
@@ -73332,6 +73412,26 @@ mod one_slide_changes {
         assert!(out.contains("HARD b?") && out.contains(r#""question":"a?""#) && out.contains(r#""question":"c?""#));
         assert_eq!(super::item_named("explain q3", 5, &["question"]), Some(3));
         assert_eq!(super::item_named("make it 10 questions", 5, &["question"]), None);
+    }
+
+    #[test]
+    fn a_named_card_is_written_alone_and_put_in_its_place() {
+        let set = r#"{"type":"flashcards","title":"Rivers","cards":[{"front":"Ebro","back":"Spain, to the sea at Deltebre"},{"front":"Seine","back":"France, through Paris"},{"front":"Tiber","back":"Italy, through Rome"}]}"#;
+        let item = super::OneItem::named("flashcards", set, "cambia la 2 por una sobre el Danubio").expect("one card");
+        assert_eq!(item.at, 1);
+        assert!(item.start.contains("Ebro") && item.start.contains("Tiber") && !item.start.contains("Seine") && item.start.ends_with(','), "{}", item.start);
+        assert!(item.note.contains("card 2") && item.note.contains("Seine"), "{}", item.note);
+        let reply = |card: &str| format!("{}{card}]}}</greencube_artifact>", item.start);
+        let changed = item.put_in("flashcards", set, &reply(r#"{"front":"Danube","back":"Ten countries, to the Black Sea"}"#)).expect("changed");
+        let cards: serde_json::Value = serde_json::from_str(&changed).unwrap();
+        let fronts: Vec<&str> = cards["cards"].as_array().unwrap().iter().map(|card| card["front"].as_str().unwrap()).collect();
+        assert_eq!(fronts, ["Ebro", "Danube", "Tiber"]);
+        // One of the others again, or the old one: no change, and never a card fewer.
+        assert_eq!(item.put_in("flashcards", set, &reply(r#"{"front":"Tiber","back":"Italy, through Rome"}"#)), None);
+        assert_eq!(item.put_in("flashcards", set, &reply(r#"{"front":"Seine","back":"France, through Paris"}"#)), None);
+        assert!(super::OneItem::named("flashcards", set, "make them harder").is_none(), "the whole set");
+        assert!(super::OneItem::named("flashcards", set, "quita la 2").is_none(), "done by code");
+        assert!(super::OneItem::named("slides", OLD, "make slide 2 shorter").is_none(), "decks are written whole");
     }
 
     #[test]
