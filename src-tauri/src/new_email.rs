@@ -4,7 +4,7 @@
 //! message, or the person's own connected one. Nothing is sent until they press Send.
 
 use crate::mail_agent;
-use crate::new_email_weights::{ABOUT_BIAS, ABOUT_WEIGHTS, BIAS, WEIGHTS};
+use crate::new_email_weights::{ABOUT_BIAS, ABOUT_WEIGHTS, SELF_BIAS, SELF_WEIGHTS, SEND_BIAS, SEND_WEIGHTS};
 
 #[derive(Debug, PartialEq)]
 pub enum To {
@@ -16,9 +16,6 @@ pub enum To {
 /// The name the engine gets its order to write a new email under. The app's own words, never a file of theirs.
 pub const ORDER: &str = "Email to write.txt";
 
-/// How sure the meaning must be. A wrong yes shows a card that sends nothing; a wrong no says "I cannot send emails".
-const FLOOR: f32 = 0.5;
-
 /// Who a new email is asked for, or None when the message asks for no such thing.
 pub fn asked(message: &str) -> Option<To> {
     if mail_agent::is_no_new_email(message) {
@@ -29,11 +26,12 @@ pub fn asked(message: &str) -> Option<To> {
         // A computer without room for the meaning model: the opening words decide.
         return (!to.is_empty() && mail_agent::opens_with_sending(message)).then_some(To::Addresses(to));
     };
-    let [_, to_address, to_themselves] = chances(&vector);
+    // An address is there or it is not: only what is asked is heard by meaning. A wrong yes shows a card that sends
+    // nothing; a wrong no says "I cannot send emails".
     if to.is_empty() {
-        (to_themselves >= FLOOR).then_some(To::Themselves)
+        says_yes(SELF_BIAS, &SELF_WEIGHTS, &vector).then_some(To::Themselves)
     } else {
-        (to_address >= FLOOR).then_some(To::Addresses(to))
+        says_yes(SEND_BIAS, &SEND_WEIGHTS, &vector).then_some(To::Addresses(to))
     }
 }
 
@@ -45,8 +43,7 @@ pub fn is_about_email(message: &str) -> bool {
         return false;
     }
     match crate::embed_router::for_classifier(&with_one_address(message)) {
-        // The logistic's half, before its curve.
-        Some(vector) => ABOUT_BIAS + ABOUT_WEIGHTS.iter().zip(&vector).map(|(w, x)| w * x).sum::<f32>() >= 0.0,
+        Some(vector) => says_yes(ABOUT_BIAS, &ABOUT_WEIGHTS, &vector),
         None => crate::routing::normalize(message).contains("mail"),
     }
 }
@@ -77,13 +74,9 @@ fn with_one_address(message: &str) -> String {
         .collect()
 }
 
-/// How likely each is: no new email, one to an address, one to themselves.
-fn chances(vector: &[f32]) -> [f32; 3] {
-    let score = |row: usize| BIAS[row] + WEIGHTS[row].iter().zip(vector).map(|(w, x)| w * x).sum::<f32>();
-    let scores = [score(0), score(1), score(2)];
-    let top = scores.iter().copied().fold(f32::MIN, f32::max);
-    let weights = scores.map(|s| (s - top).exp());
-    weights.map(|w| w / weights.iter().sum::<f32>())
+/// A logistic at its half: more likely than not.
+fn says_yes(bias: f32, weights: &[f32; 768], vector: &[f32]) -> bool {
+    bias + weights.iter().zip(vector).map(|(w, x)| w * x).sum::<f32>() >= 0.0
 }
 
 #[cfg(test)]
@@ -116,7 +109,8 @@ mod tests {
     }
 
     #[test]
-    fn the_chances_add_up_to_one() {
-        assert!((chances(&[0.0; 768]).iter().sum::<f32>() - 1.0).abs() < 1e-5);
+    fn a_message_that_says_nothing_asks_for_no_email() {
+        let nothing = [0.0; 768];
+        assert!(!says_yes(SEND_BIAS, &SEND_WEIGHTS, &nothing) && !says_yes(SELF_BIAS, &SELF_WEIGHTS, &nothing));
     }
 }
