@@ -4422,23 +4422,36 @@ where
                 if let Some((ptr, draft_on_gpu, draft_kind)) = draft_info {
                     let static_draft: &'static LlamaModel = unsafe { &*ptr };
                     let target_ctx_len = ctx.n_ctx();
+                    // Only the ceiling, the same for every computer: `DraftDepth`
+                    // finds the best depth below it while writing (block drafters
+                    // run their full trained block in one parallel pass).
+                    let n_max = std::env::var("GREENCUBE_MTP_N_MAX")
+                        .ok()
+                        .and_then(|v| v.trim().parse::<i32>().ok())
+                        .filter(|n| (1..=DEEPEST_DRAFT).contains(n))
+                        .unwrap_or(DEEPEST_DRAFT);
                     let (draft_params, _) = build_ctx_params_inner(target_ctx_len, actual_qkv, false);
                     let draft_ctx_type = if draft_kind.needs_mtp_context() {
                         llama_cpp_2::context::params::LlamaContextType::Mtp
                     } else {
                         llama_cpp_2::context::params::LlamaContextType::Default
                     };
-                    let draft_params = helper_params(draft_params, target_ctx_len, draft_on_gpu)
-                        .with_context_type(draft_ctx_type);
+                    let mut draft_params = helper_params(draft_params, target_ctx_len, draft_on_gpu)
+                        .with_context_type(draft_ctx_type)
+                        .with_n_rs_seq(0);
+                    if draft_kind.is_block_drafter() {
+                        // DFlash/DFlash2/DSpark/LiliCorr decode anchor + n_max masks in one pass
+                        // and attach a backend sampler that needs n_max + 1 outputs per sequence.
+                        let per_seq = (n_max + 1).max(1) as u32;
+                        draft_params = draft_params
+                            .with_n_outputs_max(per_seq)
+                            .with_n_outputs_max_per_seq(per_seq);
+                    }
+                    // Pass `ctx_other = &ctx` for every speculative kind (matching llama.cpp's
+                    // `common_speculative_init_result`): DFlash, DFlash2, EAGLE-3, and Gemma 4 MTP
+                    // all read target layer state or shared tensors from `ctx_other`.
                     match static_draft.new_context_with_ctx_other(backend, draft_params, &ctx) {
                         Ok(draft_ctx) => {
-                            // Only the ceiling, the same for every computer: `DraftDepth`
-                            // finds the best depth below it while writing.
-                            let n_max = std::env::var("GREENCUBE_MTP_N_MAX")
-                                .ok()
-                                .and_then(|v| v.trim().parse::<i32>().ok())
-                                .filter(|n| (1..=DEEPEST_DRAFT).contains(n))
-                                .unwrap_or(DEEPEST_DRAFT);
                             let mtp_params = llama_cpp_2::speculative::MtpSpeculativeParams {
                                 n_max,
                                 n_min: 0,
@@ -4506,6 +4519,7 @@ where
     // Try live in-place KV reuse on the resident context first (0 ms memcpy!),
     // then fall back to PREFIX_CACHE / CHECKPOINT snapshots.
     let mut reused = 0usize;
+    let mut reused_from_live = false;
     let use_way_points = use_resident && !can_rewind(model);
     if let Some(live_tokens) = live_tokens_opt.as_ref() {
         let candidate = reusable_prefix_len(live_tokens, &tokens, can_rewind(model));
@@ -4517,6 +4531,7 @@ where
         if let Some(at) = way_point {
             if return_to_way_point(handle.target_ctx_mut(), &way_points, at) {
                 reused = at;
+                reused_from_live = true;
             } else {
                 log::warn!("Could not go back to a way point; reading it again");
                 handle.target_ctx_mut().clear_kv_cache();
@@ -4526,6 +4541,7 @@ where
                 let pos_min = handle.target_ctx().kv_cache_seq_pos_min(0);
                 if window_intact(pos_min, candidate, sliding_window(model)) {
                     reused = candidate;
+                    reused_from_live = true;
                 } else {
                     handle.target_ctx_mut().clear_kv_cache();
                 }
@@ -4542,6 +4558,7 @@ where
         // drafts accepted (laptop, 21 Dec); without the helper it made no difference.
         handle.target_ctx_mut().clear_kv_cache();
         reused = restore_checkpoint(handle.target_ctx_mut(), model_key, ctx_window, &tokens);
+        reused_from_live = false;
     }
     if reused == 0 {
         reused = reuse_prefix(handle.target_ctx_mut(), model, model_key, ctx_window, &tokens);
@@ -4573,6 +4590,24 @@ where
             checkpoint_at = Some(at);
         }
     }
+    // Keep standalone draft KV caches (DFlash, EAGLE-3, Simple) aligned with `target_ctx`
+    // across multi-turn resident reuse so new feature injections never collide with old positions.
+    if let Some(mtp) = handle.mtp_mut() {
+        if !mtp.kind().needs_mtp_context() {
+            if reused_from_live && reused > 0 {
+                if mtp
+                    .draft_context_mut()
+                    .clear_kv_cache_seq(Some(0), Some(reused as u32), None)
+                    .is_err()
+                {
+                    mtp.draft_context_mut().clear_kv_cache();
+                }
+            } else {
+                mtp.draft_context_mut().clear_kv_cache();
+            }
+        }
+    }
+
     // A state restored from elsewhere holds only its own start of the prompt.
     way_points.retain(|point| point.at <= reused);
     LAST_TOKENS_READ.store(n_tokens - reused, std::sync::atomic::Ordering::Relaxed);
@@ -4656,7 +4691,11 @@ where
         let mut accepted_total = 0usize;
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
-        let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
+        // Block-diffusion drafters (DFlash/DFlash2/DSpark/LiliCorr) compute their full
+        // block in one parallel pass; stepping 1->2->0 in DraftDepth would pay full-block
+        // latency for 1 token and falsely turn drafting off.
+        let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some()
+            || mtp.kind().is_block_drafter();
         let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
         let (mut depth, mut copied) = learned
             .filter(|(depth, _)| depth.deepest() == deepest)
@@ -5936,5 +5975,31 @@ mod forced_artifact_grammar_tests {
         assert_eq!(speculative_companion_path(&orphan.to_string_lossy(), true), None);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn block_drafter_classification_and_output_limits_roundtrip() {
+        use llama_cpp_2::context::params::LlamaContextParams;
+        use llama_cpp_2::speculative::SpeculativeKind;
+
+        assert!(SpeculativeKind::DFlash.is_block_drafter());
+        assert!(SpeculativeKind::DFlash2.is_block_drafter());
+        assert!(SpeculativeKind::DSpark.is_block_drafter());
+        assert!(SpeculativeKind::LiliCorr.is_block_drafter());
+        assert!(!SpeculativeKind::Mtp.is_block_drafter());
+        assert!(!SpeculativeKind::Eagle3.is_block_drafter());
+        assert!(!SpeculativeKind::Simple.is_block_drafter());
+
+        assert!(SpeculativeKind::Mtp.needs_mtp_context());
+        assert!(!SpeculativeKind::DFlash.needs_mtp_context());
+        assert!(!SpeculativeKind::Eagle3.needs_mtp_context());
+
+        let params = LlamaContextParams::default()
+            .with_n_rs_seq(0)
+            .with_n_outputs_max(16)
+            .with_n_outputs_max_per_seq(16);
+        assert_eq!(params.n_rs_seq(), 0);
+        assert_eq!(params.n_outputs_max(), 16);
+        assert_eq!(params.n_outputs_max_per_seq(), 16);
     }
 }
