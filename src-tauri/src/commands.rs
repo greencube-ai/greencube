@@ -5783,10 +5783,12 @@ fn new_email_goes_to(state: &State<AppState>, prompt: &str) -> Option<Vec<String
 /// What this turn's engine is told about email (see `new_email`); None on any other turn.
 static ABOUT_EMAIL: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
-fn tell_about_email(state: &State<AppState>, prompt: &str, mail_turn: bool) {
+/// Whether the engine is told to write an email whose address is still to come.
+fn tell_about_email(state: &State<AppState>, prompt: &str, mail_turn: bool) -> bool {
+    let writes_one = !mail_turn && crate::new_email::to_somebody_else(prompt);
     let note = if mail_turn {
         None
-    } else if crate::new_email::to_somebody_else(prompt) {
+    } else if writes_one {
         Some(crate::new_email::WRITE_IT_AND_ASK.to_string())
     } else if crate::new_email::is_about_email(prompt) {
         state.db.lock().ok().map(|db| crate::new_email::what_it_can_do(address_mail_is_sent_from(&db).as_deref(), connected_mail_address(&db).is_some()))
@@ -5799,6 +5801,7 @@ fn tell_about_email(state: &State<AppState>, prompt: &str, mail_turn: bool) {
     if let Ok(mut slot) = ABOUT_EMAIL.write() {
         *slot = note;
     }
+    writes_one
 }
 
 /// "Send an email to ana@example.com saying...": the addresses the person typed go to the
@@ -51956,7 +51959,7 @@ pub fn send_message_streaming(
     let (mail_block, scam_reply) = turn.material(which_inbox.is_some(), subscriptions_reply.is_some() || refused, last_asked_about);
     let subscriptions_reply = subscriptions_reply.or(scam_reply);
     let mail_turn = mail_block.is_some();
-    tell_about_email(&state, &typed_prompt, mail_turn);
+    let writes_email_unaddressed = tell_about_email(&state, &typed_prompt, mail_turn);
     let writes_email = mail_block.as_deref().is_some_and(|block| {
         block.contains("<file name=\"Email to write.txt\"") || block.contains("<file name=\"Email to answer.txt\"") || block.contains("<file name=\"Email to forward.txt\"")
     });
@@ -52275,9 +52278,11 @@ pub fn send_message_streaming(
                 .and_then(|db| db.list_artifacts_for_conversation(&conv_id_thread).ok())
                 .and_then(|cards| cards.last().map(|c| matches!(c.kind.as_str(), "flow" | "map" | "timeline" | "graph" | "circuit" | "diagram" | "template")))
                 .unwrap_or(false);
-        if code_offer_applies(&prompt, prompt_flavor, folder_path.is_some()) && !about_a_drawing_here && !site_in_this_chat(&prompt) && crate::tool_pages::tool_asked(&prompt).is_none() && !drawn_or_taught(&prompt) {
+        // An email is no project and no picture, whatever it is about: "Open it in Code" stood under one.
+        let an_email = writes_email || writes_email_unaddressed;
+        if !an_email && code_offer_applies(&prompt, prompt_flavor, folder_path.is_some()) && !about_a_drawing_here && !site_in_this_chat(&prompt) && crate::tool_pages::tool_asked(&prompt).is_none() && !drawn_or_taught(&prompt) {
             app.emit("code-offer", ()).ok();
-        } else if (image_offer_applies(&prompt, prompt_flavor, folder_path.is_some()) || (crate::image_gen::machine_can_make_pictures() && code_offer_context(&prompt, prompt_flavor, folder_path.is_some()) && crate::routing::asks_for_a_drawing(&prompt) && !crate::routing::asks_for_labels(&prompt))) && !drawn_or_taught(&prompt) {
+        } else if !an_email && (image_offer_applies(&prompt, prompt_flavor, folder_path.is_some()) || (crate::image_gen::machine_can_make_pictures() && code_offer_context(&prompt, prompt_flavor, folder_path.is_some()) && crate::routing::asks_for_a_drawing(&prompt) && !crate::routing::asks_for_labels(&prompt))) && !drawn_or_taught(&prompt) {
             // A diagram is drawn by code with labels that are right; the
             // image engine invents them ("Make it in Images" under a plant
             // cell the app had drawn, 2026-10-29).
@@ -53185,8 +53190,7 @@ pub fn send_message_streaming(
                     return;
                 }
             }
-            let engine_route =
-                ask_engine_to_route(&app, ls, &prompt, prompt_flavor);
+            let engine_route = if writes_email { None } else { ask_engine_to_route(&app, ls, &prompt, prompt_flavor) };
             // A picture asked for on a computer too small to make one: no
             // offer that leads to "not enough memory"; the answer ends with
             // why instead (see `too_small_for_pictures_note`).
@@ -53195,7 +53199,7 @@ pub fn send_message_streaming(
                 && !drawn_or_taught(&prompt);
             // The router was unsure, so no early offer was made; if the engine
             // now says CODE or IMAGE, make it here.
-            if code_offer_context(&prompt, prompt_flavor, folder_path.is_some()) {
+            if !an_email && code_offer_context(&prompt, prompt_flavor, folder_path.is_some()) {
                 match engine_route {
                     Some((_, crate::routing::Route::Code)) => {
                         app.emit("code-offer", ()).ok();
