@@ -34,7 +34,7 @@ import OnlineModeToggle from "./OnlineModeToggle";
 // (the little rotating cube), and `ModelInfo` is a different type in ../types.
 import type { ModelStatus as CatalogModel } from "../types";
 import { ConnectAppsBanner } from "./ConnectApps";
-import { Markdown, InlineMarkdown } from "./Markdown";
+import { Markdown, InlineMarkdown, withoutLineBreakTags } from "./Markdown";
 import { RELEASE_FEATURES } from "../releaseScope";
 import TurtleWorking, { type TurtleScene } from "./TurtleWorking";
 import AppPasswordSteps from "./AppPasswordSteps";
@@ -5383,8 +5383,8 @@ function AssistantBubble({
       {stripped.hadFooter && <VerifyFooter text={stripped.footerText} />}
       {stripped.body && (
         <span className="inline-flex items-center gap-1.5">
-          <CopyReplyButton text={stripped.body} />
-          <ReadAloudButton text={stripped.body} />
+          <CopyReplyButton text={withoutLineBreakTags(stripped.body)} />
+          <ReadAloudButton text={withoutLineBreakTags(stripped.body)} />
         </span>
       )}
     </div>
