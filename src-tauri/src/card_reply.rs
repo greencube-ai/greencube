@@ -3,7 +3,7 @@
 //! meaning. Two lists of words decided before, one for the screen and one for the engine, and disagreed: "too cold, warm
 //! it up a little" was a change for neither.
 
-use crate::card_reply_weights::{BIAS, WEIGHTS};
+use crate::card_reply_weights::{BIAS, MOVE_BIAS, MOVE_WEIGHTS, WEIGHTS};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reply {
@@ -68,15 +68,42 @@ fn for_whom(heard: Reply, addresses: &[String], own: Option<&str>) -> Reply {
     }
 }
 
-/// The same, for the screen.
+/// The one address typed (as `addresses_in` reads them) that the waiting email does not go to yet: with none or several there is nothing to move it to.
+fn another_address(addresses: &[String], goes_to: &str) -> Option<String> {
+    let there = crate::mail_agent::addresses_in(goes_to);
+    let mut others = addresses.iter().filter(|address| !there.contains(address));
+    let first = others.next()?;
+    others.all(|address| address == first).then(|| first.clone())
+}
+
+/// How sure "to Ana instead" has to be. Unsure, the engine writes Ana an email of her own, and this one stays as it is.
+const MOVE_FLOOR: f32 = 0.65;
+
+/// Whether the waiting email is to go to the address typed, as it is. Nobody is guessed at without the meaning model.
+fn moves_it(message: &str) -> bool {
+    message.split_whitespace().count() <= MOST_WORDS
+        && crate::embed_router::for_classifier(&crate::new_email::with_one_address(message)).is_some_and(|vector| {
+            let score = MOVE_BIAS + MOVE_WEIGHTS.iter().zip(&vector).map(|(w, x)| w * x).sum::<f32>();
+            1.0 / (1.0 + (-score).exp()) >= MOVE_FLOOR
+        })
+}
+
+/// The same, for the screen: what the message does, and the address the waiting email (`goes_to`; None for WhatsApp)
+/// goes to from now on. "to_themselves" with no address: none of theirs is connected.
 #[tauri::command(async)]
-pub fn card_reply(prompt: String, state: tauri::State<'_, crate::commands::AppState>) -> &'static str {
+pub fn card_reply(prompt: String, goes_to: Option<String>, state: tauri::State<'_, crate::commands::AppState>) -> (&'static str, Option<String>) {
+    let addresses = crate::mail_agent::addresses_in(&prompt);
+    if let Some(to) = goes_to.and_then(|goes_to| another_address(&addresses, &goes_to)) {
+        if moves_it(&prompt) {
+            return ("to_another", Some(to));
+        }
+    }
     let own = state.db.lock().ok().and_then(|db| crate::commands::address_mail_is_sent_from(&db));
-    match for_whom(to_the_card(&prompt), &crate::mail_agent::addresses_in(&prompt), own.as_deref()) {
-        Reply::Other => "other",
-        Reply::Change => "change",
-        Reply::ToThemselves => "to_themselves",
-        Reply::Send => "send",
+    match for_whom(to_the_card(&prompt), &addresses, own.as_deref()) {
+        Reply::Other => ("other", None),
+        Reply::Change => ("change", None),
+        Reply::ToThemselves => ("to_themselves", own),
+        Reply::Send => ("send", None),
     }
 }
 
@@ -105,6 +132,18 @@ mod tests {
             assert_eq!(for_whom(heard, &[], own), heard, "no address");
         }
         assert_eq!(for_whom(Reply::Change, &to("ben@example.org"), own), Reply::Change, "an address can be part of the text");
+    }
+
+    #[test]
+    fn it_moves_to_one_new_address_or_not_at_all() {
+        let typed = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let goes_to = "ben@example.org";
+        assert_eq!(another_address(&typed(&["eva@example.org"]), goes_to).as_deref(), Some("eva@example.org"));
+        assert_eq!(another_address(&typed(&["ben@example.org", "eva@example.org"]), "Ben@example.org").as_deref(), Some("eva@example.org"), "not Ben, Eva");
+        assert_eq!(another_address(&typed(&["ben@example.org"]), goes_to), None, "it goes there already");
+        assert_eq!(another_address(&typed(&["eva@example.org", "leo@example.org"]), goes_to), None, "which of the two?");
+        assert_eq!(another_address(&[], goes_to), None);
+        assert!(!moves_it("no, to eva@example.org"), "never guessed without the meaning model");
     }
 
     #[test]

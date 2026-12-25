@@ -110,7 +110,7 @@ pub const WRITE_IT_AND_ASK: &str = "\n- They want an email and gave no address. 
      which address it goes to.";
 
 /// The message with every address as the one the examples had, so the ask is read and not the name in it.
-fn with_one_address(message: &str) -> String {
+pub(crate) fn with_one_address(message: &str) -> String {
     message
         .split_inclusive(char::is_whitespace)
         .map(|word| match mail_agent::addresses_in(word).first() {

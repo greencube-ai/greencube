@@ -10489,7 +10489,9 @@ export default function MainArea({
           const kept = draft?.stage === "ready" && savedCards.find((c) => c.id === draft.cardId);
           return !!kept && messages.length - kept.position <= 2;
         });
-        const toCard = cardWaits ? await invoke<string>("card_reply", { prompt: draftText }).catch(() => "other") : "other";
+        const [toCard, cardGoesTo] = cardWaits
+          ? await invoke<[string, string | null]>("card_reply", { prompt: draftText, goesTo: mailDraft?.stage === "ready" ? mailDraft.to : null }).catch(() => ["other", null] as [string, null])
+          : ["other", null];
         const hedged = /\b(no|not|don'?t|but|pero|però|wait|espera|menos|except|excepto|keep|deja|primero|first)\b/.test(said);
         const goAhead = short && !hedged && /^(ok(ay)?|vale|va|venga|dale|s[ií]|yes|yep|yeah|sure|go|adelante|endavant|d'acord|perfect[oe]?|confirm[oa]?|hazlo|do it|fes-?ho)\b/.test(said);
         const undo = /\b(undo|deshaz(lo)?|desfes|desfés|desfes-ho|put (them|it|everything) back|como estaba|com estava|as it was|revert)\b/.test(said);
@@ -10587,23 +10589,16 @@ export default function MainArea({
         if (waDraft?.stage === "ready" && editsTheDraft) {
           setWaDraft({ ...waDraft, stage: "waiting", since: messages.length });
         }
-        // "actually no, not Marcos, send it to me instead": the waiting card goes to their own address.
-        // A deck was edited and "the change came out broken" (fresh set e, m37, 24 Nov).
-        const toThemselves = toCard === "to_themselves";
-        if (mailDraft?.stage === "ready" && toThemselves) {
-          const draft = mailDraft;
+        // "Actually no, send it to me instead", "not him, ana@example.com": the waiting email, as it is, goes there.
+        if (mailDraft?.stage === "ready" && (toCard === "to_themselves" || toCard === "to_another")) {
+          const spanishSaid = /[áéíóúñ]|\b(a mi|mismo|misma|correo|mejor)\b/.test(said);
           keepAsked(draftText);
-          void invoke<[boolean, string | null, string]>("mail_request", { prompt: draftText })
-            .then(([, own]) => {
-              const spanishSaid = /[áéíóúñ]|\b(a mi|mismo|misma|correo|mejor)\b/.test(said);
-              if (own) {
-                setMailDraft({ ...draft, to: own, stage: "ready" });
-                keepInChat(spanishSaid ? `Cambiado: ahora va a ${own}. Revísalo y pulsa **Enviar**.` : t("Changed: it now goes to {own}. Check it and press **Send**.", { own }));
-              } else {
-                keepInChat(spanishSaid ? "No sé cuál es tu dirección de correo: conecta tu correo y vuelve a pedírmelo." : t("I don't know your own email address: connect your email and ask me again."));
-              }
-            })
-            .catch(() => null);
+          if (cardGoesTo) {
+            setMailDraft({ ...mailDraft, to: cardGoesTo });
+            keepInChat(spanishSaid ? `Cambiado: ahora va a ${cardGoesTo}. Revísalo y pulsa **Enviar**.` : t("Changed: it now goes to {own}. Check it and press **Send**.", { own: cardGoesTo }));
+          } else {
+            keepInChat(spanishSaid ? "No sé cuál es tu dirección de correo: conecta tu correo y vuelve a pedírmelo." : t("I don't know your own email address: connect your email and ask me again."));
+          }
           return;
         }
         if (mailDraft?.stage === "ready" && editsTheDraft) {
