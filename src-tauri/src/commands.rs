@@ -20777,6 +20777,7 @@ pub(crate) fn ensure_model_loaded(
     loaded: &Arc<Mutex<Option<LoadedState>>>,
     target_path: &str,
 ) -> Result<(), String> {
+    let wanted = crate::inference::engine_wanted();
     let mut guard = match loaded.lock() {
         Ok(guard) => guard,
         Err(e) => {
@@ -20791,6 +20792,7 @@ pub(crate) fn ensure_model_loaded(
             guard
         }
     };
+    drop(wanted);
     // A GPU failure leaves the resident copy poisoned for this run: load it
     // again (the flag makes that load skip the card).
     let needs_reload = guard.as_ref().map_or(true, |ls| ls.path != target_path)
@@ -49739,10 +49741,12 @@ pub(crate) fn generate_channel_agent_reply(
     expressive: bool,
 ) -> Result<String, String> {
     let state = app.state::<AppState>();
+    let wanted = crate::inference::engine_wanted();
     let mut loaded_guard = state
         .loaded
         .lock()
         .map_err(|e| format!("Model lock error: {e}"))?;
+    drop(wanted);
     if loaded_guard.is_none() {
         *loaded_guard = Some(load_active_chat_model(app).map_err(|e| e.to_string())?);
     }
@@ -64816,7 +64820,7 @@ pub fn send_message_streaming(
             // up-front notices rather than left to be noticed later.
             let mut smaller_engine_notice: Option<String> = None;
             // A read-ahead of this chat holding the engine stops at its next piece.
-            crate::inference::CHAT_WAITING.store(true, Ordering::Relaxed);
+            let wanted = crate::inference::engine_wanted();
             // Recover from a poisoned lock (previous inference panicked while holding it).
             // We reset the model state to None so the next call gets a clean reload.
             let mut guard = match loaded.lock() {
@@ -64829,7 +64833,7 @@ pub fn send_message_streaming(
                     g
                 }
             };
-            crate::inference::CHAT_WAITING.store(false, Ordering::Relaxed);
+            drop(wanted);
 
             // Swap models only when the target file differs from what's loaded.
             let needs_reload = guard.as_ref().map_or(true, |ls| ls.path != target_path)
@@ -72550,7 +72554,9 @@ fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// for an answer that is being written. A file that is already gone counts as deleted: the page
 /// was closed and Remove pressed again while the first removal waited.
 fn delete_engine_file(loaded: &Mutex<Option<LoadedState>>, path: &std::path::Path) -> Result<(), String> {
+    let wanted = crate::inference::engine_wanted();
     let mut engine = loaded.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    drop(wanted);
     if engine.as_ref().is_some_and(|resident| is_same_file(std::path::Path::new(&resident.path), path)) {
         log::info!("Letting go of the engine in memory: its file is being removed");
         *engine = None;
@@ -73273,10 +73279,12 @@ fn classify_intent_inner(
         return "chat".to_string();
     }
 
+    let wanted = crate::inference::engine_wanted();
     let guard = match loaded.lock() {
         Ok(g) => g,
         Err(_) => return keyword_route_fallback(&sanitized).to_string(),
     };
+    drop(wanted);
     let Some(ls) = guard.as_ref() else {
         return keyword_route_fallback(&sanitized).to_string();
     };

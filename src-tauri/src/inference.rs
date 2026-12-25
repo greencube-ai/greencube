@@ -617,7 +617,6 @@ pub fn prime_instructions_giving_way(backend: &LlamaBackend, model: &LlamaModel,
 }
 
 fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: &[String], n_ctx: u32, give_way: bool) -> Result<usize> {
-    use std::sync::atomic::Ordering;
     if no_checkpoints() {
         return Ok(0);
     }
@@ -658,7 +657,7 @@ fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: 
         // rules come right after the everyday instructions, read just before them.
         let mut pos = restore_checkpoint(&mut ctx, model_key, ctx_window, instr_slice);
         while pos < shared {
-            if give_way && CHAT_WAITING.load(Ordering::Relaxed) {
+            if give_way && someone_waits() {
                 log::info!("Read-ahead stopped for a new message at {pos} of {shared} tokens");
                 return Ok(0);
             }
@@ -703,8 +702,27 @@ fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: 
     Ok(shared)
 }
 
-/// Set while a chat message waits for the engine: a read-ahead stops between pieces.
-pub static CHAT_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many wait for the engine: a chat message, a coding agent, a change of engine.
+/// Work done ahead of time stops between two pieces for them.
+static ENGINE_WANTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Held from before the engine's lock is asked for until it is there.
+pub struct EngineWanted(());
+
+pub fn engine_wanted() -> EngineWanted {
+    ENGINE_WANTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    EngineWanted(())
+}
+
+impl Drop for EngineWanted {
+    fn drop(&mut self) {
+        ENGINE_WANTED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn someone_waits() -> bool {
+    ENGINE_WANTED.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
 
 /// Read the start the next message's prompt will share (instructions and the whole
 /// conversation so far) while the person reads the answer, and keep it as a checkpoint.
@@ -712,9 +730,8 @@ pub static CHAT_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// Cube 4B with a graphics card, far longer on a processor (robot logs, 11-12). Stops as
 /// soon as a message is waiting; returns the tokens now kept (0 for none).
 pub fn read_ahead(backend: &LlamaBackend, model: &LlamaModel, text: &str, n_ctx: u32) -> Result<usize> {
-    use std::sync::atomic::Ordering;
     let tokens = model.str_to_token(text, AddBos::Always).context("Failed to tokenize the conversation")?;
-    if tokens.len() < MIN_PREFIX_REUSE || CHAT_WAITING.load(Ordering::Relaxed) {
+    if tokens.len() < MIN_PREFIX_REUSE || someone_waits() {
         return Ok(0);
     }
     let model_key = model.identity_key();
@@ -737,7 +754,7 @@ pub fn read_ahead(backend: &LlamaBackend, model: &LlamaModel, text: &str, n_ctx:
     let chunk = 128usize;
     let clock = std::time::Instant::now();
     while pos < tokens.len() {
-        if CHAT_WAITING.load(Ordering::Relaxed) {
+        if someone_waits() {
             log::info!("Read-ahead stopped for a new message at {pos} of {} tokens", tokens.len());
             return Ok(0);
         }
@@ -1272,7 +1289,7 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
         _ => 1,
     };
     let clock = std::time::Instant::now();
-    let stop = || CHAT_WAITING.load(std::sync::atomic::Ordering::Relaxed) || clock.elapsed() >= patience;
+    let stop = || someone_waits() || clock.elapsed() >= patience;
     if first == 1 && !prepare_reading(backend, model, stop) {
         set_prepared_guesses(model_key, 0);
         log::info!("Steps are made ready later");
@@ -5479,6 +5496,14 @@ mod forced_artifact_grammar_tests {
         assert_eq!(way_point_to_drop(&[300, 8_192]), Some(0));
         assert_eq!(way_point_to_drop(&[4_096]), None);
         assert_eq!(way_point_to_drop(&[]), None);
+    }
+
+    #[test]
+    fn one_who_got_the_engine_does_not_hide_another_who_waits() {
+        let coding_agent = super::engine_wanted();
+        drop(super::engine_wanted());
+        assert!(super::someone_waits());
+        drop(coding_agent);
     }
 
     #[test]
