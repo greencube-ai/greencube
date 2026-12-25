@@ -30,10 +30,14 @@ pub fn put_right(card: &Value, body: &str) -> Option<Value> {
 
 /// The rows of a comparison whose headings are only the things compared: every row then has one cell more, its name first.
 fn unnamed_first_column(card: &Value) -> Option<Value> {
-    let width = card["columns"].as_array()?.len();
-    let rows: Vec<Vec<Value>> = card["rows"].as_array()?.iter().map(|row| row.as_array().cloned()).collect::<Option<_>>()?;
-    let one_more = width > 0 && !rows.is_empty() && rows.iter().all(|row| row.len() == width + 1);
-    (one_more && rows_cut_to_width(&rows, width, is_blank).is_none()).then(|| rows.into_iter().map(Value::from).collect())
+    a_cell_more(card).then(|| card["rows"].clone())
+}
+
+/// Whether every row has one cell more than there are headings, and not an empty one that only closes it.
+fn a_cell_more(card: &Value) -> bool {
+    let width = card["columns"].as_array().map_or(0, Vec::len);
+    let rows: Option<Vec<Vec<Value>>> = card["rows"].as_array().and_then(|rows| rows.iter().map(|row| row.as_array().cloned()).collect());
+    rows.is_some_and(|rows| width > 0 && !rows.is_empty() && rows.iter().all(|row| row.len() == width + 1) && rows_cut_to_width(&rows, width, is_blank).is_none())
 }
 
 fn rows_put_right(card: &Value, body: &str) -> Option<Value> {
@@ -72,9 +76,15 @@ pub fn changed(current: &Value, update: &Value) -> Option<Value> {
     let mut rows = current["rows"].as_array()?.clone();
     let mut card = current.clone();
     if let Some(table) = table_in(update, 0) {
-        let table = put_right(table, &table.to_string()).unwrap_or_else(|| table.clone());
+        let as_now = |table: &Value| table["columns"].as_array().is_some_and(|new| columns.len() == new.len() && columns.iter().zip(new).all(|(a, b)| same(a, b)));
+        let mut table = table.clone();
+        // The headings it has and a cell more: a column was added and its heading left out.
+        if as_now(&table) && a_cell_more(&table) {
+            table["columns"].as_array_mut()?.push(Value::from(""));
+        }
+        let table = put_right(&table, &table.to_string()).unwrap_or(table);
+        let same_columns = as_now(&table);
         let (new_columns, new_rows) = (table["columns"].as_array()?, table["rows"].as_array()?);
-        let same_columns = columns.len() == new_columns.len() && columns.iter().zip(new_columns).all(|(a, b)| same(a, b));
         let unknown: Vec<Value> = new_rows.iter().filter(|row| !rows.iter().any(|old| same(&old[0], &row[0]))).cloned().collect();
         match op {
             "add" if same_columns && (unknown.len() == new_rows.len() || new_rows.len() < rows.len()) => rows.extend(unknown),
@@ -83,7 +93,14 @@ pub fn changed(current: &Value, update: &Value) -> Option<Value> {
                 let at = row_meant(&rows, update, &new_rows[0])?;
                 rows[at] = new_rows[0].clone();
             }
-            "replace" if !same_columns && new_rows.len() < rows.len() => return None,
+            "replace" if new_rows.len() < rows.len() && !same_columns => return None,
+            // Some of its rows. As they were, the others are not wanted; changed, each takes the place of its own.
+            "replace" if new_rows.len() < rows.len() && !new_rows.iter().all(|row| rows.contains(row)) => {
+                for new in new_rows {
+                    let at = row_begins_as(&rows, new)?;
+                    rows[at] = new.clone();
+                }
+            }
             _ => {
                 rows = new_rows.clone();
                 card["columns"] = table["columns"].clone();
@@ -138,11 +155,13 @@ fn table_in(value: &Value, depth: usize) -> Option<&Value> {
 
 /// The row a change is for: the one that begins as the new one does, else the one it counts to.
 fn row_meant(rows: &[Value], update: &Value, new: &Value) -> Option<usize> {
+    row_begins_as(rows, new).or_else(|| (update["index"].as_u64()? as usize).checked_sub(1).filter(|&at| at < rows.len()))
+}
+
+/// The only row whose first cell is the new one's.
+fn row_begins_as(rows: &[Value], new: &Value) -> Option<usize> {
     let mut alike = rows.iter().enumerate().filter(|(_, row)| same(&row[0], &new[0])).map(|(at, _)| at);
-    match (alike.next(), alike.next()) {
-        (Some(at), None) => Some(at),
-        _ => (update["index"].as_u64()? as usize).checked_sub(1).filter(|&at| at < rows.len()),
-    }
+    alike.next().filter(|_| alike.next().is_none())
 }
 
 /// A row as a list, from a list or from cells named as the headings are. What it leaves out stays as in `old`.
@@ -321,6 +340,16 @@ mod tests {
         }
         let fewer = json!([["Mia", "shop", "Sunday"], ["Bo", "wash", "Friday"]]);
         assert_eq!(rows(json!({ "op": "replace", "index": 1, "item": { "columns": now["columns"], "rows": fewer } })).unwrap(), fewer);
+        // Two of three, changed: the third stays.
+        let two = json!([["Mia", "rest", "Sunday"], ["Bo", "iron", "Friday"]]);
+        assert_eq!(
+            rows(json!({ "op": "replace", "index": 2, "item": { "columns": now["columns"], "rows": two } })).unwrap(),
+            json!([["Kim", "cook", "Monday"], ["Bo", "iron", "Friday"], ["Mia", "rest", "Sunday"]])
+        );
+        // A column more without its heading: the headings it had stay over their own cells.
+        let more = json!([["Kim", "cook", "Monday", "3"], ["Bo", "wash", "Friday", "1"], ["Mia", "shop", "Sunday", "2"]]);
+        let card = changed(&now, &json!({ "op": "rewrite", "artifact": { "columns": now["columns"], "rows": more } })).unwrap();
+        assert_eq!((&card["columns"], &card["rows"]), (&json!(["Who", "Job", "Day", ""]), &more));
         // One row, as a list, under the headings or as a small table: put in its place, whatever number it was given.
         let bo = json!([["Kim", "cook", "Monday"], ["Bo", "iron", "Friday"], ["Mia", "shop", "Sunday"]]);
         for item in [json!(["Bo", "iron", "Friday"]), json!({ "who": "Bo", "job": "iron" }), json!({ "columns": now["columns"], "rows": [["Bo", "iron", "Friday"]] })] {
@@ -339,6 +368,7 @@ mod tests {
             json!({ "op": "add", "items": [{ "columns": ["Hours"], "rows": [["1"], ["2"], ["3"]] }] }),
             json!({ "op": "replace", "index": 1, "item": { "columns": ["Who", "Hours"], "rows": [["Kim", "1"]] } }),
             json!({ "op": "replace", "index": 2, "item": { "name": "Bo", "row": ["iron", "Friday"] } }),
+            json!({ "op": "replace", "index": 1, "item": { "columns": now["columns"], "rows": [["Lee", "iron", "Tuesday"], ["Bo", "iron", "Friday"]] } }),
             json!({ "op": "replace", "index": 9, "item": ["Lee", "iron", "Tuesday"] }),
             json!({ "op": "add", "items": [["Lee", "iron"]] }),
         ] {

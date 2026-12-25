@@ -13443,7 +13443,8 @@ fn merge_artifact_update(kind: &str, current_json: &str, update_json: &str) -> O
             return serde_json::to_string(&current).ok();
         }
     }
-    if kind == "table" && update["op"] != "remove" {
+    let becomes_another_kind = update["artifact"]["type"].as_str().is_some_and(|new| new != kind);
+    if kind == "table" && update["op"] != "remove" && !becomes_another_kind {
         return serde_json::to_string(&crate::table_card::changed(&current, &update)?).ok();
     }
     let op = update.get("op")?.as_str()?;
@@ -72890,6 +72891,15 @@ mod backup_source_tests {
         // A cell cannot run on to the size cap.
         assert!(grammar.contains(r#"row2 ::= "[" celltext "," celltext "]""#), "{grammar}");
         assert!(grammar.contains("cardchar{1,160}"), "{grammar}");
+    }
+
+    #[test]
+    fn a_table_becomes_another_table_or_another_kind_of_card() {
+        let now = r#"{"type":"table","title":"Jobs","columns":["Who","Job"],"rows":[["Kim","cook"],["Bo","wash"]]}"#;
+        let after = |artifact: &str| super::merge_artifact_update("table", now, &format!(r#"{{"op":"rewrite","artifact":{artifact}}}"#));
+        assert!(after(r#"{"type":"document","title":"Jobs","markdown":"Kim cooks, Bo washes."}"#).unwrap().contains("Kim cooks"));
+        assert!(after(r#"{"columns":["Who","Job"],"rows":[["Kim","wash"],["Bo","cook"]]}"#).unwrap().contains(r#""title":"Jobs""#));
+        assert!(!super::merge_artifact_update("table", now, r#"{"op":"remove","index":1}"#).unwrap().contains("Kim"));
     }
 
     #[test]
