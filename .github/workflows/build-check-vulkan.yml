@@ -61,5 +61,6 @@ jobs:
         shell: pwsh
         run: |
           clang-cl --version
+          $env:RUSTFLAGS = '-Clink-arg=C:/llvm/lib/libomp.lib'
           npm run build:whatsapp
           cargo test --release --lib --manifest-path src-tauri/Cargo.toml --features vulkan
