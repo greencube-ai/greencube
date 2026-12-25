@@ -975,6 +975,7 @@
   "Remove project": "Quitar proyecto",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "«{name}» se quitará de esta lista. La carpeta y sus archivos se quedan en este ordenador.",
   "Remove": "Quitar",
+  "Removing…": "Quitando…",
   "Connected": "Conectado",
   "Forget": "Olvidar",
   "Connect": "Conectar",

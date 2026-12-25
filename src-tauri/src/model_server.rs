@@ -97,7 +97,9 @@ impl ModelHost for AppModel {
         let (path, _) = crate::coding_agents::coding_model(&state)
             .ok_or("No model is installed yet. Open GreenCube and download one first.")?;
         commands::ensure_model_loaded(&state.loaded, &path).map_err(|error| format!("The model could not be loaded: {error}"))?;
+        let wanted = crate::inference::engine_wanted();
         let guard = state.loaded.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        drop(wanted);
         let loaded = guard
             .as_ref()
             .filter(|loaded| loaded.path() == path)

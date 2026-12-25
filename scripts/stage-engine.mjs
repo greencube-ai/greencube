@@ -5,9 +5,12 @@
 //
 //   src-tauri/engine/core/      llama.dll, llama-common.dll, mtmd.dll, ggml.dll, ggml-base.dll,
 //                               msvcp140.dll, msvcp140_codecvt_ids.dll, vcruntime140.dll,
-//                               vcruntime140_1.dll, vcomp140.dll              -> beside app.exe
+//                               vcruntime140_1.dll, vcomp140.dll, libomp.dll  -> beside app.exe
 //   src-tauri/engine/backends/  every ggml-cpu-*.dll                          -> engine/
 //   src-tauri/engine/backends/vulkan/ggml-vulkan.dll                          -> engine/vulkan/
+//
+// The engine is built with clang-cl (LLAMA_CMAKE_C_COMPILER and LLAMA_CMAKE_CXX_COMPILER):
+// its processor code is 11 to 14% faster than cl.exe's, and it needs LLVM's libomp.dll.
 //
 // Why two steps: llama-cpp-sys-2 writes these files during the cargo build, and
 // tauri-build checks that every bundled resource exists before it compiles. The
@@ -122,6 +125,26 @@ const VC_REDIST_NAMES = [
   "vcomp140.dll",
 ];
 
+// LLVM's thread library, from the LLVM whose clang-cl built the engine. Visual Studio's own
+// copy (libomp140.x86_64.dll) may not be shipped with an app, so an engine that asks for it
+// is refused here.
+function findLlvmOpenMp(engineDlls) {
+  const asksFor = (name) => engineDlls.filter((f) => readFileSync(f).includes(name));
+  const wrong = asksFor("libomp140");
+  if (wrong.length) fail(`${wrong.map((f) => basename(f)).join(", ")} asks for Visual Studio's libomp140, which may not be shipped`);
+  if (!asksFor("libomp.dll").length) fail("the engine was not built with clang-cl; set LLAMA_CMAKE_C_COMPILER and LLAMA_CMAKE_CXX_COMPILER to clang-cl");
+  const compiler = process.env.LLAMA_CMAKE_C_COMPILER || "clang-cl";
+  let resources;
+  try {
+    resources = execFileSync(compiler, ["-print-resource-dir"], { encoding: "utf8" }).trim();
+  } catch {
+    fail(`${compiler} did not run, so LLVM's libomp.dll cannot be found`);
+  }
+  const dll = join(resources, "..", "..", "..", "bin", "libomp.dll");
+  if (!existsSync(dll)) fail(`libomp.dll not found at ${dll}`);
+  return dll;
+}
+
 function findVcRedistRoots() {
   const roots = [];
   if (process.env.VCToolsRedistDir && existsSync(process.env.VCToolsRedistDir)) {
@@ -227,11 +250,12 @@ const vcRedist = findVcRedistDlls();
 const backends = backendsDir();
 const cpu = readdirSync(backends).filter((f) => /^ggml-cpu.*\.dll$/i.test(f)).map((f) => join(backends, f));
 const vulkan = join(backends, "ggml-vulkan.dll");
-console.log(`stage-engine: core from ${coreDir}, backends from ${backends}, VC++ runtime from ${vcRedist.base}`);
+const openMp = findLlvmOpenMp([...core, ...cpu]);
+console.log(`stage-engine: core from ${coreDir}, backends from ${backends}, VC++ runtime from ${vcRedist.base}, OpenMP from ${openMp}`);
 
 const engine = join(root, "src-tauri", "engine");
 rmSync(engine, { recursive: true, force: true });
-copyInto(join(engine, "core"), [...core, ...vcRedist.files]);
+copyInto(join(engine, "core"), [...core, ...vcRedist.files, openMp]);
 copyInto(join(engine, "backends"), cpu);
 copyInto(join(engine, "backends", "vulkan"), [vulkan]);
 console.log(`stage-engine: ${core.length} core pieces, ${vcRedist.files.length} VC++ runtime DLLs, ${cpu.length} processor variants and Vulkan staged in src-tauri/engine`);

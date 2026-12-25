@@ -90,6 +90,13 @@ impl<'model> LlamaContext<'model> {
         unsafe { llama_cpp_sys_2::llama_n_ubatch(self.context.as_ptr()) }
     }
 
+    /// Tokens this context can take back from its running state (GreenCube). 0 for models
+    /// without one, and for those llama.cpp cannot take back.
+    #[must_use]
+    pub fn n_rs_seq(&self) -> u32 {
+        unsafe { llama_cpp_sys_2::llama_n_rs_seq(self.context.as_ptr()) }
+    }
+
     /// Gets the size of the context.
     #[must_use]
     pub fn n_ctx(&self) -> u32 {
@@ -662,6 +669,14 @@ impl<'model> LlamaContext<'model> {
         } else {
             Some(LlamaToken(token))
         }
+    }
+
+    /// Bytes this context holds on every device: caches, running states and work
+    /// buffers, as llama.cpp allocated them. The model's weights are not in it.
+    #[cfg(feature = "common")]
+    #[must_use]
+    pub fn context_bytes(&self) -> usize {
+        unsafe { llama_cpp_sys_2::llama_rs_context_bytes(self.context.as_ptr()) }
     }
 
     /// Print a breakdown of per-device memory use to the default logger.

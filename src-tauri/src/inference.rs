@@ -98,6 +98,72 @@ struct ResidentContext {
     processor_only: bool,
     mtp_active: bool,
     live_tokens: Vec<LlamaToken>,
+    way_points: Vec<WayPoint>,
+}
+
+/// A point inside what the live context has read that it can go back to, for engines that
+/// cannot rewind. Only their running state is copied: the rest is still in the context.
+/// So it stays small however long the chat is (50 MB for Qwen3.5 4B, where a whole copy
+/// grows with every word and is refused when memory is short), and several fit.
+struct WayPoint {
+    /// Tokens read at this point.
+    at: usize,
+    state: SeqState,
+}
+
+/// Tokens read between two way points in a long prompt.
+const WAY_POINT_EVERY: usize = 4_096;
+
+/// A prompt with this much to read also gets a way point just before its end: the next
+/// question about the same document parts there.
+const LONG_READ: usize = 1_024;
+
+/// The furthest way point inside the `shared` start of the new prompt, when it saves
+/// clearly more reading than the `reused` tokens already there.
+fn way_point_to_use(points: &[usize], shared: usize, reused: usize) -> Option<usize> {
+    points.iter().copied().filter(|&at| at <= shared && at >= reused + MIN_PREFIX_REUSE).max()
+}
+
+/// Which way point to give up when they do not all fit: the one whose neighbours are
+/// closest together, so the rest stay spread over the text. Never the newest.
+fn way_point_to_drop(points: &[usize]) -> Option<usize> {
+    let gap = |i: usize| points[i + 1] - if i == 0 { 0 } else { points[i - 1] };
+    (0..points.len().saturating_sub(1)).min_by_key(|&i| gap(i))
+}
+
+/// Go back to way point `at`: its running state, and every later word forgotten.
+fn return_to_way_point(ctx: &mut LlamaContext, points: &[WayPoint], at: usize) -> bool {
+    let Some(point) = points.iter().find(|point| point.at == at) else {
+        return false;
+    };
+    ctx.state_seq_set(&point.state, 0).is_ok()
+        && matches!(ctx.clear_kv_cache_seq(Some(0), Some(at as u32), None), Ok(true))
+        && ctx.kv_cache_seq_pos_max(0) == at as i32 - 1
+}
+
+/// Keep a way point after `at` tokens, within the memory all saved states share.
+fn keep_way_point(ctx: &LlamaContext, points: &mut Vec<WayPoint>, at: usize) {
+    if no_checkpoints() || points.last().is_some_and(|last| last.at >= at) {
+        return;
+    }
+    let Ok(state) = ctx.state_seq_get(0, LlamaStateSeqFlags::PARTIAL_ONLY) else {
+        return;
+    };
+    points.push(WayPoint { at, state });
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let available = crate::hardware::available_memory_bytes(&sys) as usize;
+    let others = total_snapshot_bytes();
+    while !snapshot_fits_budget(others, 0, points.iter().map(|point| point.state.byte_len()).sum(), available).0 {
+        let places: Vec<usize> = points.iter().map(|point| point.at).collect();
+        match way_point_to_drop(&places) {
+            Some(index) => drop(points.remove(index)),
+            None => {
+                points.clear();
+                return;
+            }
+        }
+    }
 }
 
 /// Pure reuse predicate for `ResidentContext`.
@@ -220,8 +286,9 @@ pub(crate) fn clear_mtp_draft_model() {
 }
 
 /// What the loaded engine and its helper have taught `DraftDepth` so far, kept
-/// from one answer to the next.
-static DRAFT_DEPTH: Mutex<Option<DraftDepth>> = Mutex::new(None);
+/// from one answer to the next: for the helper's guesses, and for the words copied
+/// from the text so far.
+static DRAFT_DEPTH: Mutex<Option<(DraftDepth, DraftDepth)>> = Mutex::new(None);
 
 /// Where to place the companion MTP speculative drafter relative to the target model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,27 +306,17 @@ enum MtpPlacement {
     Skip,
 }
 
-fn mtp_explicitly_requested() -> bool {
-    std::env::var("GREENCUBE_MTP")
-        .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
-}
-
 fn decide_mtp_placement(
     target_on_gpu: bool,
     ladder_allows_gpu_mtp: bool,
-    explicit_cpu_mtp: bool,
 ) -> MtpPlacement {
-    match (target_on_gpu, ladder_allows_gpu_mtp, explicit_cpu_mtp) {
-        (true, true, _) => MtpPlacement::Gpu,
-        (true, false, _) => MtpPlacement::Skip,
-        // On CPU, batch verification is compute-bound rather than memory-bandwidth
-        // free: 3-run medians on Core Ultra 5 125U (Clang-cl AVX-VNNI, 19 Dec)
-        // measured n_max=2 at -11.1% on Cube 4B (11.00 vs 12.38 tok/s) and -8.5%
-        // on Cube 2B (20.51 vs 22.41 tok/s), n_max=3 break-even (1.003x), and
-        // n_max=5 at -25.2%. Skip MTP on CPU by default to save RAM, load time,
-        // and decode speed; keep GREENCUBE_MTP=1 for manual experiments.
-        (false, _, true) => MtpPlacement::Cpu,
-        (false, _, false) => MtpPlacement::Skip,
+    match (target_on_gpu, ladder_allows_gpu_mtp) {
+        (true, true) => MtpPlacement::Gpu,
+        (true, false) => MtpPlacement::Skip,
+        // A fixed number of guesses made processors slower in chat, so the helper used
+        // to stay off there. `DraftDepth` rests when guessing does not pay (Gemma E4B on
+        // a Core Ultra 5 125U, 23 Dec 2026: chat -3 to +1%, corrections and JSON +80%).
+        (false, _) => MtpPlacement::Cpu,
     }
 }
 
@@ -281,7 +338,6 @@ pub fn load_mtp_companion(
     let placement = decide_mtp_placement(
         use_gpu,
         crate::runtime::gpu_mtp_allowed(),
-        mtp_explicitly_requested(),
     );
     let loaded: Option<(LlamaModel, bool)> = match placement {
         MtpPlacement::Skip => {
@@ -561,7 +617,6 @@ pub fn prime_instructions_giving_way(backend: &LlamaBackend, model: &LlamaModel,
 }
 
 fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: &[String], n_ctx: u32, give_way: bool) -> Result<usize> {
-    use std::sync::atomic::Ordering;
     if no_checkpoints() {
         return Ok(0);
     }
@@ -602,7 +657,7 @@ fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: 
         // rules come right after the everyday instructions, read just before them.
         let mut pos = restore_checkpoint(&mut ctx, model_key, ctx_window, instr_slice);
         while pos < shared {
-            if give_way && CHAT_WAITING.load(Ordering::Relaxed) {
+            if give_way && someone_waits() {
                 log::info!("Read-ahead stopped for a new message at {pos} of {shared} tokens");
                 return Ok(0);
             }
@@ -647,8 +702,27 @@ fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: 
     Ok(shared)
 }
 
-/// Set while a chat message waits for the engine: a read-ahead stops between pieces.
-pub static CHAT_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many wait for the engine: a chat message, a coding agent, a change of engine.
+/// Work done ahead of time stops between two pieces for them.
+static ENGINE_WANTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Held from before the engine's lock is asked for until it is there.
+pub struct EngineWanted(());
+
+pub fn engine_wanted() -> EngineWanted {
+    ENGINE_WANTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    EngineWanted(())
+}
+
+impl Drop for EngineWanted {
+    fn drop(&mut self) {
+        ENGINE_WANTED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn someone_waits() -> bool {
+    ENGINE_WANTED.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
 
 /// Read the start the next message's prompt will share (instructions and the whole
 /// conversation so far) while the person reads the answer, and keep it as a checkpoint.
@@ -656,9 +730,8 @@ pub static CHAT_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// Cube 4B with a graphics card, far longer on a processor (robot logs, 11-12). Stops as
 /// soon as a message is waiting; returns the tokens now kept (0 for none).
 pub fn read_ahead(backend: &LlamaBackend, model: &LlamaModel, text: &str, n_ctx: u32) -> Result<usize> {
-    use std::sync::atomic::Ordering;
     let tokens = model.str_to_token(text, AddBos::Always).context("Failed to tokenize the conversation")?;
-    if tokens.len() < MIN_PREFIX_REUSE || CHAT_WAITING.load(Ordering::Relaxed) {
+    if tokens.len() < MIN_PREFIX_REUSE || someone_waits() {
         return Ok(0);
     }
     let model_key = model.identity_key();
@@ -681,7 +754,7 @@ pub fn read_ahead(backend: &LlamaBackend, model: &LlamaModel, text: &str, n_ctx:
     let chunk = 128usize;
     let clock = std::time::Instant::now();
     while pos < tokens.len() {
-        if CHAT_WAITING.load(Ordering::Relaxed) {
+        if someone_waits() {
             log::info!("Read-ahead stopped for a new message at {pos} of {} tokens", tokens.len());
             return Ok(0);
         }
@@ -877,7 +950,11 @@ fn disk_cache_model_sig(model: &LlamaModel, quantized_kv: bool) -> u64 {
     let n_params = model.n_params();
     let kv_tag = kv_cache_mode_tag(quantized_kv);
     let cpu = is_processor_only_context();
-    let sig = format!("v{DISK_CACHE_VERSION}|{arch}|{name}|{size}|{n_params}|{kv_tag}|cpu={cpu}");
+    // A state saved with room to step back only loads into a context with the same room.
+    let step_back = if can_rewind(model) { 0 } else { step_back_room() };
+    // A new llama.cpp reads the text itself: what another one computed is not quite the same.
+    let engine = llama_cpp_2::LLAMA_CPP_VERSION;
+    let sig = format!("v{DISK_CACHE_VERSION}|{engine}|{arch}|{name}|{size}|{n_params}|{kv_tag}|cpu={cpu}|back={step_back}");
     fnv1a_64(sig.as_bytes())
 }
 
@@ -1166,6 +1243,278 @@ fn save_disk_chat(ctx: &LlamaContext, model: &LlamaModel, quantized_kv: bool, to
 }
 
 // --- Zero-RAM Prompt Lookup Decoding (n-gram speculative drafting for ALL models) ---
+
+/// Most words Prompt Lookup guesses in one step.
+const PROMPT_LOOKUP_DRAFT: usize = 6;
+/// Room for the helper model's guesses in one step, not a target: `DraftDepth` goes one
+/// deeper only while that is faster on this computer, so slow ones never get near it.
+const DEEPEST_DRAFT: i32 = 32;
+
+/// llama.cpp's Vulkan engine has a separate graphics program for a step of 1, 2, ... 8
+/// words and one kind for all longer ones, and makes each when it is first needed. On a
+/// new install that took an Intel laptop chip 6.8 and 9.3 s, in the middle of an answer.
+const STEP_SIZES: usize = 9;
+
+/// How many guesses a step may hold until every size is ready: the engine's key and the
+/// number. An engine that is not in here has no limit.
+static PREPARED_GUESSES: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+
+fn prepared_guesses(model_key: usize) -> usize {
+    match PREPARED_GUESSES.lock().as_deref() {
+        Ok(Some((key, guesses))) if *key == model_key => *guesses,
+        _ => usize::MAX,
+    }
+}
+
+fn set_prepared_guesses(model_key: usize, guesses: usize) {
+    if let Ok(mut prepared) = PREPARED_GUESSES.lock() {
+        *prepared = Some((model_key, guesses));
+    }
+}
+
+/// Take a step of each size once, on a small conversation that is thrown away, while
+/// nobody waits. Stops between two sizes for a message or after `patience`, and goes on
+/// from there the next time; until then answers guess only as far as is ready.
+pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: std::time::Duration) {
+    let on_vulkan = crate::engine_backends::gpu_engine() == Some(crate::engine_backends::GpuEngine::Vulkan) && !is_processor_only_context();
+    let guesses = prompt_lookup_enabled() && can_undo_guesses(can_rewind(model), step_back_room());
+    if !on_vulkan || !guesses {
+        return;
+    }
+    let model_key = model.identity_key();
+    let first = match PREPARED_GUESSES.lock().as_deref() {
+        Ok(Some((key, usize::MAX))) if *key == model_key => return,
+        // `guesses` ready means steps of up to `guesses + 1` words are.
+        Ok(Some((key, guesses))) if *key == model_key && *guesses > 0 => guesses + 2,
+        _ => 1,
+    };
+    let clock = std::time::Instant::now();
+    let stop = || someone_waits() || clock.elapsed() >= patience;
+    if first == 1 && !prepare_reading(backend, model, stop) {
+        set_prepared_guesses(model_key, 0);
+        log::info!("Steps are made ready later");
+        return;
+    }
+    let took = walk_step_sizes(model_key, first, stop, {
+        let mut context = None;
+        move |size| {
+            if context.is_none() {
+                let params = context_params_at(256, should_use_quantized_kv(model)).with_n_batch(32).with_n_ubatch(32);
+                context = Some(model.new_context(backend, params).context("no room for a small conversation")?);
+            }
+            let ctx = context.as_mut().expect("made just above");
+            ctx.clear_kv_cache();
+            let word = *model.str_to_token("ok", AddBos::Always)?.first().context("no words")?;
+            let mut batch = LlamaBatch::new(size, 1);
+            for at in 0..size {
+                // Every word's output is asked for, as when guesses are checked.
+                batch.add(word, at as i32, &[0], true)?;
+            }
+            ctx.decode(&mut batch)?;
+            ctx.synchronize();
+            Ok(())
+        }
+    });
+    if !took.is_empty() {
+        log::info!("Steps made ready from {first} words on, ms {took:?}");
+    }
+}
+
+/// Words read one after the other in one conversation. llama.cpp reads up to 32, up to 64
+/// and more words at once with a program each, and takes others again when the message times
+/// the conversation is large, as in every real chat: hence the long start. The instructions
+/// bring the first one, but not when they come from the disk, as after a new graphics
+/// driver: the first message then waited 6 to 7 s (Gemma E2B, Core Ultra 5, 25 Dec).
+const MESSAGE_SIZES: [usize; 3] = [512, 48, 24];
+
+/// What every first answer needs before its first word: reading a message, and the helper.
+/// False when a message is waiting or the time is up.
+fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -> bool) -> bool {
+    const AT_ONCE: usize = 128;
+    let mut took = Vec::new();
+    let mut read_all = || -> Result<bool> {
+        let params = context_params_at(1024, should_use_quantized_kv(model))
+            .with_n_batch(AT_ONCE as u32)
+            .with_n_ubatch(AT_ONCE as u32);
+        let mut ctx = model.new_context(backend, params).context("no room for a small conversation")?;
+        let word = *model.str_to_token("ok", AddBos::Always)?.first().context("no words")?;
+        let mut batch = LlamaBatch::new(AT_ONCE, 1);
+        let mut at = 0;
+        for size in MESSAGE_SIZES {
+            let started = std::time::Instant::now();
+            let end = at + size;
+            while at < end {
+                if stop() {
+                    return Ok(false);
+                }
+                batch.clear();
+                for _ in 0..AT_ONCE.min(end - at) {
+                    batch.add(word, at as i32, &[0], at + 1 == end)?;
+                    at += 1;
+                }
+                ctx.decode(&mut batch)?;
+                ctx.synchronize();
+            }
+            took.push(started.elapsed().as_millis());
+        }
+        Ok(true)
+    };
+    match read_all() {
+        Ok(true) => {}
+        Ok(false) => return false,
+        Err(error) => log::info!("Reading not made ready: {error}"),
+    }
+    if stop() {
+        return false;
+    }
+    let started = std::time::Instant::now();
+    if let Err(error) = prepare_helper(backend, model) {
+        log::info!("Helper not made ready: {error}");
+    }
+    took.push(started.elapsed().as_millis());
+    log::info!("Reading made ready, ms {took:?} (messages of {MESSAGE_SIZES:?} words, helper)");
+    true
+}
+
+/// The helper's context: the engine's own settings, in small batches.
+fn helper_params(params: LlamaContextParams, window: u32, on_card: bool) -> LlamaContextParams {
+    let params = params
+        .with_n_ctx(NonZeroU32::new(window))
+        .with_context_type(llama_cpp_2::context::params::LlamaContextType::Mtp)
+        .with_n_batch(64)
+        .with_n_ubatch(64);
+    if on_card { params } else { params.with_op_offload(false) }
+}
+
+/// The helper has programs of its own on the graphics chip: for reading a message, for a
+/// guess, and for reading what became of it. Made ready with one round in a small
+/// conversation; in the first answer they took 11 s (Gemma E2B, Core Ultra 5, 25 Dec).
+fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
+    const WINDOW: u32 = 256;
+    if !mtp_enabled() {
+        return Ok(());
+    }
+    // Kept locked, so the helper cannot be unloaded meanwhile.
+    let slot = mtp_draft_slot().lock().map_err(|_| anyhow::anyhow!("the helper is not available"))?;
+    let Some(helper) = slot.as_ref().filter(|h| h.on_gpu && h.target_model_sig == (model.size(), model.n_vocab())) else {
+        return Ok(());
+    };
+    let params = || context_params_at(WINDOW, should_use_quantized_kv(model)).with_n_batch(64).with_n_ubatch(64);
+    let ctx = model.new_context(backend, params())?;
+    let draft_ctx = helper.draft_model.new_context_with_ctx_other(backend, helper_params(params(), WINDOW, true), &ctx)?;
+    let settings = llama_cpp_2::speculative::MtpSpeculativeParams { n_max: 1, n_min: 0, p_min: 0.0 };
+    let mut mtp = llama_cpp_2::speculative::MtpSpeculative::new(ctx, draft_ctx, settings)?;
+
+    let word = *model.str_to_token("ok", AddBos::Always)?.first().context("no words")?;
+    let mut read = vec![word; 24];
+    mtp.begin(&read)?;
+    let mut batch = LlamaBatch::new(read.len(), 1);
+    for at in 0..read.len() {
+        batch.add(word, at as i32, &[0], at + 1 == read.len())?;
+    }
+    mtp.target_context_mut().decode(&mut batch)?;
+    mtp.process(&batch)?;
+    for _ in 0..2 {
+        let at = read.len() as i32;
+        let Some(guess) = mtp.draft(at, word, &read, 1)?.first().copied() else { break };
+        batch.clear();
+        batch.add(word, at, &[0], true)?;
+        batch.add(guess, at + 1, &[0], true)?;
+        mtp.target_context_mut().decode(&mut batch)?;
+        mtp.process(&batch)?;
+        mtp.accept(1)?;
+        read.extend([word, guess]);
+    }
+    mtp.target_context_mut().synchronize();
+    Ok(())
+}
+
+/// The order of `prepare_step_sizes`, apart from the engine: runs `step` for each size
+/// from `first` on and notes how far it got. Returns what each took, in milliseconds.
+fn walk_step_sizes(model_key: usize, first: usize, stop: impl Fn() -> bool, mut step: impl FnMut(usize) -> Result<()>) -> Vec<u128> {
+    let mut took = Vec::new();
+    for size in first..=STEP_SIZES {
+        if stop() {
+            set_prepared_guesses(model_key, size.saturating_sub(2));
+            log::info!("Steps of {size} words and more are made ready later");
+            return took;
+        }
+        let started = std::time::Instant::now();
+        if let Err(error) = step(size) {
+            // Better a pause than an engine that never guesses again.
+            log::info!("Steps not made ready: {error}");
+            break;
+        }
+        took.push(started.elapsed().as_millis());
+    }
+    set_prepared_guesses(model_key, usize::MAX);
+    took
+}
+
+/// Words every conversation with the engine in use can take back after a wrong guess,
+/// decided once as it loads (`decide_step_back_room`). Fitting an engine to the card,
+/// before it loads, leaves it out: it is only ever taken when it is small.
+static STEP_BACK_ROOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn step_back_room() -> u32 {
+    STEP_BACK_ROOM.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The room to take back a guess may cost this share of the engine's own size.
+const STEP_BACK_SHARE: u64 = 100;
+
+fn step_back_is_cheap(extra: u64, engine: u64) -> bool {
+    extra <= engine / STEP_BACK_SHARE
+}
+
+/// Decide whether this engine's conversations keep room to take back wrong guesses.
+/// Only models with a running state (Qwen3.5, LFM2, Nemotron-H...) need it asked for.
+/// Some keep a few numbers per word, others a whole copy of the state (Nemotron 3 Nano
+/// 4B: 81 MB grew to 568), so the difference is measured on two tiny conversations.
+/// Compared with the engine's size, not with free memory: the answer must stay the same
+/// between two starts, or the conversations saved on disk would no longer load.
+pub(crate) fn decide_step_back_room(backend: &LlamaBackend, model: &LlamaModel) {
+    let bytes = |room: u32| -> Option<u64> {
+        let params = context_params_at(256, should_use_quantized_kv(model))
+            .with_n_batch(32)
+            .with_n_ubatch(32)
+            .with_n_rs_seq(room);
+        // llama.cpp gives no room to a model that cannot step back whatever it is asked.
+        model.new_context(backend, params).ok().filter(|context| context.n_rs_seq() == room).map(|context| context.context_bytes() as u64)
+    };
+    let wanted = PROMPT_LOOKUP_DRAFT as u32;
+    let room = if !prompt_lookup_enabled() || can_rewind(model) {
+        0
+    } else if let (Some(without), Some(with)) = (bytes(0), bytes(wanted)) {
+        let extra = with.saturating_sub(without);
+        let cheap = step_back_is_cheap(extra, model.size());
+        log::info!(
+            "Room to take back {wanted} words: {} KB more per conversation, {}",
+            extra / 1024,
+            if cheap { "kept" } else { "too much for this engine, so no guessing from the text" }
+        );
+        if cheap { wanted } else { 0 }
+    } else {
+        0
+    };
+    STEP_BACK_ROOM.store(room, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a wrong guess can be undone: the model keeps one entry per word, or its
+/// running state can be taken back by a whole guess.
+fn can_undo_guesses(rewinds: bool, step_back: u32) -> bool {
+    rewinds || step_back as usize >= PROMPT_LOOKUP_DRAFT
+}
+
+/// Take back every word from `from` on. llama.cpp may refuse for a model with a running
+/// state; writing on would then mix the wrong guesses into the answer.
+fn undo_guesses(ctx: &mut LlamaContext, from: i32) -> Result<()> {
+    match ctx.clear_kv_cache_seq(Some(0), Some(from as u32), None) {
+        Ok(true) => Ok(()),
+        Ok(false) => anyhow::bail!("The engine could not take back its wrong guesses"),
+        Err(error) => Err(error).context("The engine could not take back its wrong guesses"),
+    }
+}
 
 fn prompt_lookup_enabled() -> bool {
     !std::env::var("GREENCUBE_PROMPT_LOOKUP")
@@ -1776,6 +2125,7 @@ pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContext
         .with_n_threads(n_threads)
         .with_n_threads_batch(n_threads_batch)
         .with_n_batch(safe_ctx.min(2048))
+        .with_n_rs_seq(step_back_room())
         .with_swa_full(!use_compact_swa());
     // Measuring only: a smaller micro-batch for the card's compute buffer.
     if let Some(ubatch) = std::env::var("GREENCUBE_UBATCH").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
@@ -3844,8 +4194,12 @@ where
         None
     };
 
+    let mut way_points: Vec<WayPoint> = Vec::new();
     let (mut handle, ctx_window, actual_qkv, live_tokens_opt) = match reused_resident {
-        Some(res) => (res.handle, res.n_ctx, res.quantized_kv, Some(res.live_tokens)),
+        Some(res) => {
+            way_points = res.way_points;
+            (res.handle, res.n_ctx, res.quantized_kv, Some(res.live_tokens))
+        }
         None => {
             // SAFETY: when `use_resident` is true, LoadedModel::drop and
             // clear_mtp_draft_model() + forget_prefix_cache() always drop
@@ -3868,34 +4222,16 @@ where
                     let static_draft: &'static LlamaModel = unsafe { &*ptr };
                     let target_ctx_len = ctx.n_ctx();
                     let (draft_params, _) = build_ctx_params_inner(target_ctx_len, actual_qkv, false);
-                    let draft_params = draft_params
-                        .with_n_ctx(std::num::NonZeroU32::new(target_ctx_len))
-                        .with_context_type(llama_cpp_2::context::params::LlamaContextType::Mtp)
-                        .with_n_batch(64)
-                        .with_n_ubatch(64);
-                    let draft_params = if draft_on_gpu {
-                        draft_params
-                    } else {
-                        draft_params.with_op_offload(false)
-                    };
+                    let draft_params = helper_params(draft_params, target_ctx_len, draft_on_gpu);
                     match static_draft.new_context_with_ctx_other(backend, draft_params, &ctx) {
                         Ok(draft_ctx) => {
-                            // Hardware-adaptive MTP draft depth (11 Dec paired sweep on Intel iGPU):
-                            // Integrated GPUs & CPU are memory-bandwidth bound, so n_max=2 avoids wasted
-                            // draft verification work and wins on both Cube 2B (21.74 vs 20.60 tok/s)
-                            // and Cube 4B (12.30 vs 10.68 tok/s, 172s vs 190s). Discrete GPUs with fast
-                            // dedicated VRAM may go to 4. This is the limit: `DraftDepth` finds the best
-                            // depth below it while writing.
-                            let default_n_max = if graphics_is_integrated() || is_processor_only_context() || !draft_on_gpu {
-                                2
-                            } else {
-                                4
-                            };
+                            // Only the ceiling, the same for every computer: `DraftDepth`
+                            // finds the best depth below it while writing.
                             let n_max = std::env::var("GREENCUBE_MTP_N_MAX")
                                 .ok()
                                 .and_then(|v| v.trim().parse::<i32>().ok())
-                                .filter(|&n| (1..=16).contains(&n))
-                                .unwrap_or(default_n_max);
+                                .filter(|n| (1..=DEEPEST_DRAFT).contains(n))
+                                .unwrap_or(DEEPEST_DRAFT);
                             let mtp_params = llama_cpp_2::speculative::MtpSpeculativeParams {
                                 n_max,
                                 n_min: 0,
@@ -3963,9 +4299,22 @@ where
     // Try live in-place KV reuse on the resident context first (0 ms memcpy!),
     // then fall back to PREFIX_CACHE / CHECKPOINT snapshots.
     let mut reused = 0usize;
+    let use_way_points = use_resident && !can_rewind(model);
     if let Some(live_tokens) = live_tokens_opt.as_ref() {
         let candidate = reusable_prefix_len(live_tokens, &tokens, can_rewind(model));
-        if candidate > 0 {
+        let shared = common_prefix_len(live_tokens, &tokens).min(n_tokens.saturating_sub(1));
+        way_points.retain(|point| point.at <= shared);
+        let places: Vec<usize> = way_points.iter().map(|point| point.at).collect();
+        let saved_elsewhere = checkpoint_covers(model_key, ctx_window, &tokens);
+        let way_point = way_point_to_use(&places, shared, candidate).filter(|&at| at >= saved_elsewhere);
+        if let Some(at) = way_point {
+            if return_to_way_point(handle.target_ctx_mut(), &way_points, at) {
+                reused = at;
+            } else {
+                log::warn!("Could not go back to a way point; reading it again");
+                handle.target_ctx_mut().clear_kv_cache();
+            }
+        } else if candidate > 0 {
             if handle.target_ctx_mut().clear_kv_cache_seq(Some(0), Some(candidate as u32), None).is_ok() {
                 let pos_min = handle.target_ctx().kv_cache_seq_pos_min(0);
                 if window_intact(pos_min, candidate, sliding_window(model)) {
@@ -4017,6 +4366,8 @@ where
             checkpoint_at = Some(at);
         }
     }
+    // A state restored from elsewhere holds only its own start of the prompt.
+    way_points.retain(|point| point.at <= reused);
     LAST_TOKENS_READ.store(n_tokens - reused, std::sync::atomic::Ordering::Relaxed);
     if reused > 0 {
         log::info!(
@@ -4024,6 +4375,7 @@ where
             n_tokens - reused
         );
     }
+    let near_end = (use_way_points && n_tokens - reused >= LONG_READ).then(|| n_tokens - MIN_PREFIX_REUSE);
     let mut pos = reused;
     while pos < n_tokens {
         if let Some(check) = keep_going {
@@ -4033,10 +4385,12 @@ where
         }
         let end = (pos + prefill_chunk).min(n_tokens);
         // Stop the batch exactly at the checkpoint, so the state there can be kept.
-        let end = match checkpoint_at {
-            Some(at) if pos < at && at < end => at,
-            _ => end,
-        };
+        let end = [checkpoint_at, near_end].into_iter().flatten().filter(|&at| pos < at && at < end).min().unwrap_or(end);
+        let last_point = way_points.last().map_or(0, |point| point.at);
+        let keep_point = use_way_points
+            && end < n_tokens
+            && end >= MIN_PREFIX_REUSE
+            && (checkpoint_at == Some(end) || near_end == Some(end) || end >= last_point + WAY_POINT_EVERY);
         let mut batch = LlamaBatch::new(end - pos, 1);
         for (i, &token) in tokens[pos..end].iter().enumerate() {
             let actual_pos = pos + i;
@@ -4065,6 +4419,9 @@ where
         if checkpoint_at == Some(end) {
             remember_checkpoint(handle.target_ctx(), model_key, ctx_window, tokens[..end].to_vec());
         }
+        if keep_point {
+            keep_way_point(handle.target_ctx(), &mut way_points, end);
+        }
         pos = end;
     }
 
@@ -4079,22 +4436,27 @@ where
     let mut read_tokens = tokens.clone();
     const STOP_MARKERS: &[&str] = &["<|eot_id|>", "<|im_end|>"];
 
-    let pld_on = prompt_lookup_enabled() && can_rewind(model);
+    let pld_on = prompt_lookup_enabled() && can_undo_guesses(can_rewind(model), handle.target_ctx().n_rs_seq());
 
     let stop_reason = if handle.mtp_mut().is_some() {
         let mtp = handle.mtp_mut().expect("checked above");
         let _ = mtp.begin(&tokens);
         let mut next_token = sampler.pick_ith(mtp.target_context(), -1);
-        let mut verify_batch = LlamaBatch::new(10, 1);
-        let mut accepted_batch = LlamaBatch::new(10, 1);
+        let deepest = mtp.n_max();
+        let mut verify_batch = LlamaBatch::new(deepest.max(PROMPT_LOOKUP_DRAFT) + 1, 1);
+        let mut accepted_batch = LlamaBatch::new(PROMPT_LOOKUP_DRAFT + 1, 1);
         let mut drafted_total = 0usize;
         let mut accepted_total = 0usize;
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
-        let deepest = mtp.n_max();
         let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
+        let prepared = prepared_guesses(model.identity_key());
         let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
-        let mut depth = learned.filter(|depth| depth.deepest() == deepest).unwrap_or_else(|| DraftDepth::new(deepest));
+        let (mut depth, mut copied) = learned
+            .filter(|(depth, _)| depth.deepest() == deepest)
+            .unwrap_or_else(|| (DraftDepth::new(deepest), DraftDepth::copied(PROMPT_LOOKUP_DRAFT)));
+        depth.begin_answer();
+        copied.begin_answer();
         // The first step of an answer can include one-off work of the graphics driver.
         let mut first_step = true;
 
@@ -4127,24 +4489,34 @@ where
 
             // Hybrid Prompt Lookup + MTP: when the model is quoting, summarizing, or
             // editing text already in the prompt/chat (exact 5-gram+ match, avoiding
-            // accidental 4-gram matches on general Q&A), verify up to 6 tokens in one
-            // pass without running the MTP drafter; otherwise fall back seamlessly to MTP.
-            let pld_draft = if pld_on && rem_after > 0 {
-                prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(6))
+            // accidental 4-gram matches on general Q&A), copy the words that followed
+            // there instead of running the MTP drafter, as long as that is the faster
+            // of the two for this text.
+            let mut pld_draft = if pld_on && rem_after.min(prepared) > 0 {
+                prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(PROMPT_LOOKUP_DRAFT).min(prepared))
             } else {
                 Vec::new()
             };
-            let using_pld = !pld_draft.is_empty();
+            let using_pld = !pld_draft.is_empty() && (fixed_depth || copied.preferred_to(&depth));
+            if using_pld && !fixed_depth {
+                pld_draft.truncate(copied.next_copied());
+            }
+            let mut silent_guess = None;
             let raw_draft = if using_pld {
                 pld_draft
             } else if rem_after > 0 {
-                let guesses = if fixed_depth { deepest } else { depth.next() };
+                let wanted = if fixed_depth { deepest } else { depth.next() };
+                let guesses = wanted.min(prepared);
+                if guesses == 0 && depth.wants_silent_guess() {
+                    let guess = mtp.draft(n_cur, next_token, &read_tokens, 1).unwrap_or_default();
+                    silent_guess = guess.first().copied();
+                }
                 mtp.draft(n_cur, next_token, &read_tokens, guesses.min(rem_after)).unwrap_or_default()
             } else {
                 Vec::new()
             };
-            let mtp_draft_pending = !using_pld && !raw_draft.is_empty();
-            let max_step_draft = if using_pld { 6 } else { 4 };
+            let mtp_draft_pending = !using_pld && (!raw_draft.is_empty() || silent_guess.is_some());
+            let max_step_draft = if using_pld { PROMPT_LOOKUP_DRAFT } else { deepest };
             let draft_len = raw_draft.len().min(rem_after).min(max_step_draft);
             let draft = &raw_draft[..draft_len];
             if using_pld {
@@ -4228,9 +4600,7 @@ where
             }
 
             if (n_accepted as usize) < draft.len() {
-                let _ = mtp
-                    .target_context_mut()
-                    .clear_kv_cache_seq(Some(0), Some(n_cur as u32), None);
+                undo_guesses(mtp.target_context_mut(), n_cur)?;
             }
             if mtp_draft_pending {
                 let _ = mtp.accept(n_accepted);
@@ -4248,34 +4618,44 @@ where
                 Some(tok) => tok,
                 None => sampler.pick_ith(mtp.target_context(), draft.len() as i32),
             };
-            if !using_pld {
-                let seconds = (!first_step).then(|| step_started.elapsed().as_secs_f32());
+            let seconds = (!first_step && silent_guess.is_none()).then(|| step_started.elapsed().as_secs_f32());
+            if let Some(guess) = silent_guess {
+                depth.learn_silent(guess == next_token);
+            }
+            if using_pld {
+                copied.learn(draft.len(), n_accepted as usize, seconds);
+            } else {
                 depth.learn(draft.len(), n_accepted as usize, seconds);
+                if draft.is_empty() {
+                    copied.learn(0, 0, seconds);
+                }
             }
             first_step = false;
         };
+        let (best_depth, step_ms, copy_ms) = (depth.best(), depth.milliseconds(), copied.milliseconds());
         if let Ok(mut learned) = DRAFT_DEPTH.lock() {
-            *learned = Some(depth);
+            *learned = Some((depth, copied));
         }
 
         if drafted_total > 0 {
             log::info!(
-                "MTP speculative stats: accepted {accepted_total}/{drafted_total} drafts ({:.0}%)",
+                "MTP speculative stats: accepted {accepted_total}/{drafted_total} drafts ({:.0}%), best depth now {best_depth}, step ms by guesses {step_ms:?}",
                 (accepted_total as f64 / drafted_total as f64) * 100.0
             );
         }
         if pld_drafted_total > 0 {
             log::info!(
-                "Prompt Lookup stats (hybrid): accepted {pld_accepted_total}/{pld_drafted_total} drafts ({:.0}%)",
+                "Prompt Lookup stats (hybrid): accepted {pld_accepted_total}/{pld_drafted_total} drafts ({:.0}%), step ms by words {copy_ms:?}",
                 (pld_accepted_total as f64 / pld_drafted_total as f64) * 100.0
             );
         }
         reason
     } else if pld_on {
-        // Universal Zero-RAM Prompt Lookup Decoding for every non-MTP rewindable model
-        // (Qwen 4, Inkling 2, Llama 3, Phi-4, custom .gguf, etc.): 0 ms overhead on
+        // Universal Zero-RAM Prompt Lookup Decoding for every non-MTP model that can take
+        // a wrong guess back (`can_undo_guesses`): 0 ms overhead on
         // creative replies, 2x-3x faster on PDFs, rewrites, quotes, and code edits.
         let mut next_token = sampler.pick_ith(handle.target_ctx(), -1);
+        let prepared = prepared_guesses(model.identity_key());
         let mut verify_batch = LlamaBatch::new(10, 1);
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
@@ -4305,10 +4685,10 @@ where
             let rem_after = (n_prompt + max_tokens as i32 - n_cur - 1)
                 .min(ctx_window as i32 - n_cur - 2)
                 .max(0) as usize;
-            let draft = if rem_after > 0 {
+            let draft = if rem_after.min(prepared) > 0 {
                 // 4-gram minimum prevents wasted 3-gram guesses on ordinary prose while
                 // keeping ~80% draft acceptance on code editing & document rewrites.
-                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(6))
+                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(PROMPT_LOOKUP_DRAFT).min(prepared))
             } else {
                 Vec::new()
             };
@@ -4371,9 +4751,7 @@ where
             }
 
             if n_accepted < draft.len() {
-                let _ = handle
-                    .target_ctx_mut()
-                    .clear_kv_cache_seq(Some(0), Some(n_cur as u32), None);
+                undo_guesses(handle.target_ctx_mut(), n_cur)?;
             }
             pld_accepted_total += n_accepted;
 
@@ -4465,6 +4843,7 @@ where
                 processor_only: want_cpu,
                 mtp_active,
                 live_tokens: read_tokens,
+                way_points,
             });
         }
     } else {
@@ -4907,13 +5286,12 @@ mod tests {
         // An NVIDIA card keeps the long window, whichever engine it runs on.
         assert!(decide_quantized_kv(None, true, false, FitKvMode::Auto, false, false, Some(131_072), 40));
         // MTP placement gate honours the ladder's gpu_mtp_allowed decision,
-        // skips cross-device CPU MTP when target is on GPU, and skips CPU MTP
-        // by default unless explicitly opted in via GREENCUBE_MTP=1.
-        assert_eq!(decide_mtp_placement(true, true, false), MtpPlacement::Gpu);
-        assert_eq!(decide_mtp_placement(true, false, false), MtpPlacement::Skip);
-        assert_eq!(decide_mtp_placement(false, true, false), MtpPlacement::Skip);
-        assert_eq!(decide_mtp_placement(false, false, false), MtpPlacement::Skip);
-        assert_eq!(decide_mtp_placement(false, false, true), MtpPlacement::Cpu);
+        // skips cross-device CPU MTP when target is on GPU, and keeps the helper
+        // beside an engine that runs on the processor.
+        assert_eq!(decide_mtp_placement(true, true), MtpPlacement::Gpu);
+        assert_eq!(decide_mtp_placement(true, false), MtpPlacement::Skip);
+        assert_eq!(decide_mtp_placement(false, true), MtpPlacement::Cpu);
+        assert_eq!(decide_mtp_placement(false, false), MtpPlacement::Cpu);
     }
 
     #[test]
@@ -5143,6 +5521,82 @@ mod forced_artifact_grammar_tests {
     }
 
     #[test]
+    fn goes_back_to_the_furthest_way_point_the_new_prompt_still_shares() {
+        use super::way_point_to_use;
+        let points = [4_096, 8_192, 12_288];
+        assert_eq!(way_point_to_use(&points, 9_000, 0), Some(8_192));
+        assert_eq!(way_point_to_use(&points, 8_192, 0), Some(8_192));
+        assert_eq!(way_point_to_use(&points, 4_095, 0), None);
+        // Not for a handful of tokens more than is already there.
+        assert_eq!(way_point_to_use(&points, 9_000, 8_100), None);
+        assert_eq!(way_point_to_use(&[], 9_000, 0), None);
+    }
+
+    #[test]
+    fn gives_up_the_most_crowded_way_point_and_never_the_newest() {
+        use super::way_point_to_drop;
+        assert_eq!(way_point_to_drop(&[4_096, 8_192, 9_000, 16_384]), Some(1));
+        assert_eq!(way_point_to_drop(&[300, 8_192]), Some(0));
+        assert_eq!(way_point_to_drop(&[4_096]), None);
+        assert_eq!(way_point_to_drop(&[]), None);
+    }
+
+    #[test]
+    fn one_who_got_the_engine_does_not_hide_another_who_waits() {
+        let coding_agent = super::engine_wanted();
+        drop(super::engine_wanted());
+        assert!(super::someone_waits());
+        drop(coding_agent);
+    }
+
+    #[test]
+    fn answers_guess_only_as_far_as_the_steps_are_ready() {
+        use super::{prepared_guesses, walk_step_sizes, STEP_SIZES};
+        use std::cell::Cell;
+        // One test for all of it: the note is shared, and tests run side by side.
+        let (engine, other) = (0xA11CE, 0xB0B);
+        assert_eq!(prepared_guesses(engine), usize::MAX, "nothing prepared it, so nothing limits it");
+        let done = Cell::new(0);
+        let step = |size: usize| {
+            done.set(size);
+            Ok(())
+        };
+        // A message comes in before anything is ready, then after steps of 1 to 3 words.
+        walk_step_sizes(engine, 1, || true, step);
+        assert_eq!((done.get(), prepared_guesses(engine)), (0, 0));
+        walk_step_sizes(engine, 1, || done.get() == 3, step);
+        assert_eq!((done.get(), prepared_guesses(engine)), (3, 2));
+        assert_eq!(prepared_guesses(other), usize::MAX);
+        // It goes on where it stopped.
+        assert_eq!(walk_step_sizes(engine, prepared_guesses(engine) + 2, || false, step).len(), STEP_SIZES - 3);
+        assert_eq!((done.get(), prepared_guesses(engine)), (STEP_SIZES, usize::MAX));
+        // A failure lifts the limit instead of keeping it for good.
+        walk_step_sizes(engine, 1, || true, step);
+        walk_step_sizes(engine, 1, || false, |_| anyhow::bail!("no memory"));
+        assert_eq!(prepared_guesses(engine), usize::MAX);
+    }
+
+    #[test]
+    fn a_running_state_guesses_only_with_room_to_take_a_whole_guess_back() {
+        use super::{can_undo_guesses, PROMPT_LOOKUP_DRAFT};
+        assert!(can_undo_guesses(true, 0));
+        assert!(can_undo_guesses(false, PROMPT_LOOKUP_DRAFT as u32));
+        assert!(!can_undo_guesses(false, PROMPT_LOOKUP_DRAFT as u32 - 1));
+        assert!(!can_undo_guesses(false, 0));
+    }
+
+    /// Sizes measured on real engines: a few numbers per word are worth it, six whole
+    /// copies of a large running state are not.
+    #[test]
+    fn room_to_take_back_a_guess_must_be_small_next_to_the_engine() {
+        use super::step_back_is_cheap;
+        const MB: u64 = 1 << 20;
+        assert!(step_back_is_cheap(9 * MB, 2_600 * MB));
+        assert!(step_back_is_cheap(4 * MB, 1_000 * MB));
+        assert!(!step_back_is_cheap(487 * MB, 2_700 * MB));
+    }
+
+    #[test]
     fn prompt_lookup_finds_most_recent_exact_ngram_match() {
         use super::{prompt_lookup_draft, LlamaToken};
         let toks = |xs: &[i32]| xs.iter().copied().map(LlamaToken).collect::<Vec<_>>();
@@ -5196,6 +5650,12 @@ mod forced_artifact_grammar_tests {
         let (ok2, after2) = snapshot_fits_budget(172 * MB, 0, 175 * MB, 1_173 * MB);
         assert!(!ok2);
         assert_eq!(after2, 347 * MB);
+    }
+
+    #[test]
+    fn bindings_match_the_linked_llama_cpp() {
+        let wrong = llama_cpp_2::layout_mismatches();
+        assert!(wrong.is_empty(), "update the bindings in vendor/llama-cpp-sys-2/src: {wrong:#?}");
     }
 
     #[test]

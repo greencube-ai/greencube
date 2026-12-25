@@ -975,6 +975,7 @@
   "Remove project": "목록에서 프로젝트 제거",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "\"{name}\" 항목이 이 목록에서 제거됩니다. 폴더와 파일은 이 컴퓨터에 그대로 남습니다.",
   "Remove": "제거",
+  "Removing…": "제거하는 중…",
   "Connected": "연결됨",
   "Forget": "잊기",
   "Connect": "연결",

@@ -16,6 +16,13 @@ struct llama_vocab;
 extern "C" {
 #endif
 
+struct llama_rs_layout_entry {
+    const char * name;
+    size_t value;
+};
+
+const struct llama_rs_layout_entry * llama_rs_layout(size_t * count);
+
 llama_rs_status llama_rs_json_schema_to_grammar(
     const char * schema_json,
     bool force_gbnf,
@@ -60,6 +67,10 @@ int llama_rs_fit_params(
     enum ggml_log_level log_level);
 
 void llama_rs_memory_breakdown_print(const struct llama_context * ctx);
+
+// Bytes this context holds on every device: caches, running states and work buffers,
+// as llama.cpp allocated them. The model's weights are not in it.
+size_t llama_rs_context_bytes(const struct llama_context * ctx);
 
 struct llama_rs_mtp_speculative * llama_rs_mtp_speculative_init(
     struct llama_context * ctx_tgt,

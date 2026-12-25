@@ -975,6 +975,7 @@
   "Remove project": "إزالة المشروع",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "ستتم إزالة «{name}» من هذه القائمة. يبقى المجلد وملفاته على هذا الحاسوب.",
   "Remove": "إزالة",
+  "Removing…": "جارٍ الإزالة…",
   "Connected": "متصل",
   "Forget": "نسيان",
   "Connect": "اتصال",

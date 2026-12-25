@@ -54,6 +54,11 @@ Distributed under the LFM Open License v1.0. Commercial use is licensed only
 while the user or legal entity remains below the license's revenue threshold,
 unless a separate license applies. See LFM-Open-License-1.0.txt.
 
+LLVM OpenMP runtime (libomp.dll, Windows)
+-----------------------------------------
+Part of the LLVM Project (https://llvm.org), distributed under the Apache
+License 2.0 with LLVM Exceptions. See Apache-2.0.txt.
+
 Fonts
 -----
 Literata is distributed under the SIL Open Font License 1.1.

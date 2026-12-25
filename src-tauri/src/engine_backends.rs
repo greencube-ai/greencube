@@ -23,19 +23,16 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-/// The CUDA engine for this build's llama.cpp (b13129 / llama-cpp-sys-2 0.1.162),
-/// built by .github/workflows/build-cuda-engine.yml and served from
-/// models.greencube.app/engines/. A pack from another llama-cpp-sys-2 does not
-/// fit: after an upgrade, build and upload a new one, or set this to None and
-/// NVIDIA computers use Vulkan. The uploaded pack holds Windows libraries.
+/// The CUDA engine for this build's llama.cpp, built by build-cuda-engine.yml and
+/// served from models.greencube.app/engines/. A pack from another llama.cpp does not
+/// fit, and nothing in llama.cpp refuses it, so its folder ends with the version of
+/// llama-cpp-sys-2, which names the llama.cpp inside (`0.1.162-b13604`). None: NVIDIA
+/// computers use Vulkan, and scripts/check-release-version.mjs stops a release.
+/// The uploaded pack holds Windows libraries.
 #[cfg(not(windows))]
 pub static CUDA_PACK: Option<CudaPack> = None;
 #[cfg(windows)]
-pub static CUDA_PACK: Option<CudaPack> = Some(CudaPack {
-    folder: "cuda12-r2-llama-cpp-sys-2-0.1.162",
-    sha256: "85b69967cdb2992c8d1c8fa1f6cb9f929d51e8bd6cfc54e1ebcb5eb5fca70770",
-    bytes: 771_015_884,
-});
+pub static CUDA_PACK: Option<CudaPack> = None; // the pack for b13604 is not built yet
 
 pub struct CudaPack {
     /// Folder under C:\models\engines, and the zip's name on the server.
@@ -105,6 +102,10 @@ pub fn ensure_loaded() {
 #[cfg(feature = "dynamic-backends")]
 fn load() -> Option<GpuEngine> {
     use llama_cpp_2::llama_backend::load_backends_from_path;
+
+    if let Some(pack) = CUDA_PACK.as_ref() {
+        std::thread::spawn(move || remove_other_packs(pack));
+    }
 
     let Some(engine_dir) = engine_dir() else {
         // A development build run from target/: everything sits together in
@@ -293,9 +294,111 @@ fn download_and_unpack(pack: &CudaPack, zip_path: &std::path::Path, staging: &st
     Ok(())
 }
 
+/// What every pack's folder name holds, before the version it was built for.
+const PACK_NAME: &str = "-llama-cpp-sys-2-";
+
+/// Packs of other versions, about 1 GB each, are of no use to this one: delete them, with the notes and half
+/// downloads beside them. One that another running GreenCube has loaded stays until a later start.
+#[cfg_attr(not(feature = "dynamic-backends"), allow(dead_code))]
+fn remove_other_packs(current: &CudaPack) {
+    if let Some(engines) = current.dir().parent() {
+        remove_other_packs_in(engines, current.folder);
+    }
+}
+
+fn remove_other_packs_in(engines: &std::path::Path, current: &str) {
+    let Ok(entries) = std::fs::read_dir(engines) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_a_pack = name.starts_with("cuda") && name.contains(PACK_NAME);
+        let is_current = name.strip_prefix(current).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+        // A link is never followed: only what the app itself put here goes.
+        let Ok(kind) = entry.file_type() else { continue };
+        if !is_a_pack || is_current || kind.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let removed = if kind.is_dir() { remove_pack(&path) } else { std::fs::remove_file(&path) };
+        match removed {
+            Ok(()) => log::info!("Removed {name}, left by another version"),
+            Err(e) => log::info!("{name}, left by another version, stays for now: {e}"),
+        }
+    }
+}
+
+/// The engine's own library goes first. Windows keeps it while a program has it loaded, and then nothing else is
+/// touched; without it, the version it belongs to sees that the pack is gone and does not load half of one.
+fn remove_pack(dir: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join(CUDA_LIB_NAME)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => std::fs::remove_dir_all(dir),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn engines_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gc-engines-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn put_pack(engines: &std::path::Path, folder: &str) {
+        std::fs::create_dir_all(engines.join(folder)).unwrap();
+        for file in [CUDA_LIB_NAME, "cudart.dll"] {
+            std::fs::write(engines.join(folder).join(file), b"x").unwrap();
+        }
+    }
+
+    #[test]
+    fn only_the_packs_of_other_versions_are_removed() {
+        let engines = engines_folder("others");
+        let current = "cuda12-llama-cpp-sys-2-2.0.0-b2";
+        for folder in [current, "cuda12-llama-cpp-sys-2-2.0.0-b20", "cuda12-r2-llama-cpp-sys-2-1.0.0", "cuda-notes", "mine"] {
+            put_pack(&engines, folder);
+        }
+        for file in [".starts", ".nofit", ".zip.part"] {
+            std::fs::write(engines.join(format!("{current}{file}")), b"x").unwrap();
+            std::fs::write(engines.join(format!("cuda12-r2-llama-cpp-sys-2-1.0.0{file}")), b"x").unwrap();
+        }
+        remove_other_packs_in(&engines, current);
+        let mut left: Vec<String> = std::fs::read_dir(&engines).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let mut expected = vec![current.to_string(), "cuda-notes".into(), "mine".into()];
+        expected.extend([".starts", ".nofit", ".zip.part"].map(|file| format!("{current}{file}")));
+        expected.sort();
+        assert_eq!(left, expected);
+        assert!(engines.join(current).join(CUDA_LIB_NAME).is_file());
+        remove_other_packs_in(&engines.join("not-there"), current);
+        let _ = std::fs::remove_dir_all(&engines);
+    }
+
+    /// A real library, loaded the way an older GreenCube would have it.
+    #[cfg(windows)]
+    #[test]
+    fn a_pack_in_use_stays_whole() {
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::Foundation::FreeLibrary;
+        use windows::Win32::System::LibraryLoader::LoadLibraryW;
+        let engines = engines_folder("in-use");
+        let old = engines.join("cuda12-llama-cpp-sys-2-1.0.0");
+        put_pack(&engines, "cuda12-llama-cpp-sys-2-1.0.0");
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("version.dll");
+        std::fs::copy(system, old.join(CUDA_LIB_NAME)).unwrap();
+        let wide = HSTRING::from(old.join(CUDA_LIB_NAME).as_os_str());
+        // SAFETY: a system library copied under another name; `wide` outlives the call.
+        let loaded = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.unwrap();
+        remove_other_packs_in(&engines, "cuda12-llama-cpp-sys-2-2.0.0");
+        assert!(old.join(CUDA_LIB_NAME).is_file() && old.join("cudart.dll").is_file());
+        // SAFETY: loaded just above, and nothing from it is used.
+        unsafe { FreeLibrary(loaded) }.unwrap();
+        remove_other_packs_in(&engines, "cuda12-llama-cpp-sys-2-2.0.0");
+        assert!(!old.exists());
+        let _ = std::fs::remove_dir_all(&engines);
+    }
 
     #[test]
     fn the_cuda_pack_is_built_for_this_llama_cpp() {

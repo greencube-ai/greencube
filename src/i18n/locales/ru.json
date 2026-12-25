@@ -975,6 +975,7 @@
   "Remove project": "Убрать проект",
   "\"{name}\" will be removed from this list. The folder and its files stay on this computer.": "«{name}» будет убран из этого списка. Папка и её файлы останутся на этом компьютере.",
   "Remove": "Убрать",
+  "Removing…": "Убираем…",
   "Connected": "Подключено",
   "Forget": "Забыть",
   "Connect": "Подключить",

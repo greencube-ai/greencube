@@ -1657,6 +1657,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                 // "All of it" (u32::MAX) becomes the real number, and an engine
                 // trained for less than `GOOD_FIT_CONTEXT` keeps its own limit.
                 FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
+                crate::inference::decide_step_back_room(backend, &model);
                 log::info!("Loaded model with Metal acceleration ({on_card}/{total} layers)");
                 return Ok(LoadedLlama {
                     _resident_guard: ResidentDropGuard(model.identity_key()),
@@ -1768,6 +1769,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                     // "All of it" (u32::MAX) becomes the real number, and an engine
                     // trained for less than `GOOD_FIT_CONTEXT` keeps its own limit.
                     FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
+                    crate::inference::decide_step_back_room(backend, &model);
                     // Loaded, and no room left beside it for even the smallest
                     // conversation: every answer would come back empty. LFM2.5
                     // 24B (14.5 GB) filled a laptop's built-in graphics this way
@@ -1995,16 +1997,49 @@ fn process_memory() -> Option<(u64, u64)> {
     sys.process(pid).map(|process| (process.memory(), process.virtual_memory()))
 }
 
+/// Let Windows have back the pages of the engine's file that loading went through. They
+/// stay cached and return when read, but until then they no longer count as memory in use
+/// (2.5 GB for Gemma E4B on the processor, 23 Dec). Other systems count them right already.
+fn give_back_file_pages() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Memory::{VirtualQuery, VirtualUnlock, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_MAPPED};
+        /// Smaller mappings are not engines.
+        const ENGINE_SIZED: usize = 16 << 20;
+        let mut at = 0usize;
+        let mut region = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY: walks this process's own address space. Unlocking pages that were never
+        // locked only takes them out of the working set; it always "fails" with that note.
+        unsafe {
+            while VirtualQuery(Some(at as *const _), &mut region, std::mem::size_of_val(&region)) != 0 {
+                if region.Type == MEM_MAPPED && region.State == MEM_COMMIT && region.RegionSize >= ENGINE_SIZED {
+                    let _ = VirtualUnlock(region.BaseAddress, region.RegionSize);
+                }
+                let next = region.BaseAddress as usize + region.RegionSize;
+                if next <= at {
+                    break;
+                }
+                at = next;
+            }
+        }
+    }
+}
+
 fn process_private_bytes() -> Option<u64> {
     process_memory().map(|(_, private)| private)
 }
 
 /// How much memory a window costs beside this engine, measured with the answers' own
 /// settings (`inference::context_params_at`): two short-lived conversations, 4,096
-/// and 16,384 tokens, and how much this process's memory grew for each. It counts
-/// whatever llama.cpp really allocates for this engine (sliding-window layers, layers
-/// that share a cache, work buffers, the cache type), so it holds for any engine a
-/// person brings.
+/// and 16,384 tokens, and what llama.cpp says it allocated for each. It counts
+/// whatever this engine really needs (sliding-window layers, layers that share a cache,
+/// work buffers, the cache type), so it holds for any engine a person brings.
+///
+/// The cost per token used to come from how much this process grew. That is not steady:
+/// memory freed a moment earlier is used again without growing, and Granite 4 1B came out
+/// at 16 KB a token for a real 28 (23 Dec). The growth still counts for the fixed part
+/// when it is larger: the graphics driver and llama.cpp's bookkeeping take 50 to 300 MB
+/// that no buffer shows.
 ///
 /// llama.cpp's own fitter could not be used for this on the processor: it weighs
 /// against the PC's total memory as if nothing else ran, and it leaves out the
@@ -2020,14 +2055,14 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
     let available = crate::hardware::available_memory_bytes(&sys);
     // The cache the answers will use, decided the same way they decide it.
     let q8 = crate::inference::should_use_quantized_kv(model);
-    let probe = |window: u32| -> Option<u64> {
+    // (what llama.cpp says it allocated, how much this process grew)
+    let probe = |window: u32| -> Option<(u64, u64)> {
         let before = process_private_bytes()?;
         let context = model.new_context(backend, crate::inference::context_params_at(window, q8)).ok()?;
         let after = process_private_bytes()?;
-        drop(context);
-        Some(after.saturating_sub(before))
+        Some((context.context_bytes() as u64, after.saturating_sub(before)))
     };
-    let (Some(small), Some(large)) = (probe(SMALL), probe(LARGE)) else {
+    let (Some((small, small_grew)), Some((large, _))) = (probe(SMALL), probe(LARGE)) else {
         log::info!("Window cost in memory not measured; memory bands decide the window");
         return;
     };
@@ -2036,7 +2071,7 @@ fn measure_ram_cost(backend: &LlamaBackend, model: &LlamaModel, path: &str, priv
         return;
     }
     let per_token = (large - small) / u64::from(LARGE - SMALL);
-    let fixed = small.saturating_sub(per_token * u64::from(SMALL));
+    let fixed = small.max(small_grew).saturating_sub(per_token * u64::from(SMALL));
     // Weights the engine reads from its file as it answers: the file, less what loading
     // copied into this process (the processor's repacked weights and the rest), less the
     // file pages already read in (free memory has those out already; on Cube 4B all were).
@@ -2093,13 +2128,21 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
     // with_no_host(true) skips Vulkan host buffers (CPU_REPACK stays active; historical
     // E4B 88 vs 17 tok/s shared-memory case only applied before op-offload turned off 10 Dec).
     let plain_memory = cpu_plain_memory(cpu_op_offload_enabled(), fills_shared);
-    let cpu_params = LlamaModelParams::default().with_n_gpu_layers(0).with_no_host(plain_memory);
+    // Map the file instead of copying it: beside a built-in graphics chip llama.cpp's automatic
+    // choice is a full copy, for the chip's sake, even with every layer on the processor. The
+    // tables that are not repacked (1.9 GB of Gemma E4B) then stay in memory for nothing.
+    let cpu_params = LlamaModelParams::default()
+        .with_n_gpu_layers(0)
+        .with_no_host(plain_memory)
+        .with_use_mmap(true);
     match LlamaModel::load_from_file(&backend, path, &cpu_params) {
         Ok(model) => {
             log::info!("Loaded model on CPU (no_host={plain_memory})");
             if resident {
                 reset_fit_state(false);
                 remember_gpu_layers((0, model.n_layer()));
+                crate::inference::decide_step_back_room(backend, &model);
+                give_back_file_pages();
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {
@@ -2142,6 +2185,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
             if resident {
                 reset_fit_state(false);
                 remember_gpu_layers((0, model.n_layer()));
+                crate::inference::decide_step_back_room(backend, &model);
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {

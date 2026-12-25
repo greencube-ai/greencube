@@ -38,6 +38,15 @@ for (const [label, version] of [
   }
 }
 
+// NVIDIA computers get their engine from a pack that fits one llama.cpp only.
+const engine = readFileSync("src-tauri/src/engine_backends.rs", "utf8").replaceAll("\r\n", "\n");
+const cargoLock = readFileSync("src-tauri/Cargo.lock", "utf8").replaceAll("\r\n", "\n");
+const engineVersion = /name = "llama-cpp-sys-2"\nversion = "([^"]+)"/.exec(cargoLock)?.[1];
+const pack = /#\[cfg\(windows\)\]\npub static CUDA_PACK[^=]*= Some\(CudaPack \{\s*folder: "([^"]+)"/.exec(engine)?.[1];
+if (!engineVersion) fail("llama-cpp-sys-2 is not in src-tauri/Cargo.lock");
+if (!pack) fail(`engine_backends::CUDA_PACK is None: NVIDIA computers would lose their engine. Build the pack for llama-cpp-sys-2 ${engineVersion}`);
+if (!pack.endsWith(`llama-cpp-sys-2-${engineVersion}`)) fail(`the CUDA pack ${pack} was built for another llama.cpp than ${engineVersion}`);
+
 const manifestUrl = process.env.GREENCUBE_UPDATE_MANIFEST_URL ?? DEFAULT_MANIFEST_URL;
 let response;
 try {
