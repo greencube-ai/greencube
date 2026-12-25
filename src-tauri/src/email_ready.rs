@@ -288,7 +288,7 @@ fn without_made_up_name(body: &str, asked: &Asked) -> String {
 }
 
 /// The name an address begins with: "ana" of "ana.perez@example.com".
-fn first_name(address: &str) -> Option<String> {
+pub(crate) fn first_name(address: &str) -> Option<String> {
     normalize(address.split('@').next()?).split_whitespace().next().filter(|name| name.chars().count() >= 2).map(str::to_string)
 }
 

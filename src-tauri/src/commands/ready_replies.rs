@@ -336,11 +336,14 @@ impl Turn<'_> {
 
     /// "reply saying I'll sign it": to whoever the last question was about ("what did laura send me").
     fn last_asked_about(&self) -> Option<String> {
-        if !mail_agent::replies_without_a_name(self.prompt) {
+        // "Contesta en castellà" is about the answer. It opened the mailbox, as any question before it counted as one about
+        // their email, also with none connected.
+        if !mail_agent::replies_without_a_name(self.prompt) || only_asks_another_language(self.prompt) {
             return None;
         }
+        let about_their_mail = |asked: &str| mail_agent::personal_question(asked).filter(|_| mail_agent::about_themselves(asked) && self.mail_connected());
         let asked = self.said_by("user").take(3).find_map(|asked| {
-            mail_agent::reply_asked(asked).or_else(|| mail_agent::personal_question(asked)).or_else(|| match mail_agent::asked(asked) {
+            mail_agent::reply_asked(asked).or_else(|| about_their_mail(asked)).or_else(|| match mail_agent::asked(asked) {
                 Some(mail_agent::MailAsk::About(about)) => Some(about),
                 _ => None,
             })

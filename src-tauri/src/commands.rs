@@ -68212,7 +68212,7 @@ Sources: https://realmadrid.com/example";
 
     #[test]
     fn another_language_is_no_search() {
-        for asked in ["i en catala?", "now in english pls, both", "in spanish pls", "ara en castellà"] {
+        for asked in ["i en catala?", "now in english pls, both", "in spanish pls", "ara en castellà", "contesta en castellà"] {
             assert!(super::only_asks_another_language(asked), "{asked}");
         }
         for asked in ["y en ingles quien gano?", "and in madrid?", "what's the weather in german cities"] {

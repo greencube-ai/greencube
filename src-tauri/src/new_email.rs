@@ -6,6 +6,7 @@
 use crate::mail_agent;
 use crate::new_email_weights::{
     ABOUT_BIAS, ABOUT_WEIGHTS, NEXT_BIAS, NEXT_WEIGHTS, OTHER_BIAS, OTHER_WEIGHTS, SELF_BIAS, SELF_WEIGHTS, SEND_BIAS, SEND_WEIGHTS,
+    THEIRS_BIAS, THEIRS_WEIGHTS,
 };
 
 #[derive(Debug, PartialEq)]
@@ -50,6 +51,44 @@ pub fn next_to(message: &str) -> Option<Vec<String>> {
         None => message.split_whitespace().count() <= 6,
     };
     asked.then_some(to)
+}
+
+/// Emails for several people were asked for (`people`, their addresses) and the message wants the one of them it names:
+/// "ok, only Laia's". They stand in the chat with no card, and it says to ask for one at a time.
+pub fn theirs_of(message: &str, people: &[String]) -> Option<String> {
+    if people.len() < 2 || message.split_whitespace().count() > 12 || !mail_agent::addresses_in(message).is_empty() {
+        return None;
+    }
+    let mut named = people.iter().filter_map(|address| {
+        let name = crate::email_ready::first_name(address)?;
+        with_address_for_name(message, &name).map(|said| (address, said))
+    });
+    let (address, said) = named.next()?;
+    if named.next().is_some() {
+        return None;
+    }
+    let wanted = match crate::embed_router::for_classifier(&said) {
+        Some(vector) => says_yes(THEIRS_BIAS, &THEIRS_WEIGHTS, &vector),
+        None => said.split_whitespace().count() <= 5,
+    };
+    wanted.then(|| address.clone())
+}
+
+/// The message with the address the examples had where it says the name; None when it does not say it.
+fn with_address_for_name(message: &str, name: &str) -> Option<String> {
+    let mut said = String::new();
+    let mut found = false;
+    for part in message.split_inclusive(|c: char| !c.is_alphanumeric()) {
+        let word = part.trim_end_matches(|c: char| !c.is_alphanumeric());
+        if !word.is_empty() && crate::routing::normalize(word).trim() == name {
+            found = true;
+            said.push_str("ana@example.com");
+            said.push_str(&part[word.len()..]);
+        } else {
+            said.push_str(part);
+        }
+    }
+    found.then_some(said)
 }
 
 /// An email to somebody whose address is not there: "email the school that he is ill today". It is written, and its
@@ -130,6 +169,18 @@ mod tests {
     use super::*;
 
     // Tests run without the meaning model, so these are the rules around it.
+    #[test]
+    fn one_of_several_people_is_named() {
+        let people = ["laia@example.org".to_string(), "biel.puig@example.org".to_string()];
+        assert_eq!(theirs_of("vale, solo el de Laia", &people).as_deref(), Some("laia@example.org"));
+        assert_eq!(theirs_of("now Biel's", &people).as_deref(), Some("biel.puig@example.org"));
+        assert_eq!(theirs_of("Laia's and Biel's", &people), None, "both: which of them?");
+        assert_eq!(theirs_of("only Nora's", &people), None, "nobody of them");
+        assert_eq!(theirs_of("only Laia's", &people[..1]), None, "one person: the email has its card");
+        assert_eq!(theirs_of("Laia", &[]), None);
+        assert_eq!(with_address_for_name("l'email d'Oná, sisplau", "ona").as_deref(), Some("l'email d'ana@example.com, sisplau"));
+    }
+
     #[test]
     fn who_it_goes_to_is_typed_never_guessed() {
         assert_eq!(asked("Email Ana@Example.com that the meeting moved to 5."), Some(To::Addresses(vec!["ana@example.com".to_string()])));

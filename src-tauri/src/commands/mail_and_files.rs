@@ -15,7 +15,7 @@ impl Turn<'_> {
         // "vale ahora añade al final que le pago los 200 con el alquiler de diciembre" under a reply card read the
         // lease and rewrote the contract: an edit of a waiting card reads nothing. With an address typed it may be the next
         // email: "and one to ana@example.com" is no change of the one before.
-        let next_email = !mail_agent::addresses_in(self.prompt).is_empty() && block.as_deref().is_some_and(is_an_email_order);
+        let next_email = block.as_deref().is_some_and(is_an_email_order) && (!mail_agent::addresses_in(self.prompt).is_empty() || self.one_of_several().is_some());
         let card = if next_email { None } else { card_being_edited(self.state, self.conversation_id, self.stored.as_ref().map_or(0, Vec::len), self.prompt) };
         if let Some(card) = card {
             log_activity("mail", "an edit of the card on screen: nothing else read".to_string());
@@ -50,7 +50,7 @@ impl Turn<'_> {
 
     fn read(&self, last_asked_about: Option<String>) -> Option<String> {
         let (state, app, prompt) = (self.state, self.app, self.prompt);
-        if let Some(to) = new_email_goes_to(state, prompt).or_else(|| crate::new_email::next_to(prompt).filter(|_| self.on_an_email())) {
+        if let Some(to) = new_email_goes_to(state, prompt).or_else(|| crate::new_email::next_to(prompt).filter(|_| self.on_an_email())).or_else(|| self.one_of_several()) {
             self.doing("Writing your email");
             return mail_new_attached(state, app, &to);
         }
@@ -132,6 +132,17 @@ impl Turn<'_> {
             || self.said_by("user").filter(|asked| asked.trim() != self.typed.trim()).take(2).any(crate::new_email::is_about_email)
     }
 
+    /// "Vale, solo el de Laia" after emails for Laia and Biel were asked for: hers (see `new_email::theirs_of`).
+    fn one_of_several(&self) -> Option<Vec<String>> {
+        let mut people: Vec<String> = Vec::new();
+        for address in self.said_by("user").filter(|asked| asked.trim() != self.typed.trim()).take(3).flat_map(mail_agent::addresses_in) {
+            if !people.contains(&address) {
+                people.push(address);
+            }
+        }
+        crate::new_email::theirs_of(self.prompt, &people).map(|address| vec![address])
+    }
+
     /// The file one of the last questions was about. Only after a question that asked for a file (Hector, 6 Dec: files
     /// only when asked; "el punto 4 explicamelo mejor" read a zip, email run, m73), or one that opened a file of theirs
     /// by name in a chat already on their files (see `file_turns_before`).
@@ -171,7 +182,7 @@ impl Turn<'_> {
         Some(self.hand_over(&found, &words))
     }
 
-    fn mail_connected(&self) -> bool {
+    pub(super) fn mail_connected(&self) -> bool {
         self.state.db.lock().ok().is_some_and(|db| connected_mail_address(&db).is_some())
     }
 
