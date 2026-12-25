@@ -1,0 +1,82 @@
+# The app of a branch, to try beside the installed GreenCube: its own name and its own settings, no installer, not
+# signed. Runs for branches called test-version/*, so an ordinary push never starts it. Download it from the run's page.
+
+name: build-test-version
+
+on:
+  push:
+    branches: ["test-version/**"]
+
+concurrency:
+  group: build-test-version-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CMAKE_GENERATOR: Ninja
+      # Short on purpose: the shader tool's own build folder went past the 260 characters Windows allows.
+      CARGO_TARGET_DIR: C:/t
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo + native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> C:/t"
+          key: test-version
+
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+
+      - name: Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Screens
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:whatsapp
+          npm run build
+
+      - name: Engine
+        working-directory: src-tauri
+        run: cargo build --release --locked --features dynamic-backends
+
+      - name: Card reply eval
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          cargo build --release --locked --features dynamic-backends --example card_reply_eval
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Gather
+        shell: pwsh
+        run: |
+          npm run stage:engine
+          New-Item -ItemType Directory -Force out/engine | Out-Null
+          Copy-Item C:/t/release/examples/card_reply_eval.exe out/
+          Copy-Item src-tauri/engine/core/*.dll out/
+          Copy-Item src-tauri/engine/backends/* out/engine/ -Recurse
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: card-reply-eval
+          path: out
+          retention-days: 3
