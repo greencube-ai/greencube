@@ -17,6 +17,8 @@ jobs:
   cargo-check-vulkan:
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: C:/t
     steps:
       - uses: actions/checkout@v4
 
@@ -26,8 +28,8 @@ jobs:
       - name: Cache cargo + native build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
-          key: vulkan
+          workspaces: src-tauri -> C:/t
+          key: vulkan-test
 
       - name: Install Ninja
         run: choco install ninja -y --no-progress
