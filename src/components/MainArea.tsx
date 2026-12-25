@@ -5492,8 +5492,12 @@ function replyTextFrom(content: string): string {
   return withoutReplyFraming(text);
 }
 
-/// "Subject: Running late", in the languages of the app (`new_email::SUBJECT` holds the same words).
-const SUBJECT_LINE = /^\s*\**(subject|asunto|assumpte|objet|oggetto|betreff|assunto|onderwerp|temat|ämne|emne|subiect|konu)\**\s*:\s*\**([^\n]*?)\**\s*$/im;
+/// "Subject: Running late", in the languages of the app.
+const SUBJECT_LINE = /^\s*\**(subject|asunto|assumpte|objet|sujet|oggetto|betreff|assunto|onderwerp|temat|konu|тема|件名|제목|主题|主旨|主題|الموضوع|विषय|subjek|perihal|เรื่อง|หัวข้อ|tiêu đề|chủ đề)\**\s*[:：]\s*\**([^\n]*?)\**\s*$/im;
+
+/// The same by its shape, for an answer asked for with a subject: a word or two, a colon and a short text, alone above
+/// the email. A list of words never has every language (`new_email::opens_with_a_subject` reads it the same way).
+const SUBJECT_SHAPE = /^\s*\**[\p{L}\p{M}]{1,16}(?: [\p{L}\p{M}]{1,16})?\**\s*[:：]\s*\**([^\n]{1,150}?)\**\s*\n\s*\n([\s\S]*\S)/u;
 
 /// The engine's words to the person around the email, not the email: "Here is a reply to
 /// Marcos:" went out as the first line of the real reply (test mailbox, 16 Nov). An opening
@@ -11012,14 +11016,18 @@ export default function MainArea({
     if (!last || last.role !== "assistant") return;
     // A new email and a rewrite are asked for with a "Subject:" line. An answer without one is no email: "which neighbour
     // do you mean?" went on the card, ready to send. It stays in the chat, and a card already there keeps its text.
-    const written = draftSubjectFrom(last.content);
     const rewrite = mailDraft.was !== undefined;
-    if (!written && (rewrite || (!mailDraft.subject && !mailDraft.inReplyTo && !mailDraft.forward))) {
+    const answers = !!(mailDraft.inReplyTo || mailDraft.forward);
+    const known = draftSubjectFrom(last.content);
+    const shaped = !known && (rewrite || !answers) ? last.content.match(SUBJECT_SHAPE) : null;
+    const written = known || (shaped?.[1].trim() ?? "");
+    if (!written && (rewrite || (!mailDraft.subject && !answers))) {
       setMailDraft(rewrite ? { ...mailDraft, body: mailDraft.was ?? "", was: undefined, since: undefined, stage: "ready" } : null);
       return;
     }
-    const subject = mailDraft.subject || written;
-    const note = withoutToLine(withoutRecipientSignature(withoutAppNotes(replyTextFrom(last.content)), mailDraft.to), mailDraft.to);
+    // "Make it room D" changes the subject too, unless the email answers or forwards another.
+    const subject = answers ? mailDraft.subject || written : written || mailDraft.subject;
+    const note = withoutToLine(withoutRecipientSignature(withoutAppNotes(replyTextFrom(shaped ? shaped[2] : last.content)), mailDraft.to), mailDraft.to);
     const body = mailDraft.forward ? `${note.trim()}\n\n${mailDraft.forward}` : note;
     setMailDraft({ ...mailDraft, subject, body, was: undefined, stage: "ready" });
   }, [mailDraft, streaming, messages]);

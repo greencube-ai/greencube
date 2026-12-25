@@ -61,18 +61,15 @@ pub fn to_somebody_else(message: &str) -> bool {
             .is_some_and(|vector| says_yes(OTHER_BIAS, &OTHER_WEIGHTS, &vector) && !says_yes(SELF_BIAS, &SELF_WEIGHTS, &vector))
 }
 
-/// Whether an answer opens as an email does, with the "Subject:" line it was asked for: one word, a colon, the subject.
+/// Whether an answer opens as an email does: a word or two, a colon and the subject, alone on the first line. By its
+/// shape, as "Subject" is written in the language of the email ("Тема: Ключи", "件名：鍵").
 pub fn opens_with_a_subject(answer: &str) -> bool {
-    answer.lines().filter(|line| !line.trim().is_empty()).take(3).any(|line| {
-        line.split_once(':').is_some_and(|(label, subject)| {
-            let label = label.trim_matches(|c: char| !c.is_alphabetic());
-            !subject.trim_matches(['*', ' ']).is_empty() && SUBJECT.contains(&crate::routing::normalize(label).trim())
-        })
-    })
+    let mut lines = answer.trim_start().lines();
+    let Some((label, subject)) = lines.next().and_then(|line| line.split_once([':', '：'])) else { return false };
+    let label = label.trim_matches(['*', ' ']);
+    let is_a_label = !label.is_empty() && label.chars().count() <= 16 && label.split_whitespace().count() <= 2 && !label.contains(|c: char| c.is_ascii_punctuation() || c.is_ascii_digit());
+    is_a_label && !subject.trim_matches(['*', ' ']).is_empty() && lines.next().is_some_and(|line| line.trim().is_empty())
 }
-
-/// "Subject" as the engines write it, in the languages of the app.
-const SUBJECT: &[&str] = &["subject", "asunto", "assumpte", "objet", "oggetto", "betreff", "assunto", "onderwerp", "temat", "amne", "emne", "subiect", "konu"];
 
 /// Whether the message is about email in any way ("can you send mail?", "write an email to my boss"), so the engine is
 /// told what GreenCube does with email. By meaning: 0 of 900 other messages were taken for one.
@@ -93,14 +90,18 @@ pub fn is_about_email(message: &str) -> bool {
 /// `to_write`: an email to somebody whose address is not there yet.
 pub fn what_it_can_do(sends_from: Option<&str>, reads_inbox: bool, to_write: bool) -> String {
     let account = match sends_from {
-        Some(address) => format!("from {address}"),
-        None => "once an account is connected (Settings > Connections)".to_string(),
+        Some(address) => format!("your email tool is connected ({address})"),
+        None => "once the user connects an account in Settings > Connections".to_string(),
+    };
+    let then = if to_write {
+        "They gave no address: write the whole email now, its \"Subject:\" line first, and after it ask which address it goes to."
+    } else {
+        "If they ask whether you can send emails, begin with \"yes\" in their language and say how."
     };
     let inbox = if reads_inbox { "can" } else { "cannot yet" };
-    let now = if to_write { " Write the email now, its \"Subject:\" line first, then ask which address it goes to." } else { "" };
     format!(
-        "\n- You can send emails, {account}: given an address, what you write goes on a card and leaves when the person presses \
-         Send. You {inbox} read their inbox.{now}"
+        "\n- You can send emails: {account}. Given an address, what you write goes on a card and leaves when the user presses \
+         Send. You {inbox} read their inbox. {then}"
     )
 }
 
@@ -137,7 +138,7 @@ mod tests {
     #[test]
     fn the_engine_is_told_what_is_true_now() {
         let connected = what_it_can_do(Some("me@example.com"), false, false);
-        assert!(connected.contains("send emails, from me@example.com") && connected.contains("cannot yet read their inbox"));
+        assert!(connected.contains("connected (me@example.com)") && connected.contains("cannot yet read their inbox"));
         assert!(what_it_can_do(None, false, false).contains("Settings > Connections"));
         assert!(what_it_can_do(Some("me@example.com"), true, false).contains("You can read their inbox"));
         assert!(!connected.contains("which address") && what_it_can_do(None, false, true).contains("which address"));
@@ -152,7 +153,7 @@ mod tests {
 
     #[test]
     fn an_email_opens_with_its_subject() {
-        for email in ["Subject: Keys\n\nHi Bo,", "**Asunto:** Llaves\n\nHola", "Here it is.\n\nSubject: Keys\n\nHi", "Onderwerp: Sleutels\n\nHoi"] {
+        for email in ["Subject: Keys\n\nHi Bo,", "**Asunto:** Llaves\n\nHola", "Тема: Ключи\n\nПривет", "件名：鍵\n\nこんにちは", "विषय: चाबी\n\nनमस्ते", "Tiêu đề: Chìa khóa\n\nChào"] {
             assert!(opens_with_a_subject(email), "{email}");
         }
         for other in ["Which address should it go to?", "Note: the shop is closed", "Subject:", "", "Hi Bo,\n\nThe keys are here."] {

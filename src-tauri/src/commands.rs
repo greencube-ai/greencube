@@ -5780,17 +5780,24 @@ fn is_an_email_order(block: &str) -> bool {
     block.contains(&format!("<file name=\"{}\"", crate::new_email::ORDER))
 }
 
+/// Where the forwarded email begins on a card, under the person's note.
+const FORWARDED: &str = "---------- Forwarded message ----------";
+
+/// The app's words in the order to change an email, by which that turn is known.
+const CHANGED_EMAIL: &str = "This email is not sent yet.";
+
 /// What the engine is given to change the email on the card with; None for a WhatsApp. Given nothing, it answered "make
 /// it warmer" with a question to the person, and the question went on the card.
 fn changed_email_file(card: &serde_json::Value) -> Option<String> {
     let text = |key: &str| card[key].as_str().unwrap_or_default();
     (text("kind") == "mail").then(|| {
         format!(
-            "<file name=\"{}\">\nTo: {}\nSubject: {}\n\n{}\n\nThis email is not sent yet. Write it again whole with the change the person asks for and nothing else changed, in the same language unless they ask for another. First line: \"Subject:\" and the subject. Then only the email itself, with nothing said to the person before or after it.\n</file>",
+            "<file name=\"{}\">\nTo: {}\nSubject: {}\n\n{}\n\n{CHANGED_EMAIL} Write it again whole with the change the person asks for and nothing else changed, in the same language unless they ask for another. First line: \"Subject:\" and the subject. Then only the email itself, with nothing said to the person before or after it.\n</file>",
             crate::new_email::ORDER,
             text("to"),
             text("subject"),
-            text("body")
+            // Of a forwarded email only the note above it is theirs to change; the screen puts the rest back.
+            text("body").split(FORWARDED).next().unwrap_or_default().trim_end()
         )
     })
 }
@@ -6221,7 +6228,7 @@ GreenCube forwards an email to one person the user names, on a card they check b
     let Some(address) = address else {
         return Some(format!("<file name=\"Email.txt\">\nThe email to forward was found (\"{}\" from {}), but {to} has no email address in the inbox. Ask the person for {to}'s address; nothing was sent. Never name this file.\n</file>", mail.subject, mail.from));
     };
-    let original = format!("---------- Forwarded message ----------\nFrom: {}\nDate: {}\nSubject: {}\n\n{}", mail.from, mail.date, mail.subject, mail.text.trim());
+    let original = format!("{FORWARDED}\nFrom: {}\nDate: {}\nSubject: {}\n\n{}", mail.from, mail.date, mail.subject, mail.text.trim());
     let subject = format!("Fwd: {}", mail.subject);
     app.emit("mail-draft", serde_json::json!({ "to": address, "subject": subject, "inReplyTo": "", "forward": original })).ok();
     log_activity("mail", "found the message to forward".to_string());
@@ -16065,6 +16072,8 @@ fn apply_chat_template_fitted(
         } else {
             per_turn.push_str(&format!("\n- They asked for the answer in {language}: write it in {language}."));
         }
+    } else if new_user_message.contains(CHANGED_EMAIL) {
+        // "Más corto" about an English email: the email keeps its language, whatever they write in.
     } else if let Some(name) = match crate::app_lang::of_chat(
         &typed,
         // A short follow-up shows no language ("retira a ironia"): the person's earlier
@@ -72946,6 +72955,9 @@ mod history_reaches_the_engine {
         let order = super::changed_email_file(&card("mail")).unwrap();
         assert!(super::is_an_email_order(&order) && order.contains("To: bo@example.com\nSubject: Keys\n\nHi Bo,\n\nThe keys are here."));
         assert!(super::changed_email_file(&card("whatsapp")).is_none());
+        let forwarded = serde_json::json!({ "kind": "mail", "to": "bo@example.com", "subject": "Fwd: Rent", "body": format!("See below.\n\n{}\nFrom: Cy\n\nThe rent goes up.", super::FORWARDED) });
+        let order = super::changed_email_file(&forwarded).unwrap();
+        assert!(order.contains("See below.") && !order.contains("The rent goes up."), "only the note is written again");
     }
 
     #[test]
