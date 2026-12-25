@@ -11053,7 +11053,7 @@ export default function MainArea({
     }
     // Two emails on one card would leave together with one press: they stay in the chat, and a card already there keeps its text.
     let stale = false;
-    void invoke<boolean>("more_than_one_email", { answer: last.content, body }).then((two) => {
+    void invoke<boolean>("more_than_one_email", { answer: last.content, body }).catch(() => true).then((two) => {
       if (stale) return;
       if (!two) {
         ready();

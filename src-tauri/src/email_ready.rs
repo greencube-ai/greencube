@@ -62,7 +62,12 @@ fn emails(text: &str) -> Vec<&str> {
 pub fn more_than_one(answer: &str, body: &str) -> bool {
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
     let few_words = |line: &str| (1..=5).contains(&line.split_whitespace().count()) && line.chars().count() <= 60;
-    let a_postscript = |line: &str| line.starts_with('P') && normalize(line).split_whitespace().take(2).all(|word| word.chars().count() == 1);
+    // "P.S.", "P. D.", "PS:"
+    let a_postscript = |line: &str| {
+        let line = line.replace(['.', ' '], "");
+        let after = line.strip_prefix("PS").or_else(|| line.strip_prefix("PD"));
+        after.is_some_and(|after| !after.starts_with(char::is_lowercase))
+    };
     // Something is said after this line, not only a name, a telephone number or a postscript.
     let text_follows = |at: usize| {
         lines[at + 1..].iter().any(|line| {
@@ -80,14 +85,15 @@ pub fn more_than_one(answer: &str, body: &str) -> bool {
     // Its own "To" and "Subject" may still stand above it.
     let start = lines.iter().position(|line| !line.is_empty() && !names_who(line) && !is_a_label(line)).unwrap_or(lines.len());
     let greeting = lines[start..].iter().find(|line| !line.is_empty()).filter(|line| few_words(line)).and_then(|line| first_word(line));
-    // The greeting, and the goodbye or the next greeting.
+    // The greeting, however it ends, and then the goodbye or the next greeting.
     let mut commas = 0;
     for (at, line) in lines.iter().enumerate().skip(start).filter(|(_, line)| !line.is_empty()) {
         if is_a_label(line) {
             return true;
         }
         let begins = at > 0 && lines[at - 1].is_empty();
-        commas += usize::from(few_words(line) && line.ends_with([',', '，', '،', '、']));
+        let greets = at == start && !line.ends_with(['.', '?', '。', '？', '।', '؟']);
+        commas += usize::from(few_words(line) && (greets || line.ends_with([',', '，', '،', '、'])));
         let second = names_who(line) || commas >= 2 || (begins && few_words(line) && greeting.is_some() && first_word(line) == greeting);
         if second && text_follows(at) {
             return true;
@@ -330,8 +336,9 @@ mod tests {
             assert!(two(next), "{next}");
         }
         assert!(more_than_one("Topic: Tent", "Hi Bo!\n\nThe tent is dry.\n\nHi Mia!\n\nThe boat is not dry."), "no goodbye");
+        assert!(more_than_one("Topic: Tent", "Dear Bo:\n\nThe tent is dry.\n\nCheers,\nKim\n\nGood morning, Mia:\n\nThe boat is not dry."), "greeted with a colon");
         assert!(more_than_one("件名：鍵", "こんにちは、\n\n鍵です。\n\n件名：船\n\n船は濡れています。"));
-        for next in ["", "+34 600 000 000", "Email: kim@example.com\nPhone: 600 000 000", "P.S. The pegs are in the car.", "Head of tents at the camp"] {
+        for next in ["", "+34 600 000 000", "Email: kim@example.com\nPhone: 600 000 000", "P.S. The pegs are in the car.", "PS: The pegs are in the car.", "P. S. The pegs are in the car.", "Head of tents at the camp"] {
             assert!(!two(next), "{next}");
         }
         for one in [
