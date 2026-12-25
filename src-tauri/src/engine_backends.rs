@@ -32,7 +32,11 @@ use std::sync::OnceLock;
 #[cfg(not(windows))]
 pub static CUDA_PACK: Option<CudaPack> = None;
 #[cfg(windows)]
-pub static CUDA_PACK: Option<CudaPack> = None; // the pack for b13604 is not built yet
+pub static CUDA_PACK: Option<CudaPack> = Some(CudaPack {
+    folder: "cuda12-r2-llama-cpp-sys-2-0.1.162-b13604",
+    sha256: "0d5adb50acfc4c4904dc040139aafb52a1c69fc35cebfb918da2d41b2e624458",
+    bytes: 783_942_530,
+});
 
 pub struct CudaPack {
     /// Folder under C:\models\engines, and the zip's name on the server.
