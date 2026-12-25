@@ -28,6 +28,9 @@ pub use self::llama::*;
 #[cfg(feature = "mtmd")]
 pub use self::mtmd::*;
 
+/// This crate's version, which names the llama.cpp inside (`0.1.162-b13604`).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Use a relatively decent cross-platform definition for `FILE`.
 ///
 /// We could use `libc::FILE` here too, but that'd introduce a dependency that

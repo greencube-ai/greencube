@@ -935,7 +935,9 @@ fn disk_cache_model_sig(model: &LlamaModel, quantized_kv: bool) -> u64 {
     let cpu = is_processor_only_context();
     // A state saved with room to step back only loads into a context with the same room.
     let step_back = if can_rewind(model) { 0 } else { step_back_room() };
-    let sig = format!("v{DISK_CACHE_VERSION}|{arch}|{name}|{size}|{n_params}|{kv_tag}|cpu={cpu}|back={step_back}");
+    // A new llama.cpp reads the text itself: what another one computed is not quite the same.
+    let engine = llama_cpp_2::LLAMA_CPP_VERSION;
+    let sig = format!("v{DISK_CACHE_VERSION}|{engine}|{arch}|{name}|{size}|{n_params}|{kv_tag}|cpu={cpu}|back={step_back}");
     fnv1a_64(sig.as_bytes())
 }
 
@@ -1301,43 +1303,59 @@ pub fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: 
     }
 }
 
-/// llama.cpp reads up to 32, up to 64 and more words at once with a program each. The
-/// instructions bring the last one, but not when they come from the disk, as after an
-/// update: the first message then waited 7 s (Gemma E2B, Core Ultra 5, 25 Dec).
-const MESSAGE_SIZES: [usize; 3] = [96, 48, 24];
+/// Words read one after the other in one conversation. llama.cpp reads up to 32, up to 64
+/// and more words at once with a program each, and takes others again when the message times
+/// the conversation is large, as in every real chat: hence the long start. The instructions
+/// bring the first one, but not when they come from the disk, as after a new graphics
+/// driver: the first message then waited 6 to 7 s (Gemma E2B, Core Ultra 5, 25 Dec).
+const MESSAGE_SIZES: [usize; 3] = [512, 48, 24];
 
 /// What every first answer needs before its first word: reading a message, and the helper.
 /// False when a message is waiting or the time is up.
 fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -> bool) -> bool {
-    let read = |size: usize| -> Result<()> {
-        let params = context_params_at(256, should_use_quantized_kv(model)).with_n_batch(128).with_n_ubatch(128);
+    const AT_ONCE: usize = 128;
+    let mut took = Vec::new();
+    let mut read_all = || -> Result<bool> {
+        let params = context_params_at(1024, should_use_quantized_kv(model))
+            .with_n_batch(AT_ONCE as u32)
+            .with_n_ubatch(AT_ONCE as u32);
         let mut ctx = model.new_context(backend, params).context("no room for a small conversation")?;
         let word = *model.str_to_token("ok", AddBos::Always)?.first().context("no words")?;
-        let mut batch = LlamaBatch::new(size, 1);
-        for at in 0..size {
-            batch.add(word, at as i32, &[0], at + 1 == size)?;
+        let mut batch = LlamaBatch::new(AT_ONCE, 1);
+        let mut at = 0;
+        for size in MESSAGE_SIZES {
+            let started = std::time::Instant::now();
+            let end = at + size;
+            while at < end {
+                if stop() {
+                    return Ok(false);
+                }
+                batch.clear();
+                for _ in 0..AT_ONCE.min(end - at) {
+                    batch.add(word, at as i32, &[0], at + 1 == end)?;
+                    at += 1;
+                }
+                ctx.decode(&mut batch)?;
+                ctx.synchronize();
+            }
+            took.push(started.elapsed().as_millis());
         }
-        ctx.decode(&mut batch)?;
-        ctx.synchronize();
-        Ok(())
+        Ok(true)
     };
-    let mut took = Vec::new();
-    // The helper after the longest: most first messages need these two.
-    for size in [Some(MESSAGE_SIZES[0]), None, Some(MESSAGE_SIZES[1]), Some(MESSAGE_SIZES[2])] {
-        if stop() {
-            return false;
-        }
-        let started = std::time::Instant::now();
-        let done = match size {
-            Some(size) => read(size),
-            None => prepare_helper(backend, model),
-        };
-        if let Err(error) = done {
-            log::info!("Not made ready ({}): {error}", size.map_or("helper".into(), |size| format!("{size} words")));
-        }
-        took.push(started.elapsed().as_millis());
+    match read_all() {
+        Ok(true) => {}
+        Ok(false) => return false,
+        Err(error) => log::info!("Reading not made ready: {error}"),
     }
-    log::info!("Reading made ready, ms {took:?} (long message, helper, shorter ones)");
+    if stop() {
+        return false;
+    }
+    let started = std::time::Instant::now();
+    if let Err(error) = prepare_helper(backend, model) {
+        log::info!("Helper not made ready: {error}");
+    }
+    took.push(started.elapsed().as_millis());
+    log::info!("Reading made ready, ms {took:?} (messages of {MESSAGE_SIZES:?} words, helper)");
     true
 }
 
