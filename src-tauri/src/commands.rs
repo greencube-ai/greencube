@@ -2224,10 +2224,11 @@ fn asked_row_count(message: &str) -> Option<usize> {
     const NUMBER_WORDS: &[(&str, usize)] = &[
         ("three", 3), ("four", 4), ("five", 5), ("six", 6), ("seven", 7), ("eight", 8), ("nine", 9), ("ten", 10),
         ("tres", 3), ("cuatro", 4), ("cinco", 5), ("seis", 6), ("siete", 7), ("ocho", 8), ("nueve", 9), ("diez", 10),
+        ("quatre", 4), ("cinc", 5), ("sis", 6), ("vuit", 8), ("deu", 10),
     ];
     let plain = crate::routing::normalize(message);
     let words: Vec<&str> = plain.split_whitespace().collect();
-    if !words.iter().any(|word| matches!(*word, "table" | "tables" | "tabla" | "tablas")) {
+    if !words.iter().any(|word| matches!(*word, "table" | "tables" | "tabla" | "tablas" | "taula" | "taules")) {
         return None;
     }
     // Numbers that are the table's data are not its size: "rent 650, groceries 280,
@@ -2249,7 +2250,7 @@ fn asked_row_count(message: &str) -> Option<usize> {
 /// A message that says "table", asked for or not.
 fn names_a_table(message: &str) -> bool {
     let plain = format!(" {} ", crate::routing::normalize(message));
-    [" table ", " tables ", " tabla ", " tablas ", " cuadro comparativo ", " comparison chart "].iter().any(|word| plain.contains(word))
+    [" table ", " tables ", " tabla ", " tablas ", " taula ", " taules ", " cuadro comparativo ", " comparison chart "].iter().any(|word| plain.contains(word))
 }
 
 /// A message that asks for a table, not one about a table: "make a table of
@@ -2261,11 +2262,11 @@ fn asks_for_a_table(message: &str) -> bool {
     let words: Vec<&str> = plain.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     const VERBS: &[&str] = &[
         "make", "create", "give", "draw", "write", "build", "put", "show", "do", "generate",
-        "haz", "hazme", "crea", "creame", "dame", "pon", "ponlo", "escribe", "dibuja", "genera", "muestrame",
+        "haz", "hazme", "crea", "creame", "dame", "pon", "ponlo", "escribe", "dibuja", "genera", "muestrame", "fes", "posa", "dona",
     ];
     const ARTICLES: &[&str] = &["a", "me", "us", "una", "la", "the"];
     words.iter().enumerate().any(|(i, word)| {
-        if !matches!(*word, "table" | "tabla") {
+        if !matches!(*word, "table" | "tabla" | "taula") {
             return false;
         }
         let before = |back: usize| i.checked_sub(back).map(|j| words[j]);
@@ -2301,6 +2302,8 @@ pub(crate) fn forced_card_for(
     user_message: &str,
     reply: &str,
     context_size: u32,
+    // The message changes the table the last reply holds in the chat.
+    changes_a_table: bool,
 ) -> Option<String> {
     if reply_changes_a_card(reply) {
         return None;
@@ -2334,7 +2337,9 @@ pub(crate) fn forced_card_for(
             return (![" markdown ", " code ", " codigo ", " codi "].iter().any(|word| plain.contains(word))).then_some(shown);
         }
     }
-    let short_table = table_named && asked_row_count(user_message).is_some_and(|asked| table_rows_written(reply).is_some_and(|rows| rows < asked));
+    // In a change a number is no number of rows: "delete row 5", "put 20 instead of 15".
+    let rows_asked = asked_row_count(user_message).filter(|_| !changes_a_table);
+    let short_table = table_named && rows_asked.is_some_and(|asked| table_rows_written(reply).is_some_and(|rows| rows < asked));
     // No table at all for a table asked for: Qwen3.5 listed "table of the first 10 elements of the periodic table" as
     // ten numbered lines.
     let short_table = short_table || (!has_a_card && asks_for_a_table(user_message) && tables.is_empty());
@@ -2360,7 +2365,7 @@ pub(crate) fn forced_card_for(
     // A number of slides is a wish, not a count to hold the deck to.
     let asked = match kind {
         "slides" => None,
-        "table" => asked_row_count(user_message),
+        "table" => rows_asked,
         _ => asked_item_count(user_message).map(|n| n as usize),
     };
     // Kept as written when it is a readable card of the right size. Otherwise
@@ -3035,7 +3040,7 @@ pub fn forced_card_for_bench(
     reply: &str,
     context_size: u32,
 ) -> Option<String> {
-    forced_card_for(backend, model, chat_prompt, user_message, reply, context_size)
+    forced_card_for(backend, model, chat_prompt, user_message, reply, context_size, false)
 }
 
 /// A whole card in a tag or fence of the engine's own ("<document>{…}",
@@ -11360,6 +11365,14 @@ fn is_for_the_table_in_the_chat(history: &[db::StoredMessage], plain: &str) -> b
     let share = history.iter().rev().find(|m| m.role == "assistant").filter(|m| !contains_artifact_block(&m.content)).map_or(0.0, |m| crate::chat_table::share_of(&m.content));
     let named = [" table ", " tabla ", " taula ", " row", " column", " fila"].iter().any(|word| plain.contains(word));
     share > 0.5 || (share > 0.0 && named)
+}
+
+/// Whether a message changes that table and asks for no new one ("make the table for four" is a change, "make a table of
+/// four rivers" is not).
+fn changes_the_table_in_the_chat(history: &[db::StoredMessage], message: &str) -> bool {
+    let plain = format!(" {} ", crate::routing::normalize(message));
+    let a_new_one = asks_for_a_table(message) && ![" the table ", " la tabla ", " la taula "].iter().any(|this| plain.contains(this));
+    !a_new_one && is_for_the_table_in_the_chat(history, &plain)
 }
 
 /// The card a change is for, when it is not simply the one the last reply made:
@@ -56143,6 +56156,7 @@ pub fn send_message_streaming(
                             &understood,
                             &full_response[prefix_len.min(full_response.len())..],
                             ls.context_size,
+                            changes_the_table_in_the_chat(&history, &understood),
                         ) {
                             full_response.truncate(prefix_len.min(full_response.len()));
                             full_response.push_str(&card);
@@ -72832,6 +72846,8 @@ mod backup_source_tests {
         assert_eq!(super::table_rows_written("Here:\n\n| Shelf | Holds |\n|---|---|\n| Top | jam |\n| Low | tins |"), Some(2));
         assert_eq!(super::asked_row_count("a table with 3 columns and six shelves"), Some(6));
         assert_eq!(super::asked_row_count("add 2 columns to the table"), None);
+        assert_eq!(super::asked_row_count("fes una taula amb cinc fruites"), Some(5));
+        assert!(super::asks_for_a_table("fes-me una taula de fruites"));
         let grammar = crate::inference::forced_artifact_grammar("table", Some(5));
         assert!(grammar.starts_with("root ::= table"), "{grammar}");
         assert!(grammar.contains(r#"(row2 "," row2 "," row2 "," row2 "," row2 | row3 ","#), "{grammar}");
@@ -72860,6 +72876,9 @@ mod backup_source_tests {
         let long = format!("{}\n\n{table}", "The cellar is cold and dry, so most food keeps well there. ".repeat(5));
         assert!(about(&long, "add a row for the middle shelf") && !about(&long, "make it harder"));
         assert!(!about("Two shelves.", "add a row"));
+        let changes = |message: &str| super::changes_the_table_in_the_chat(&[said("user", "x"), said("assistant", table)], message);
+        assert!(changes("take row 2 out of the table") && changes("make the table for 3 kitchens") && changes("en la taula posa 9 a dalt"));
+        assert!(!changes("make a table of 4 jams"));
     }
 
     #[test]
