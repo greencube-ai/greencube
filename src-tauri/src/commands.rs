@@ -2512,6 +2512,26 @@ pub fn drawing_outcome_for_bench(text: &str, history: &[(String, String)], head:
     }
 }
 
+/// What the chat does with a message on its own, as it runs today, for the measurement tools: drawn by code, a teaching
+/// drawing asked for, the Images route, what the visual words said, and the ready drawing that fits (offered when unasked).
+pub fn drawing_steps_for_bench(text: &str) -> (bool, bool, bool, String, String) {
+    let picture = crate::routing::asks_for_a_drawing(text) || matches!(crate::routing::classify(text), Some((crate::routing::Route::Image, _)));
+    let fits = crate::templates::subject_to_show(text)
+        .map(|s| format!("words:{s}"))
+        .or_else(|| crate::processes::comparison_to_show(text, false).map(|(id, _)| format!("table:{id}")))
+        .or_else(|| crate::processes::process_to_show(text, false).map(|(id, _)| format!("process:{id}")))
+        .or_else(|| crate::templates::subject_by_meaning(text).map(|s| format!("meaning:{s}")))
+        .or_else(|| helpful_drawing_for(text).then(|| "other".to_string()))
+        .unwrap_or_else(|| "-".to_string());
+    let visual = match crate::visual_intent::asked(text) {
+        crate::visual_intent::Visual::Diagram => "diagram",
+        crate::visual_intent::Visual::Drawing => "drawing",
+        crate::visual_intent::Visual::Refused => "refused",
+        crate::visual_intent::Visual::None => "none",
+    };
+    (drawn_by_code(text), teaching_drawing_asked(text), picture, visual.to_string(), fits)
+}
+
 /// The deck word list, for the measurement tools.
 pub fn asks_for_slides_for_bench(message: &str) -> bool {
     asks_for_slides(message)

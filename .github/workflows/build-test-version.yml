@@ -59,20 +59,24 @@ jobs:
         working-directory: src-tauri
         run: cargo build --release --locked --features dynamic-backends
 
-      - name: App
+      - name: Drawing check
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          cargo build --release --locked --features dynamic-backends --example drawing_check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Gather
         shell: pwsh
         run: |
           npm run stage:engine
-          '{"productName":"GreenCube test version","identifier":"com.greencube.testversion","build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}' | Out-File test-version.json -Encoding utf8
-          npx tauri build --features dynamic-backends --no-bundle --config test-version.json --config src-tauri/tauri.engine.conf.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force out/engine | Out-Null
-          Copy-Item C:/t/release/app.exe "out/GreenCube test version.exe"
+          Copy-Item C:/t/release/examples/drawing_check.exe out/
           Copy-Item src-tauri/engine/core/*.dll out/
           Copy-Item src-tauri/engine/backends/* out/engine/ -Recurse
 
       - uses: actions/upload-artifact@v4
         with:
-          name: greencube-test-version
+          name: drawing-check
           path: out
           retention-days: 3
