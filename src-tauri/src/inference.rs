@@ -1287,12 +1287,73 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
             }
             ctx.decode(&mut batch)?;
             ctx.synchronize();
+            // Right after the first size: every answer of an engine with a helper needs it.
+            if size == 1 {
+                let started = std::time::Instant::now();
+                match prepare_helper(backend, model) {
+                    Ok(()) => log::info!("Helper made ready in {} ms", started.elapsed().as_millis()),
+                    Err(error) => log::info!("Helper not made ready: {error}"),
+                }
+            }
             Ok(())
         }
     });
     if !took.is_empty() {
         log::info!("Steps made ready from {first} words on, ms {took:?}");
     }
+}
+
+/// The helper's context: the engine's own settings, in small batches.
+fn helper_params(params: LlamaContextParams, window: u32, on_card: bool) -> LlamaContextParams {
+    let params = params
+        .with_n_ctx(NonZeroU32::new(window))
+        .with_context_type(llama_cpp_2::context::params::LlamaContextType::Mtp)
+        .with_n_batch(64)
+        .with_n_ubatch(64);
+    if on_card { params } else { params.with_op_offload(false) }
+}
+
+/// The helper has programs of its own on the graphics chip: for reading a message, for a
+/// guess, and for reading what became of it. Made ready with one round in a small
+/// conversation; in the first answer they took 11 s (Gemma E2B, Core Ultra 5, 25 Dec).
+fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
+    const WINDOW: u32 = 256;
+    if !mtp_enabled() {
+        return Ok(());
+    }
+    // Kept locked, so the helper cannot be unloaded meanwhile.
+    let slot = mtp_draft_slot().lock().map_err(|_| anyhow::anyhow!("the helper is not available"))?;
+    let Some(helper) = slot.as_ref().filter(|h| h.on_gpu && h.target_model_sig == (model.size(), model.n_vocab())) else {
+        return Ok(());
+    };
+    let params = || context_params_at(WINDOW, should_use_quantized_kv(model)).with_n_batch(64).with_n_ubatch(64);
+    let ctx = model.new_context(backend, params())?;
+    let draft_ctx = helper.draft_model.new_context_with_ctx_other(backend, helper_params(params(), WINDOW, true), &ctx)?;
+    let settings = llama_cpp_2::speculative::MtpSpeculativeParams { n_max: 1, n_min: 0, p_min: 0.0 };
+    let mut mtp = llama_cpp_2::speculative::MtpSpeculative::new(ctx, draft_ctx, settings)?;
+
+    let word = *model.str_to_token("ok", AddBos::Always)?.first().context("no words")?;
+    let mut read = vec![word; 24];
+    mtp.begin(&read)?;
+    let mut batch = LlamaBatch::new(read.len(), 1);
+    for at in 0..read.len() {
+        batch.add(word, at as i32, &[0], at + 1 == read.len())?;
+    }
+    mtp.target_context_mut().decode(&mut batch)?;
+    mtp.process(&batch)?;
+    for _ in 0..2 {
+        let at = read.len() as i32;
+        let Some(guess) = mtp.draft(at, word, &read, 1)?.first().copied() else { break };
+        batch.clear();
+        batch.add(word, at, &[0], true)?;
+        batch.add(guess, at + 1, &[0], true)?;
+        mtp.target_context_mut().decode(&mut batch)?;
+        mtp.process(&batch)?;
+        mtp.accept(1)?;
+        read.extend([word, guess]);
+    }
+    mtp.target_context_mut().synchronize();
+    Ok(())
 }
 
 /// The order of `prepare_step_sizes`, apart from the engine: runs `step` for each size
@@ -4062,16 +4123,7 @@ where
                     let static_draft: &'static LlamaModel = unsafe { &*ptr };
                     let target_ctx_len = ctx.n_ctx();
                     let (draft_params, _) = build_ctx_params_inner(target_ctx_len, actual_qkv, false);
-                    let draft_params = draft_params
-                        .with_n_ctx(std::num::NonZeroU32::new(target_ctx_len))
-                        .with_context_type(llama_cpp_2::context::params::LlamaContextType::Mtp)
-                        .with_n_batch(64)
-                        .with_n_ubatch(64);
-                    let draft_params = if draft_on_gpu {
-                        draft_params
-                    } else {
-                        draft_params.with_op_offload(false)
-                    };
+                    let draft_params = helper_params(draft_params, target_ctx_len, draft_on_gpu);
                     match static_draft.new_context_with_ctx_other(backend, draft_params, &ctx) {
                         Ok(draft_ctx) => {
                             // Only the ceiling, the same for every computer: `DraftDepth`
