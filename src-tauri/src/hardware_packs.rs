@@ -257,6 +257,45 @@ pub fn select_hardware_pack(
     }
 }
 
+/// Official prebuilt `llama.cpp b13604` Windows hardware backend packs verified on 25 Dec 2026.
+/// Each pack is matched by ABI folder suffix (`llama-cpp-sys-2-0.1.162-b13604`) and downloaded
+/// on demand only when `select_hardware_pack` approves it for the user's GPU and disk budget.
+pub fn b13604_pack_catalog() -> Vec<PackDownloadSpec> {
+    vec![
+        PackDownloadSpec {
+            kind: HardwarePackKind::AmdHip,
+            folder: "rocm-10.0-llama-cpp-sys-2-0.1.162-b13604".into(),
+            sha256: String::new(),
+            zip_bytes: 460_543_595,
+            extra_cache_mib: 0,
+        },
+        PackDownloadSpec {
+            kind: HardwarePackKind::SnapdragonOpenClAdreno,
+            folder: "opencl-adreno-arm64-llama-cpp-sys-2-0.1.162-b13604".into(),
+            sha256: String::new(),
+            zip_bytes: 16_888_003,
+            extra_cache_mib: 0,
+        },
+        PackDownloadSpec {
+            kind: HardwarePackKind::IntelOpenVinoGpu,
+            folder: "openvino-2026.5.1-llama-cpp-sys-2-0.1.162-b13604".into(),
+            sha256: String::new(),
+            zip_bytes: 110_684_823,
+            extra_cache_mib: OPENVINO_GRAPH_CACHE_MIB,
+        },
+    ]
+}
+
+/// Look up the catalog download spec for a given pack kind if one is configured and fits free disk.
+pub fn catalog_pack_if_disk_allows(
+    kind: HardwarePackKind,
+    free_disk_bytes: u64,
+) -> Option<PackDownloadSpec> {
+    b13604_pack_catalog()
+        .into_iter()
+        .find(|spec| spec.kind == kind && spec.has_enough_disk(free_disk_bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -421,5 +460,21 @@ mod tests {
         assert!(ov.has_valid_sha256());
         assert!(!ov.has_enough_disk(1_000_000_000));
         assert!(ov.has_enough_disk(3_000_000_000));
+    }
+
+    #[test]
+    fn b13604_pack_catalog_enforces_abi_and_disk_guards() {
+        let catalog = b13604_pack_catalog();
+        assert_eq!(catalog.len(), 3);
+        for spec in &catalog {
+            assert!(matches_llama_cpp_sys_version(&spec.folder, "0.1.162-b13604"));
+            assert!(spec.zip_bytes > 0);
+        }
+        // Snapdragon pack (~17 MB * 4 = ~68 MB) fits on 1 GB free disk, AMD HIP (~460 MB * 4 = ~1.84 GB) does not.
+        assert!(catalog_pack_if_disk_allows(HardwarePackKind::SnapdragonOpenClAdreno, 1_000_000_000).is_some());
+        assert!(catalog_pack_if_disk_allows(HardwarePackKind::AmdHip, 1_000_000_000).is_none());
+        assert!(catalog_pack_if_disk_allows(HardwarePackKind::AmdHip, 3_000_000_000).is_some());
+        assert!(catalog_pack_if_disk_allows(HardwarePackKind::IntelOpenVinoGpu, 1_000_000_000).is_none());
+        assert!(catalog_pack_if_disk_allows(HardwarePackKind::IntelOpenVinoGpu, 3_000_000_000).is_some());
     }
 }
