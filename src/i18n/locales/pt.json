@@ -1540,7 +1540,7 @@
   "Finish signing in in your browser. This updates by itself.": "Termine de entrar no navegador. Isto atualiza sozinho.",
   "Email ready to send": "E-mail pronto para enviar",
   "Fill in the words in [brackets] before you send it.": "Preenche o que está entre [parênteses] antes de enviar.",
-  "There is more than one email here. Ask for one at a time to send them from here.": "Há mais de um e-mail aqui. Peça um de cada vez para enviá-los daqui.",
+  "This looks like more than one email. Ask for one at a time to send them from here.": "Parece que há mais de um e-mail aqui. Peça um de cada vez para enviá-los daqui.",
   "Writing your email": "A escrever o seu e-mail",
   "GreenCube will ask Google for permission to send the emails you approve.": "O GreenCube vai pedir ao Google permissão para enviar os e-mails que você aprovar.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "O GreenCube não lê o seu Gmail: só envia o que você aprova.",

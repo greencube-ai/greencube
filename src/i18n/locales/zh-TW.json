@@ -1540,7 +1540,7 @@
   "Finish signing in in your browser. This updates by itself.": "請在瀏覽器中完成登入。這裡會自動更新。",
   "Email ready to send": "郵件已可傳送",
   "Fill in the words in [brackets] before you send it.": "傳送前請填寫 [方括號] 裡的內容。",
-  "There is more than one email here. Ask for one at a time to send them from here.": "這裡有不止一封郵件。請一次要一封，以便從這裡寄出。",
+  "This looks like more than one email. Ask for one at a time to send them from here.": "這裡似乎有不止一封郵件。請一次要一封，以便從這裡寄出。",
   "Writing your email": "正在寫你的郵件",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube 會請求 Google 允許它傳送你核准的郵件。",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube 不會讀取你的 Gmail：只傳送你核准的內容。",

@@ -17,8 +17,9 @@ pub struct Asked<'a> {
 }
 
 pub fn ready(email: &str, asked: &Asked) -> String {
-    let email = without_earlier_emails(email, asked);
-    // Two new ones: they stay as they are, and the screen makes no card of them.
+    // A change to the card may add an email to the one there: both stay.
+    let email = if asked.before.is_some() { email } else { without_earlier_emails(email, asked) };
+    // Two new ones: they stay as they are, and the screen makes no card of them (`more_than_one`).
     if emails(email).len() > 1 {
         return email.to_string();
     }
@@ -53,6 +54,52 @@ fn emails(text: &str) -> Vec<&str> {
     }
     let ends = starts.iter().skip(1).copied().chain([text.len()]);
     starts.iter().zip(ends).map(|(&start, end)| &text[start..end]).collect()
+}
+
+/// Whether an answer holds a second email under the first, as far as its shape shows. On one card, one press would send
+/// both texts to everybody on it, so in doubt it does: a card less costs one more message. `answer` has the subject line
+/// the email began with, `body` is what would go on the card.
+pub fn more_than_one(answer: &str, body: &str) -> bool {
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let few_words = |line: &str| (1..=5).contains(&line.split_whitespace().count()) && line.chars().count() <= 60;
+    let a_postscript = |line: &str| line.starts_with('P') && normalize(line).split_whitespace().take(2).all(|word| word.chars().count() == 1);
+    // Something is said after this line, not only a name, a telephone number or a postscript.
+    let text_follows = |at: usize| {
+        lines[at + 1..].iter().any(|line| {
+            let line = line.trim_end_matches(['*', '"', '”', '»', ')']);
+            let long = line.split_whitespace().count() >= 3 || (!line.is_ascii() && line.chars().count() >= 8);
+            long && line.ends_with(['.', '!', '?', '…', '。', '！', '？', '।', '؟']) && !a_postscript(line)
+        })
+    };
+    let label = |line: &str| subject_line(line).map(|(label, _)| label.to_lowercase());
+    // The words this answer has for "To" and "Subject".
+    let labels: Vec<String> = answer.lines().filter(|line| !line.trim().is_empty()).map_while(label).take(3).collect();
+    let first_word = |line: &str| normalize(line).split_whitespace().next().map(str::to_string);
+    let names_who = |line: &str| subject_line(line).is_some_and(|(_, who)| !addresses_in(who).is_empty());
+    let is_a_label = |line: &str| label(line).is_some_and(|label| labels.contains(&label));
+    // Its own "To" and "Subject" may still stand above it.
+    let start = lines.iter().position(|line| !line.is_empty() && !names_who(line) && !is_a_label(line)).unwrap_or(lines.len());
+    let greeting = lines[start..].iter().find(|line| !line.is_empty()).filter(|line| few_words(line)).and_then(|line| first_word(line));
+    // The greeting, and the goodbye or the next greeting.
+    let mut commas = 0;
+    for (at, line) in lines.iter().enumerate().skip(start).filter(|(_, line)| !line.is_empty()) {
+        if is_a_label(line) {
+            return true;
+        }
+        let begins = at > 0 && lines[at - 1].is_empty();
+        commas += usize::from(few_words(line) && line.ends_with([',', '，', '،', '、']));
+        let second = names_who(line) || commas >= 2 || (begins && few_words(line) && greeting.is_some() && first_word(line) == greeting);
+        if second && text_follows(at) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `more_than_one`, for the screen.
+#[tauri::command]
+pub fn more_than_one_email(answer: String, body: String) -> bool {
+    more_than_one(&answer, &body)
 }
 
 /// The answer without the emails of the chat it repeats before the new one: asked for the third email of a chat, Gemma
@@ -120,7 +167,11 @@ fn without_made_up_name(body: &str, asked: &Asked) -> String {
     let goodbye = above.iter().rev().find(|line| !line.trim().is_empty()).map(|line| line.trim());
     let under_a_goodbye = goodbye.is_some_and(|line| line.ends_with([',', '，', '،']) && line.split_whitespace().count() <= 5);
     // Without accents: people leave them out of their own name, and the engine puts them back.
-    let own_words = |text: &str| -> Vec<String> { normalize(text).split_whitespace().filter(|w| w.chars().count() >= 2).map(str::to_string).collect() };
+    let own_words = |text: &str| -> Vec<String> {
+        // Whole and in its parts: a name with a mark inside is also typed in one piece.
+        let whole = text.split_whitespace().map(|word| normalize(word).replace(' ', ""));
+        normalize(text).split_whitespace().map(str::to_string).chain(whole).filter(|w| w.chars().count() >= 2).collect()
+    };
     let known = own_words(asked.given);
     let on_the_card = asked.before.is_some_and(|(_, before)| before.trim_end().ends_with(name));
     // The greeting is theirs, not the end of a one-line email: "Hi Ana,\nThanks" keeps both.
@@ -175,10 +226,10 @@ fn position(text: &[String], phrase: &[String]) -> Option<usize> {
 }
 
 /// A number alone may count something else in the subject ("7 euros", with 7 the hour in the text): it is the same one
-/// when a word beside it is the same, or when nothing follows it. Anything but a number is the same.
+/// when a word beside it is the same. Anything but a number is the same.
 fn same_number(subject: &[String], at: usize, old: &[String], body: &[String]) -> bool {
     let [number] = old else { return true };
-    if !number.chars().all(char::is_numeric) || at + 1 == subject.len() {
+    if !number.chars().all(char::is_numeric) {
         return true;
     }
     let beside = |text: &[String], at: usize| (at.checked_sub(1).map(|i| text[i].to_lowercase()), text.get(at + 1).map(|w| w.to_lowercase()));
@@ -251,6 +302,8 @@ mod tests {
         // Two asked for at once, in their own words or not: both stay, as written.
         assert_eq!(given(two, "", ""), two);
         assert_eq!(given(two, "ask: how much is a new wheel? and thank Bo", "ask: how much is a new wheel? and thank Bo"), two);
+        let kept = ready(two, &Asked { message: "add one for Bo", given: chat, before: Some(("Bike repair", "Hello,")) });
+        assert_eq!(kept, two, "added to the one on the card");
         // Lines of the email itself.
         for whole in [
             "Subject: New timetable\n\nHi Bo,\n\nSubject: Maths\nRoom: 4\n\nSee you.",
@@ -258,6 +311,36 @@ mod tests {
             "Subject: Trip\n\nHi Bo,\n\nBye.\n\nSubject: Trip\n\n",
         ] {
             assert_eq!(new(whole).trim_end(), whole.trim_end());
+        }
+    }
+
+    #[test]
+    fn a_card_holds_one_email() {
+        let first = "Hi Bo,\n\nThe tent is dry again.\n\nCheers,\nKim";
+        let two = |next: &str| more_than_one("Topic: Tent\n\n…", &format!("{first}\n\n{next}"));
+        for next in [
+            "Topic: Boat\nThe boat is not.",
+            "~~~\nTopic: Boat\n\nThe boat is not.",
+            "For the neighbour\nTopic: Boat\nThe boat is not.",
+            "To: Mia\nTopic: Boat\n\nThe boat is not.",
+            "To: mia@example.com\n\nThe boat is not dry.",
+            "Hi Mia,\n\nThe boat is not dry.",
+            "Thema: Boot\n\nDas Boot ist nass.",
+        ] {
+            assert!(two(next), "{next}");
+        }
+        assert!(more_than_one("Topic: Tent", "Hi Bo!\n\nThe tent is dry.\n\nHi Mia!\n\nThe boat is not dry."), "no goodbye");
+        assert!(more_than_one("件名：鍵", "こんにちは、\n\n鍵です。\n\n件名：船\n\n船は濡れています。"));
+        for next in ["", "+34 600 000 000", "Email: kim@example.com\nPhone: 600 000 000", "P.S. The pegs are in the car.", "Head of tents at the camp"] {
+            assert!(!two(next), "{next}");
+        }
+        for one in [
+            "Hi Bo,\n\nWhen: Friday\n\nWhere: the lake.\n\nBring a tent, please.\n\nThanks!",
+            "The tent is dry again. See you.",
+            "To: bo@example.com\nTopic: Tent\n\nThe tent is dry again.",
+            "Hi Bo,\n\nThanks!\n\nSee you at the lake.",
+        ] {
+            assert!(!more_than_one("Topic: Tent\n\n…", one), "{one}");
         }
     }
 
@@ -286,6 +369,8 @@ mod tests {
         let given = |given: &str| ready(signed, &Asked { message: "", given, before: None });
         assert_eq!(given("- The user is called Sarah."), signed, "a name the engine was given");
         assert_eq!(given("im sárah"), signed, "accents do not make another name");
+        let marked = signed.replace("Sarah Miller", "D'Arcy");
+        assert_eq!(ready(&marked, &Asked { message: "", given: "its darcy", before: None }), marked);
         let accents = signed.replace("Sarah Miller", "Zoë");
         assert_eq!(ready(&accents, &Asked { message: "", given: "from zoe", before: None }), accents);
         assert_eq!(ready(signed, &Asked { message: "", given: "", before: Some(("Rent", "Hi\n\nSarah Miller")) }), signed, "it was on the card");
@@ -312,6 +397,7 @@ mod tests {
         assert_eq!(changed("Cita el lunes", "Hola, la cita es el lunes a las 5.", "Hola, la cita es el jueves a las 5."), "Subject: Cita el jueves");
         assert_eq!(changed("Monday lunch", "It is on monday at noon.", "It is on friday at noon."), "Subject: Friday lunch");
         assert_eq!(changed("Bill of 9 pounds", "The bill comes at 9 by post.", "The bill comes at 10 by post."), "Subject: Bill of 9 pounds");
+        assert_eq!(changed("Bill 9", "Come at 9 with the bill.", "Come at 10 with the bill."), "Subject: Bill 9");
         // Not in the subject, still in the text, or a text written anew: the subject stays.
         assert_eq!(changed("Lunch", "Lunch is at 1 today.", "Lunch is at 2 today."), "Subject: Lunch");
         assert_eq!(changed("Bus 4", "Take bus 4 at 9 to stop 4.", "Take bus 5 at 9 to stop 4."), "Subject: Bus 4");
