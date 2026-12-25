@@ -1,0 +1,66 @@
+# Test only: the measuring program on the exact 0.1.56 code, compiled as its release was. Never merged.
+name: build-real-056
+
+on:
+  push:
+    branches: ["test-version/real-0.1.56"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      # Short, as in the release: llama.cpp's nested CMake builds go past Windows' 260-character path limit.
+      CARGO_TARGET_DIR: C:/t
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+
+      - name: Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend deps
+        run: npm ci --no-audit --no-fund
+
+      # tauri-build checks the bundle's resources and the interface before it compiles.
+      - name: Interface, WhatsApp bridge and picture engine
+        run: |
+          npm run build:whatsapp
+          npm run fetch:sd-engine
+          npm run build
+
+      - name: Engine and program
+        working-directory: src-tauri
+        run: cargo build --release --locked --features dynamic-backends --example amd_run
+
+      - name: Together
+        shell: pwsh
+        run: |
+          npm run stage:engine
+          New-Item -ItemType Directory -Force out/engine | Out-Null
+          Copy-Item C:/t/release/examples/amd_run.exe out/
+          Copy-Item src-tauri/engine/core/*.dll out/
+          Copy-Item src-tauri/engine/backends/* out/engine/ -Recurse
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-056
+          path: out
+          retention-days: 3
