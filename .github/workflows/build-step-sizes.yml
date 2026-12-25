@@ -1,0 +1,80 @@
+# Test only: builds the small program examples/step_sizes.rs with the engine beside it. Never merged.
+name: build-step-sizes
+
+on:
+  push:
+    branches: ["test-version/step-sizes"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # Short: llama.cpp's nested CMake builds go past Windows' 260-character path limit.
+      CARGO_TARGET_DIR: C:/t
+      # Visual Studio's own generator would ignore the compiler named here.
+      CMAKE_GENERATOR: Ninja
+      LLAMA_CMAKE_C_COMPILER: clang-cl
+      LLAMA_CMAKE_CXX_COMPILER: clang-cl
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: LLVM (the machine's own is too old for its Visual Studio)
+        shell: pwsh
+        run: ./scripts/install-llvm.ps1
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo + native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> C:/t
+          key: windows-clang
+
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+
+      - name: Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend deps
+        run: npm ci --no-audit --no-fund
+
+      # tauri-build checks the bundle's resources and the interface before it compiles.
+      - name: Interface, WhatsApp bridge and picture engine
+        run: |
+          npm run build:whatsapp
+          npm run fetch:sd-engine
+          npm run build
+
+      - name: Engine and program
+        working-directory: src-tauri
+        run: cargo build --release --locked --features dynamic-backends --example step_sizes
+
+      - name: Together
+        shell: pwsh
+        run: |
+          npm run stage:engine
+          New-Item -ItemType Directory -Force out/engine | Out-Null
+          Copy-Item C:/t/release/examples/step_sizes.exe out/
+          Copy-Item src-tauri/engine/core/*.dll out/
+          Copy-Item src-tauri/engine/backends/* out/engine/ -Recurse
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: step-sizes
+          path: out
+          retention-days: 3

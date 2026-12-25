@@ -1256,7 +1256,7 @@ fn set_prepared_guesses(model_key: usize, guesses: usize) {
 /// Take a step of each size once, on a small conversation that is thrown away, while
 /// nobody waits. Stops between two sizes for a message or after `patience`, and goes on
 /// from there the next time; until then answers guess only as far as is ready.
-pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: std::time::Duration) {
+pub fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: std::time::Duration) {
     let on_vulkan = crate::engine_backends::gpu_engine() == Some(crate::engine_backends::GpuEngine::Vulkan) && !is_processor_only_context();
     let guesses = prompt_lookup_enabled() && can_undo_guesses(can_rewind(model), step_back_room());
     if !on_vulkan || !guesses {
