@@ -1231,6 +1231,92 @@ const PROMPT_LOOKUP_DRAFT: usize = 6;
 /// deeper only while that is faster on this computer, so slow ones never get near it.
 const DEEPEST_DRAFT: i32 = 32;
 
+/// llama.cpp's Vulkan engine has a separate graphics program for a step of 1, 2, ... 8
+/// words and one kind for all longer ones, and makes each when it is first needed. On a
+/// new install that took an Intel laptop chip 6.8 and 9.3 s, in the middle of an answer.
+const STEP_SIZES: usize = 9;
+
+/// How many guesses a step may hold until every size is ready: the engine's key and the
+/// number. An engine that is not in here has no limit.
+static PREPARED_GUESSES: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+
+fn prepared_guesses(model_key: usize) -> usize {
+    match PREPARED_GUESSES.lock().as_deref() {
+        Ok(Some((key, guesses))) if *key == model_key => *guesses,
+        _ => usize::MAX,
+    }
+}
+
+fn set_prepared_guesses(model_key: usize, guesses: usize) {
+    if let Ok(mut prepared) = PREPARED_GUESSES.lock() {
+        *prepared = Some((model_key, guesses));
+    }
+}
+
+/// Take a step of each size once, on a small conversation that is thrown away, while
+/// nobody waits. Stops between two sizes for a message or after `patience`, and goes on
+/// from there the next time; until then answers guess only as far as is ready.
+pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: std::time::Duration) {
+    let on_vulkan = crate::engine_backends::gpu_engine() == Some(crate::engine_backends::GpuEngine::Vulkan) && !is_processor_only_context();
+    let guesses = prompt_lookup_enabled() && can_undo_guesses(can_rewind(model), step_back_room());
+    if !on_vulkan || !guesses {
+        return;
+    }
+    let model_key = model.identity_key();
+    let first = match PREPARED_GUESSES.lock().as_deref() {
+        Ok(Some((key, usize::MAX))) if *key == model_key => return,
+        // `guesses` ready means steps of up to `guesses + 1` words are.
+        Ok(Some((key, guesses))) if *key == model_key && *guesses > 0 => guesses + 2,
+        _ => 1,
+    };
+    let clock = std::time::Instant::now();
+    let took = walk_step_sizes(model_key, first, || CHAT_WAITING.load(std::sync::atomic::Ordering::Relaxed) || clock.elapsed() >= patience, {
+        let mut context = None;
+        move |size| {
+            if context.is_none() {
+                let params = context_params_at(256, should_use_quantized_kv(model)).with_n_batch(32).with_n_ubatch(32);
+                context = Some(model.new_context(backend, params).context("no room for a small conversation")?);
+            }
+            let ctx = context.as_mut().expect("made just above");
+            ctx.clear_kv_cache();
+            let word = *model.str_to_token("ok", AddBos::Always)?.first().context("no words")?;
+            let mut batch = LlamaBatch::new(size, 1);
+            for at in 0..size {
+                // Every word's output is asked for, as when guesses are checked.
+                batch.add(word, at as i32, &[0], true)?;
+            }
+            ctx.decode(&mut batch)?;
+            ctx.synchronize();
+            Ok(())
+        }
+    });
+    if !took.is_empty() {
+        log::info!("Steps made ready from {first} words on, ms {took:?}");
+    }
+}
+
+/// The order of `prepare_step_sizes`, apart from the engine: runs `step` for each size
+/// from `first` on and notes how far it got. Returns what each took, in milliseconds.
+fn walk_step_sizes(model_key: usize, first: usize, stop: impl Fn() -> bool, mut step: impl FnMut(usize) -> Result<()>) -> Vec<u128> {
+    let mut took = Vec::new();
+    for size in first..=STEP_SIZES {
+        if stop() {
+            set_prepared_guesses(model_key, size.saturating_sub(2));
+            log::info!("Steps of {size} words and more are made ready later");
+            return took;
+        }
+        let started = std::time::Instant::now();
+        if let Err(error) = step(size) {
+            // Better a pause than an engine that never guesses again.
+            log::info!("Steps not made ready: {error}");
+            break;
+        }
+        took.push(started.elapsed().as_millis());
+    }
+    set_prepared_guesses(model_key, usize::MAX);
+    took
+}
+
 /// Words every conversation with the engine in use can take back after a wrong guess,
 /// decided once as it loads (`decide_step_back_room`). Fitting an engine to the card,
 /// before it loads, leaves it out: it is only ever taken when it is small.
@@ -4213,6 +4299,7 @@ where
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
         let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
+        let prepared = prepared_guesses(model.identity_key());
         let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
         let (mut depth, mut copied) = learned
             .filter(|(depth, _)| depth.deepest() == deepest)
@@ -4254,8 +4341,8 @@ where
             // accidental 4-gram matches on general Q&A), copy the words that followed
             // there instead of running the MTP drafter, as long as that is the faster
             // of the two for this text.
-            let mut pld_draft = if pld_on && rem_after > 0 {
-                prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(PROMPT_LOOKUP_DRAFT))
+            let mut pld_draft = if pld_on && rem_after.min(prepared) > 0 {
+                prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(PROMPT_LOOKUP_DRAFT).min(prepared))
             } else {
                 Vec::new()
             };
@@ -4267,7 +4354,8 @@ where
             let raw_draft = if using_pld {
                 pld_draft
             } else if rem_after > 0 {
-                let guesses = if fixed_depth { deepest } else { depth.next() };
+                let wanted = if fixed_depth { deepest } else { depth.next() };
+                let guesses = wanted.min(prepared);
                 if guesses == 0 && depth.wants_silent_guess() {
                     let guess = mtp.draft(n_cur, next_token, &read_tokens, 1).unwrap_or_default();
                     silent_guess = guess.first().copied();
@@ -4416,6 +4504,7 @@ where
         // a wrong guess back (`can_undo_guesses`): 0 ms overhead on
         // creative replies, 2x-3x faster on PDFs, rewrites, quotes, and code edits.
         let mut next_token = sampler.pick_ith(handle.target_ctx(), -1);
+        let prepared = prepared_guesses(model.identity_key());
         let mut verify_batch = LlamaBatch::new(10, 1);
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
@@ -4445,10 +4534,10 @@ where
             let rem_after = (n_prompt + max_tokens as i32 - n_cur - 1)
                 .min(ctx_window as i32 - n_cur - 2)
                 .max(0) as usize;
-            let draft = if rem_after > 0 {
+            let draft = if rem_after.min(prepared) > 0 {
                 // 4-gram minimum prevents wasted 3-gram guesses on ordinary prose while
                 // keeping ~80% draft acceptance on code editing & document rewrites.
-                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(PROMPT_LOOKUP_DRAFT))
+                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(PROMPT_LOOKUP_DRAFT).min(prepared))
             } else {
                 Vec::new()
             };
@@ -5282,6 +5371,33 @@ mod forced_artifact_grammar_tests {
         assert_eq!(way_point_to_drop(&[300, 8_192]), Some(0));
         assert_eq!(way_point_to_drop(&[4_096]), None);
         assert_eq!(way_point_to_drop(&[]), None);
+    }
+
+    #[test]
+    fn answers_guess_only_as_far_as_the_steps_are_ready() {
+        use super::{prepared_guesses, walk_step_sizes, STEP_SIZES};
+        use std::cell::Cell;
+        // One test for all of it: the note is shared, and tests run side by side.
+        let (engine, other) = (0xA11CE, 0xB0B);
+        assert_eq!(prepared_guesses(engine), usize::MAX, "nothing prepared it, so nothing limits it");
+        let done = Cell::new(0);
+        let step = |size: usize| {
+            done.set(size);
+            Ok(())
+        };
+        // A message comes in before anything is ready, then after steps of 1 to 3 words.
+        walk_step_sizes(engine, 1, || true, step);
+        assert_eq!((done.get(), prepared_guesses(engine)), (0, 0));
+        walk_step_sizes(engine, 1, || done.get() == 3, step);
+        assert_eq!((done.get(), prepared_guesses(engine)), (3, 2));
+        assert_eq!(prepared_guesses(other), usize::MAX);
+        // It goes on where it stopped.
+        assert_eq!(walk_step_sizes(engine, prepared_guesses(engine) + 2, || false, step).len(), STEP_SIZES - 3);
+        assert_eq!((done.get(), prepared_guesses(engine)), (STEP_SIZES, usize::MAX));
+        // A failure lifts the limit instead of keeping it for good.
+        walk_step_sizes(engine, 1, || true, step);
+        walk_step_sizes(engine, 1, || false, |_| anyhow::bail!("no memory"));
+        assert_eq!(prepared_guesses(engine), usize::MAX);
     }
 
     #[test]

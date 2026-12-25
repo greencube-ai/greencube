@@ -53324,6 +53324,7 @@ pub(crate) fn preload_model_on_startup(
                     // launch. Timed with it, the card rules made a slower PC take every
                     // launch for a first one (Qwen3.5 4B: 7.5-12 s + 7.9 s, review 21 Dec).
                     prime_card_rules(&ls.inner.backend, &ls.inner.model, &ls.path, ls.context_size);
+                    crate::inference::prepare_step_sizes(&ls.inner.backend, &ls.inner.model, std::time::Duration::from_secs(45));
                 }
             }
             Err(e) => {
@@ -62730,6 +62731,8 @@ fn read_ahead_next_message(app: &tauri::AppHandle, conversation_id: &str) {
     }
     let Ok(guard) = state.loaded.try_lock() else { return };
     let Some(ls) = guard.as_ref() else { return };
+    // For an engine switched to later, or when a message cut it short at the launch.
+    crate::inference::prepare_step_sizes(ls.backend(), ls.model(), std::time::Duration::from_secs(6));
     let window = crate::inference::window_now(ls.model(), ls.context_size());
     // A head start on the next message, never at the cost of the PC's free memory: the
     // read-ahead opens a second window beside the one kept loaded.
