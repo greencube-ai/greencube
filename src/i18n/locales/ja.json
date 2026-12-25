@@ -1542,6 +1542,7 @@
   "Email ready to send": "メールの送信準備ができました",
   "Fill in the words in [brackets] before you send it.": "送信する前に [かっこ] の部分を書き入れてください。",
   "This looks like more than one email. Ask for one at a time to send them from here.": "ここには複数のメールがあるようです。ここから送るには、1通ずつ頼んでください。",
+  "This is the same text as your email to {to}.": "{to} 宛てのメールと同じ文面です。",
   "Writing your email": "メールを作成しています",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube は、あなたが承認したメールを送信する許可を Google に求めます。",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube は Gmail を読みません。あなたが承認したものだけを送信します。",

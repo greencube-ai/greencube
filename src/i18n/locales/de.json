@@ -1542,6 +1542,7 @@
   "Email ready to send": "E-Mail bereit zum Senden",
   "Fill in the words in [brackets] before you send it.": "Ergänze die Stellen in [Klammern], bevor du sie sendest.",
   "This looks like more than one email. Ask for one at a time to send them from here.": "Das sieht nach mehr als einer E-Mail aus. Bitte einzeln darum, um sie von hier zu senden.",
+  "This is the same text as your email to {to}.": "Das ist derselbe Text wie in deiner E-Mail an {to}.",
   "Writing your email": "Deine E-Mail wird geschrieben",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube bittet Google um die Erlaubnis, die E-Mails zu senden, die du freigibst.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube liest dein Gmail nicht: Es sendet nur, was du freigibst.",

@@ -67,6 +67,7 @@ import BetterEngineCard from "./home/BetterEngineCard";
 import MonthRecap from "./home/MonthRecap";
 import { speak, stopSpeaking } from "../lib/voice";
 import { FIRST_TRY_READY_EVENT, TRY_PROMPT_EVENT, firstMessageSent, madeOnPcShown, markFirstMessageSent, markMadeOnPcShown, pickedPrompt } from "../lib/firstTry";
+import { sameTextAsTo } from "../lib/sameEmail";
 
 const HOME_PLACEHOLDER = msg("How can I help you today?");
 
@@ -5612,16 +5613,19 @@ function whichInboxLabels(text: string): string[] | null {
 
 function MailSendCard({
   draft,
+  cards,
   onSend,
   onDismiss,
 }: {
   draft: { to: string; subject: string; inReplyTo: string; body: string; stage: string; error?: string };
+  cards: SavedCard[];
   onSend: (body: string, subject: string) => void;
   onDismiss: () => void;
 }) {
   const [body, setBody] = useState(draft.body);
   // A reply's subject comes from the email answered; a new email's from the engine, or typed.
   const [subject, setSubject] = useState(draft.subject);
+  const sameAs = sameTextAsTo(body, draft.to, cards);
   const button =
     "gc-artifact-card flex items-center gap-2 rounded-xl border border-[var(--border-strong)] px-4 py-2 text-[13.5px] font-semibold text-ink transition-all duration-base ease-spring hover:-translate-y-0.5 hover:border-[var(--m-sage-deep)] disabled:opacity-50";
   if (draft.stage === "sent") {
@@ -5648,6 +5652,7 @@ function MailSendCard({
         onChange={(e) => setBody(e.target.value)}
       />
       {/\[[^[\]\n]{2,40}\]/.test(`${subject}\n${body}`) && <div className="mt-1 text-[13px] font-semibold">{t("Fill in the words in [brackets] before you send it.")}</div>}
+      {sameAs && <div className="mt-1 text-[13px] font-semibold">{t("This is the same text as your email to {to}.", { to: sameAs })}</div>}
       {draft.error && <div className="mt-1 text-[13px]">{draft.error}</div>}
       <div className="mt-3 flex gap-3">
         <button type="button" className={button} disabled={draft.stage === "sending" || !body.trim() || !subject.trim()} onClick={() => onSend(body, subject.trim())}>
@@ -11131,7 +11136,7 @@ export default function MainArea({
     if (card.kind === "mail" && mailDraft && mailDraft.cardId === card.id && mailDraft.stage !== "waiting" && mailDraft.stage !== "dismissed" && mailDraft.stage !== "sent" && !streaming) {
       return (
         <div key={`card-${card.id}`} className="animate-fade-up flex justify-start">
-          <MailSendCard draft={mailDraft} onSend={(body, subject) => void sendMailDraft(body, subject)} onDismiss={dismissMailDraft} />
+          <MailSendCard draft={mailDraft} cards={savedCards} onSend={(body, subject) => void sendMailDraft(body, subject)} onDismiss={dismissMailDraft} />
         </div>
       );
     }
@@ -11775,7 +11780,7 @@ export default function MainArea({
 
             {mailDraft && mailDraft.cardId === undefined && mailDraft.stage !== "waiting" && mailDraft.stage !== "dismissed" && !streaming && (
               <div className="animate-fade-up flex justify-start">
-                <MailSendCard draft={mailDraft} onSend={(body, subject) => void sendMailDraft(body, subject)} onDismiss={dismissMailDraft} />
+                <MailSendCard draft={mailDraft} cards={savedCards} onSend={(body, subject) => void sendMailDraft(body, subject)} onDismiss={dismissMailDraft} />
               </div>
             )}
 

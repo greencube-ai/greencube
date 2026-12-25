@@ -1542,6 +1542,7 @@
   "Email ready to send": "E-mail klaar om te verzenden",
   "Fill in the words in [brackets] before you send it.": "Vul de woorden tussen [haakjes] in voordat je hem verstuurt.",
   "This looks like more than one email. Ask for one at a time to send them from here.": "Dit lijkt meer dan één e-mail. Vraag ze één voor één om ze hier te versturen.",
+  "This is the same text as your email to {to}.": "Dit is dezelfde tekst als in je e-mail aan {to}.",
   "Writing your email": "Je e-mail wordt geschreven",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube vraagt Google toestemming om de e-mails te versturen die jij goedkeurt.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube leest je Gmail niet: het verstuurt alleen wat jij goedkeurt.",

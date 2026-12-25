@@ -1542,6 +1542,7 @@
   "Email ready to send": "이메일 보낼 준비 완료",
   "Fill in the words in [brackets] before you send it.": "보내기 전에 [괄호] 안의 내용을 채워 주세요.",
   "This looks like more than one email. Ask for one at a time to send them from here.": "여기에 이메일이 두 개 이상 있는 것 같습니다. 여기서 보내려면 하나씩 요청하세요.",
+  "This is the same text as your email to {to}.": "{to}에게 보내는 이메일과 같은 내용입니다.",
   "Writing your email": "이메일을 쓰는 중",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube는 승인한 이메일을 보낼 수 있도록 Google에 권한을 요청합니다.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube는 Gmail을 읽지 않습니다. 승인한 것만 보냅니다.",
