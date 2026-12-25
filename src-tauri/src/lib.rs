@@ -78,6 +78,7 @@ pub mod compaction;
 pub mod code_edit;
 pub mod code_smoke;
 pub mod engine_adapter;
+pub mod hardware_packs;
 pub mod hip_check;
 pub mod page_server;
 pub mod model_server;
