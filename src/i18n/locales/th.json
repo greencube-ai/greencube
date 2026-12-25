@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**เร็วขึ้นบนการ์ด NVIDIA** เมื่อช่วยให้เร็วขึ้น GreenCube จะดาวน์โหลดเอนจินของ NVIDIA เองเพียงครั้งเดียวในเบื้องหลัง และใช้ตั้งแต่การเปิดครั้งถัดไป",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 โมเดลให้เลือก** แคตตาล็อกเดียว เรียงจากยอดนิยมก่อน และบอกว่าตัวไหนใช้ได้บนพีซีของคุณ",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**โมเดลของคุณยังเป็นของคุณ** GreenCube จะถามก่อนแทนที่โมเดลที่คุณใช้อยู่",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**เปิดได้บนพีซีมากขึ้น** ทุกอย่างที่ Windows ต้องใช้เพื่อเปิด GreenCube มาพร้อมกับแอปแล้ว"
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**เปิดได้บนพีซีมากขึ้น** ทุกอย่างที่ Windows ต้องใช้เพื่อเปิด GreenCube มาพร้อมกับแอปแล้ว",
+  "Tables in the chat, and an email card for every email": "ตารางในแชต และการ์ดสำหรับอีเมลทุกฉบับ",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**ตารางในแชต** ขอตาราง แล้วตารางจะแสดงในคำตอบทันที แม้หลังจากที่คุณแก้ไขแล้ว",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**อีเมลฉบับแล้วฉบับเล่า** เมื่อเชื่อมต่อ Gmail อีเมลทุกฉบับที่คุณขอจะมีการ์ดของตัวเองพร้อมปุ่มส่ง",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**จำสิ่งที่คุณวางไว้** วางข้อความยาว แล้วถามถึงอีกครั้งในภายหลังในแชตได้",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**ตารางและการแก้โค้ดเร็วขึ้น** หลายโมเดลเขียนได้เร็วขึ้นบนการ์ดจอของคุณ หากใช้การ์ด NVIDIA GreenCube จะดาวน์โหลดเอนจินใหม่ครั้งเดียวในเบื้องหลัง"
 }

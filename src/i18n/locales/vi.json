@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Nhanh hơn trên card NVIDIA.** Khi có ích, GreenCube tải bộ máy riêng của NVIDIA một lần duy nhất ở chế độ nền và dùng nó từ lần mở tiếp theo.",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 mô hình để chọn.** Một danh mục duy nhất, phổ biến nhất xếp trước, cho biết mô hình nào chạy được trên PC của bạn.",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Mô hình của bạn vẫn là của bạn.** GreenCube hỏi trước khi thay mô hình bạn đang dùng.",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Mở được trên nhiều PC hơn.** Mọi thứ Windows cần để mở GreenCube giờ đã có sẵn trong ứng dụng."
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Mở được trên nhiều PC hơn.** Mọi thứ Windows cần để mở GreenCube giờ đã có sẵn trong ứng dụng.",
+  "Tables in the chat, and an email card for every email": "Bảng ngay trong trò chuyện, và một thẻ cho mỗi email",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**Bảng ngay trong trò chuyện.** Yêu cầu một bảng và bảng hiện ngay trong câu trả lời, kể cả sau khi bạn sửa.",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**Hết email này đến email khác.** Khi đã kết nối Gmail, mỗi email bạn yêu cầu có thẻ riêng với nút Gửi.",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**Nhớ những gì bạn dán.** Dán một văn bản dài rồi hỏi lại về nó sau đó trong trò chuyện.",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**Bảng và sửa mã nhanh hơn.** Một số mô hình viết chúng nhanh hơn trên card đồ họa của bạn. Với card NVIDIA, GreenCube tải bộ máy mới một lần, chạy nền."
 }

@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**在 NVIDIA 顯示卡上更快。** 在有幫助的情況下，GreenCube 會在背景一次性下載 NVIDIA 自家的引擎，並從下次啟動開始使用。",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 個模型任你選。** 一個目錄，最受歡迎的排在前面，並標示哪些能在你的電腦上執行。",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**你的模型由你決定。** GreenCube 在取代你正在使用的模型之前會先詢問。",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**能在更多電腦上啟動。** Windows 開啟 GreenCube 所需的一切現在都隨應用程式一起提供。"
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**能在更多電腦上啟動。** Windows 開啟 GreenCube 所需的一切現在都隨應用程式一起提供。",
+  "Tables in the chat, and an email card for every email": "聊天中的表格，每封郵件一張卡片",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**聊天中的表格。** 要一個表格，它就直接出現在回答裡，修改之後也一樣。",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**一封接一封的郵件。** 連接 Gmail 後，你要的每封郵件都有自己的卡片和傳送按鈕。",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**記得你貼上的內容。** 貼上一段長文字，之後在聊天中還可以再問。",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**表格和程式碼修改更快。** 多個模型在你的顯示卡上寫得更快。使用 NVIDIA 顯示卡時，GreenCube 會在背景下載一次新引擎。"
 }

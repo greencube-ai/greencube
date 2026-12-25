@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Быстрее на картах NVIDIA.** Там, где это помогает, GreenCube один раз скачивает в фоне собственный движок NVIDIA и использует его со следующего запуска.",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 модели на выбор.** Один каталог, сначала самые популярные, и видно, какие работают на вашем ПК.",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Ваша модель остаётся вашей.** GreenCube спрашивает, прежде чем заменить модель, которой вы пользуетесь.",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Запускается на большем числе ПК.** Всё, что нужно Windows для запуска GreenCube, теперь входит в приложение."
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Запускается на большем числе ПК.** Всё, что нужно Windows для запуска GreenCube, теперь входит в приложение.",
+  "Tables in the chat, and an email card for every email": "Таблицы в чате и карточка для каждого письма",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**Таблицы в чате.** Попросите таблицу, и она появится прямо в ответе, в том числе после изменений.",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**Письмо за письмом.** Если подключён Gmail, каждое письмо получает свою карточку с кнопкой «Отправить».",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**Помнит то, что вы вставили.** Вставьте длинный текст и спросите о нём снова позже в чате.",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**Таблицы и правки кода быстрее.** Некоторые модели пишут их быстрее на вашей видеокарте. С картой NVIDIA GreenCube один раз скачает новый движок в фоне."
 }

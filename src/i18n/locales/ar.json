@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**أسرع على بطاقات NVIDIA.** عندما يفيد ذلك، ينزّل GreenCube محرك NVIDIA الخاص مرة واحدة في الخلفية، ويستخدمه بدءًا من التشغيل التالي.",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 نموذجًا للاختيار.** كتالوج واحد، الأكثر شعبية أولًا، يوضح أيها يعمل على حاسوبك.",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**نموذجك يبقى لك.** يسألك GreenCube قبل أن يستبدل النموذج الذي تستخدمه.",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**يفتح على حواسيب أكثر.** كل ما يحتاجه Windows لفتح GreenCube يأتي الآن مع التطبيق."
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**يفتح على حواسيب أكثر.** كل ما يحتاجه Windows لفتح GreenCube يأتي الآن مع التطبيق.",
+  "Tables in the chat, and an email card for every email": "جداول داخل المحادثة، وبطاقة لكل رسالة بريد",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**جداول داخل المحادثة.** اطلب جدولًا فيظهر مباشرة في الإجابة، حتى بعد أن تغيّره.",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**رسالة بعد أخرى.** عند ربط Gmail، تحصل كل رسالة تطلبها على بطاقتها الخاصة مع زر إرسال.",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**يحتفظ بما تلصقه.** الصق نصًا طويلًا واسأل عنه مجددًا لاحقًا في المحادثة.",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**جداول وتعديلات برمجية أسرع.** تكتبها عدة نماذج أسرع على بطاقة الرسوميات. ومع بطاقة NVIDIA، ينزّل GreenCube المحرك الجديد مرة واحدة في الخلفية."
 }

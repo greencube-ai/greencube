@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**NVIDIA kartlarda daha hızlı.** Faydalı olduğu yerde GreenCube, NVIDIA'nın kendi motorunu arka planda bir kez indirir ve bir sonraki açılıştan itibaren kullanır.",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**Seçebileceğiniz 24 model.** En popülerleri önde gösteren ve hangilerinin bilgisayarınızda çalıştığını belirten tek bir katalog.",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Modeliniz sizin kalır.** GreenCube, kullandığınız modeli değiştirmeden önce sorar.",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Daha fazla bilgisayarda açılır.** Windows'un GreenCube'u açmak için ihtiyaç duyduğu her şey artık uygulamayla birlikte geliyor."
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Daha fazla bilgisayarda açılır.** Windows'un GreenCube'u açmak için ihtiyaç duyduğu her şey artık uygulamayla birlikte geliyor.",
+  "Tables in the chat, and an email card for every email": "Sohbette tablolar ve her e-posta için bir kart",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**Sohbette tablolar.** Bir tablo isteyin, doğrudan yanıtın içinde görünsün; değiştirdikten sonra da orada kalır.",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**Art arda e-postalar.** Gmail bağlıyken istediğiniz her e-posta, Gönder düğmesi olan kendi kartını alır.",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**Yapıştırdığınızı unutmaz.** Uzun bir metin yapıştırın ve sohbetin ilerleyen kısmında yeniden sorun.",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**Daha hızlı tablolar ve kod değişiklikleri.** Birkaç model bunları ekran kartınızda daha hızlı yazar. NVIDIA kartı varsa GreenCube yeni motoru arka planda bir kez indirir."
 }

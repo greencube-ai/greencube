@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Lebih cepat di kartu NVIDIA.** Jika memang membantu, GreenCube mengunduh mesin milik NVIDIA satu kali di latar belakang dan memakainya mulai saat dibuka berikutnya.",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 model untuk dipilih.** Satu katalog, yang terpopuler lebih dulu, yang menunjukkan mana yang bisa berjalan di PC Anda.",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Model Anda tetap milik Anda.** GreenCube bertanya dulu sebelum mengganti model yang Anda pakai.",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Bisa dibuka di lebih banyak PC.** Semua yang dibutuhkan Windows untuk membuka GreenCube kini sudah disertakan dalam aplikasi."
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Bisa dibuka di lebih banyak PC.** Semua yang dibutuhkan Windows untuk membuka GreenCube kini sudah disertakan dalam aplikasi.",
+  "Tables in the chat, and an email card for every email": "Tabel di dalam chat, dan satu kartu untuk setiap email",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**Tabel di dalam chat.** Minta tabel dan tabel itu langsung muncul di jawaban, juga setelah kamu mengubahnya.",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**Email demi email.** Dengan Gmail terhubung, setiap email yang kamu minta mendapat kartunya sendiri dengan tombol Kirim.",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**Mengingat yang kamu tempel.** Tempel teks panjang dan tanyakan lagi nanti di chat.",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**Tabel dan perubahan kode lebih cepat.** Beberapa model menulisnya lebih cepat di kartu grafismu. Dengan kartu NVIDIA, GreenCube mengunduh mesin baru sekali saja, di latar belakang."
 }

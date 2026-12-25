@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**NVIDIA 카드에서 더 빠르게.** 도움이 되는 경우 GreenCube가 NVIDIA 자체 엔진을 백그라운드에서 한 번만 내려받아 다음 실행부터 사용합니다.",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**고를 수 있는 모델 24개.** 인기순으로 정리된 하나의 카탈로그에서 내 PC에서 실행되는 모델을 알려 줍니다.",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**내 모델은 그대로.** GreenCube는 사용 중인 모델을 바꾸기 전에 먼저 묻습니다.",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**더 많은 PC에서 실행.** Windows에서 GreenCube를 여는 데 필요한 모든 것이 이제 앱에 들어 있습니다."
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**더 많은 PC에서 실행.** Windows에서 GreenCube를 여는 데 필요한 모든 것이 이제 앱에 들어 있습니다.",
+  "Tables in the chat, and an email card for every email": "채팅 안의 표, 그리고 이메일마다 카드 하나",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**채팅 안의 표.** 표를 요청하면 답변 안에 바로 나타나며, 수정한 뒤에도 그대로입니다.",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**이메일을 하나씩 계속.** Gmail이 연결되어 있으면 요청한 이메일마다 보내기 버튼이 있는 카드가 생깁니다.",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**붙여넣은 내용을 기억합니다.** 긴 글을 붙여넣고 채팅 뒷부분에서 다시 질문하세요.",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**더 빠른 표와 코드 수정.** 여러 모델이 그래픽 카드에서 이를 더 빠르게 작성합니다. NVIDIA 카드에서는 GreenCube가 새 엔진을 백그라운드에서 한 번만 다운로드합니다."
 }

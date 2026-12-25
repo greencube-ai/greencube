@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Mais rápido em placas NVIDIA.** Quando ajuda, o GreenCube baixa uma única vez o motor da própria NVIDIA, em segundo plano, e o usa a partir da próxima abertura.",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 modelos para escolher.** Um só catálogo, com os mais populares primeiro, que mostra quais funcionam no seu PC.",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Seu modelo continua sendo seu.** O GreenCube pergunta antes de substituir o modelo que você usa.",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Abre em mais PCs.** Tudo o que o Windows precisa para abrir o GreenCube agora vem com o app."
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Abre em mais PCs.** Tudo o que o Windows precisa para abrir o GreenCube agora vem com o app.",
+  "Tables in the chat, and an email card for every email": "Tabelas no chat e um cartão para cada e-mail",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**Tabelas no chat.** Peça uma tabela e ela aparece direto na resposta, mesmo depois de você alterá-la.",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**Um e-mail atrás do outro.** Com o Gmail conectado, cada e-mail que você pede ganha seu próprio cartão com um botão Enviar.",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**Lembra o que você cola.** Cole um texto longo e pergunte sobre ele de novo mais adiante no chat.",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**Tabelas e alterações de código mais rápidas.** Vários modelos as escrevem mais rápido na sua placa de vídeo. Com uma placa NVIDIA, o GreenCube baixa o novo motor uma única vez, em segundo plano."
 }

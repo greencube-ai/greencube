@@ -3,7 +3,7 @@
 const PRO_WORKSPACE_ENABLED = true;
 
 export const RELEASE_SCOPE = {
-  version: "0.1.56",
+  version: "0.1.57",
   platforms: ["windows-x64", "macos-aarch64", "macos-x64"],
   product: "pro-workspace",
   license: "€19.99 one-time, Google/Microsoft or email-code sign-in",

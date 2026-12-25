@@ -1713,5 +1713,10 @@
   "**Faster on NVIDIA cards.** Where it helps, GreenCube downloads NVIDIA's own engine once, in the background, and uses it from the next start.": "**Швидше на картах NVIDIA.** Там, де це допомагає, GreenCube один раз завантажує у фоні власний рушій NVIDIA і використовує його з наступного запуску.",
   "**24 models to choose from.** One catalog, most popular first, that shows which ones run on your PC.": "**24 моделі на вибір.** Один каталог, спочатку найпопулярніші, і видно, які працюють на вашому ПК.",
   "**Your model stays yours.** GreenCube asks before it replaces the model you use.": "**Ваша модель залишається вашою.** GreenCube запитує, перш ніж замінити модель, якою ви користуєтеся.",
-  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Запускається на більшій кількості ПК.** Усе, що потрібно Windows для запуску GreenCube, тепер входить до застосунку."
+  "**Starts on more PCs.** Everything Windows needs to open GreenCube now comes with the app.": "**Запускається на більшій кількості ПК.** Усе, що потрібно Windows для запуску GreenCube, тепер входить до застосунку.",
+  "Tables in the chat, and an email card for every email": "Таблиці в чаті та картка для кожного листа",
+  "**Tables in the chat.** Ask for a table and it appears right in the answer, and stays there when you change it.": "**Таблиці в чаті.** Попросіть таблицю, і вона з'явиться просто у відповіді, також після змін.",
+  "**One email after another.** With Gmail connected, each email you ask for gets its own card with a Send button.": "**Лист за листом.** Якщо підключено Gmail, кожен лист отримує власну картку з кнопкою «Надіслати».",
+  "**It keeps what you paste.** Paste a long text and ask about it again later in the chat.": "**Пам'ятає те, що ви вставили.** Вставте довгий текст і запитайте про нього знову пізніше в чаті.",
+  "**Faster tables and code changes.** Several models write them faster on your graphics card. With an NVIDIA card, GreenCube downloads the new engine once, in the background.": "**Швидші таблиці та зміни коду.** Кілька моделей пишуть їх швидше на вашій відеокарті. З карткою NVIDIA GreenCube один раз завантажить новий рушій у фоні."
 }
