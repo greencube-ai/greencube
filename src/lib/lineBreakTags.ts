@@ -3,6 +3,12 @@
 
 const LINE_BREAK_TAG = /^<br\s*\/?>$/i;
 
+/** A line that is only such tags is an empty line: Markdown takes it, and the lines right under it, for raw HTML and shows
+ *  them as they are written. */
+export function lineBreakLinesEmptied(text: string): string {
+  return text.replace(/\n[ \t]*(?:<br\s*\/?>[ \t]*)+(?=\r?\n)/gi, "\n");
+}
+
 interface Node {
   type: string;
   value?: string;

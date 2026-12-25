@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InlineMarkdown, Markdown, withoutLineBreakTags } from "../src/components/Markdown";
+import { PlainIfItFails } from "../src/components/messages/PlainIfItFails";
 
 const drawn = (content: string) => renderToStaticMarkup(<Markdown content={content} />);
 
@@ -19,6 +20,21 @@ for (const formula of ["$$\\frac{a}{b}$$", "$$\nx^2 + 1\n$$", "The area is \\(\\
 for (const other of ["# Title\n\n---\n\n> said\n\n- [x] done\n- [ ] not yet", "![a](https://example.com/a.png) [b][1] a[^1]\n\n[1]: https://example.com\n[^1]: note", "<div>block</div>\n\n~~old~~  \nnew", ""]) {
   drawn(other);
 }
+
+// Alone on a line, also twice, it is an empty line, and what stands under it is still Markdown.
+for (const alone of ["Fold it.\n<br>\n**Then** pack it.", "Fold it.\n<br>\n<br/>\n**Then** pack it.", "Fold it.\r\n<br />\r\n**Then** pack it."]) {
+  const html = drawn(alone);
+  assert.ok(!html.includes("&lt;br") && html.includes("<strong>Then</strong>"), html);
+}
+assert.ok(drawn("```html\n<p>a</p>\n<br>\n<p>b</p>\n```").includes("&lt;br&gt;"));
+
+// An answer that cannot be drawn stands as it was written, until there is new text to try.
+const answer = new PlainIfItFails({ text: "a **b**", children: "drawn" });
+assert.equal(answer.render(), "drawn");
+answer.state = { ...answer.state, ...PlainIfItFails.getDerivedStateFromError() };
+assert.equal(PlainIfItFails.getDerivedStateFromProps({ text: "a **b**" }, answer.state), null);
+assert.ok(renderToStaticMarkup(answer.render()).includes("a **b**"));
+assert.deepEqual(PlainIfItFails.getDerivedStateFromProps({ text: "a **b** c" }, answer.state), { text: "a **b** c", failed: false });
 
 // Code keeps its tags, and no other tag becomes one.
 assert.ok(drawn("Write `<br>` for a line break.").includes("<code>&lt;br&gt;</code>"));

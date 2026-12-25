@@ -1,6 +1,7 @@
 import { isWebImage } from "../lib/webImage";
 import { htmlTablesAsMarkdown } from "../lib/htmlTables";
-import { lineBreakTags } from "../lib/lineBreakTags";
+import { lineBreakLinesEmptied, lineBreakTags } from "../lib/lineBreakTags";
+import { PlainIfItFails } from "./messages/PlainIfItFails";
 import { Children, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -511,9 +512,20 @@ function useEquationsThatFit(content: string) {
   return ref;
 }
 
-export function Markdown({ content, svgPictures = false }: { content: string; svgPictures?: boolean }) {
+/** What an answer's text goes through before it is Markdown, its code left alone. */
+const readied = (text: string) => outsideCode(normalizeMath(text), (part) => tidyProse(lineBreakLinesEmptied(part)));
+
+export function Markdown(props: { content: string; svgPictures?: boolean }) {
+  return (
+    <PlainIfItFails text={props.content}>
+      <MarkdownText {...props} />
+    </PlainIfItFails>
+  );
+}
+
+function MarkdownText({ content, svgPictures = false }: { content: string; svgPictures?: boolean }) {
   // Chat replies only: in the Code tab SVG code is what was asked for.
-  const parsed = parseSourceFooter(outsideCode(normalizeMath(svgPictures ? svgCodeAsPicture(content) : content), tidyProse));
+  const parsed = parseSourceFooter(readied(svgPictures ? svgCodeAsPicture(content) : content));
   const fitted = useEquationsThatFit(content);
   return (
     <div className="gc-md" ref={fitted}>
@@ -542,6 +554,14 @@ export function Markdown({ content, svgPictures = false }: { content: string; sv
 /// spaces. One renderer so math never appears raw anywhere in the app.
 export function InlineMarkdown({ content }: { content: string }) {
   return (
+    <PlainIfItFails text={content} inline>
+      <InlineMarkdownText content={content} />
+    </PlainIfItFails>
+  );
+}
+
+function InlineMarkdownText({ content }: { content: string }) {
+  return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkBreaks, lineBreakTags, [remarkMath, MATH_OPTIONS]]}
       rehypePlugins={[rehypeKatex]}
@@ -551,7 +571,7 @@ export function InlineMarkdown({ content }: { content: string }) {
         img: ({ node: _node, ...props }) => <MarkdownImage {...props} />,
       }}
     >
-      {outsideCode(normalizeMath(content), tidyProse)}
+      {readied(content)}
     </ReactMarkdown>
   );
 }
