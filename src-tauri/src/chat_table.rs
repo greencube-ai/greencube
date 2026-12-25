@@ -52,11 +52,10 @@ pub fn in_the_chat(text: &str, at_last: bool) -> Option<String> {
         if !whole && at_last {
             widen(&mut card);
         }
-        if (whole && !table.as_it_should_be) || (!whole && at_last) {
-            if let Some(markdown) = as_markdown(&card) {
-                out.replace_range(table.at, &markdown);
-                changed = true;
-            }
+        let new = if (whole && !table.as_it_should_be) || (!whole && at_last) { as_markdown(&card) } else { None };
+        if new.is_some() || (table.as_it_should_be && !stands_alone(text, &table.at)) {
+            out = put(&out, &table.at, new.as_deref());
+            changed = true;
         }
     }
     changed.then_some(out)
@@ -65,7 +64,7 @@ pub fn in_the_chat(text: &str, at_last: bool) -> Option<String> {
 /// The text with its only table replaced by another, or the new table alone when the text has none or several.
 pub fn replaced(text: &str, new: &str) -> String {
     match found(text).as_slice() {
-        [only] => format!("{}{new}{}", &text[..only.at.start], &text[only.at.end..]),
+        [only] => put(text, &only.at, Some(new)),
         _ => new.to_string(),
     }
 }
@@ -100,6 +99,34 @@ fn untagged(text: &str) -> Option<String> {
     // On lines of its own, or it is no table.
     let parts = [&text[..open], &text[body..close], rest.as_deref().unwrap_or(&text[after..])];
     Some(parts.map(str::trim).into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n"))
+}
+
+/// Whether empty lines, or nothing, stand before and after: a line straight under a table is one more row on the screen.
+fn stands_alone(text: &str, at: &Range<usize>) -> bool {
+    let (before, after) = (&text[..at.start], &text[at.end..]);
+    let empty_line = |between: &str| between.matches('\n').count() >= 2;
+    (before.trim().is_empty() || empty_line(&before[before.trim_end().len()..])) && (after.trim().is_empty() || empty_line(&after[..after.len() - after.trim_start().len()]))
+}
+
+/// The text with a new table, or the one it has, on lines of its own, as far in as the old one stood (in a list).
+fn put(text: &str, at: &Range<usize>, new: Option<&str>) -> String {
+    let line = text[..at.start].rfind('\n').map_or(0, |end| end + 1);
+    let start = if text[line..at.start].trim().is_empty() { line } else { at.start };
+    let old = &text[start..at.end];
+    let indent = &old[..old.len() - old.trim_start_matches([' ', '\t']).len()];
+    let table = match new {
+        Some(new) => new.lines().map(|line| if line.is_empty() { String::new() } else { format!("{indent}{line}") }).collect::<Vec<_>>().join("\n"),
+        None => old.to_string(),
+    };
+    let (before, after) = (text[..start].trim_end(), &text[at.end..]);
+    let before = if before.is_empty() { String::new() } else { format!("{before}\n\n") };
+    let blank = after.len() - after.trim_start().len();
+    let after = match after[blank..].is_empty() {
+        true => after.to_string(),
+        // The next line keeps its own indent.
+        false => format!("\n\n{}", &after[after[..blank].rfind('\n').map_or(blank, |end| end + 1)..]),
+    };
+    format!("{before}{table}{after}")
 }
 
 struct Table {
@@ -143,14 +170,17 @@ fn in_text(text: &str, range: Range<usize>) -> Vec<Table> {
             None => fence = mark,
             _ => {}
         }
-        lines.push((at..at + line.trim_end().len(), !in_code && start.starts_with('|')));
+        lines.push((at..at + line.trim_end().len(), !in_code && start.contains('|')));
         at += line.len() + 1;
     }
     let mut tables = Vec::new();
     let mut i = 0;
     while i + 1 < lines.len() {
-        let is_rule = |line: &str| line.contains('-') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
-        if !lines[i].1 || !lines[i + 1].1 || !is_rule(&text[lines[i + 1].0.clone()]) {
+        let (head, rule) = (&text[lines[i].0.clone()], &text[lines[i + 1].0.clone()]);
+        let is_rule = rule.contains('-') && rule.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+        // "Who | Food" over "--- | ---" is a table too; without bars at its sides the two have to match.
+        let is_head = head.trim_start().starts_with('|') || cells(head, false).len() == cells(rule, false).len();
+        if !lines[i].1 || !lines[i + 1].1 || !is_rule || !is_head {
             i += 1;
             continue;
         }
@@ -298,6 +328,22 @@ Anything else?"#;
     }
 
     #[test]
+    fn the_text_around_a_table_is_no_row_of_it() {
+        let table = "| A | B |\n|:--|---|\n| 1 | 2 |";
+        assert_eq!(in_the_chat(&format!("Look:\n{table}\nEnjoy."), false).unwrap(), format!("Look:\n\n{table}\n\nEnjoy."));
+        assert_eq!(in_the_chat(&format!("1. Food\n\n   {}\n2. Drink", table.replace('\n', "\n   ")), false).unwrap(), format!("1. Food\n\n   {}\n\n2. Drink", table.replace('\n', "\n   ")));
+        let card = r#"Here: <greencube_artifact>{"type":"table","title":"","columns":["A","B"],"rows":[["1","2"]]}</greencube_artifact>
+Enjoy."#;
+        assert_eq!(in_the_chat(card, false).unwrap(), "Here:\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nEnjoy.");
+    }
+
+    #[test]
+    fn a_table_without_bars_at_its_sides_is_one() {
+        assert_eq!(tables("A | B\n--- | ---\n1 | 2\n3 |\n\nDone.")[0]["rows"], json!([["1", "2"], ["3", ""]]));
+        assert!(tables("this | that, he said\n---\nmore").is_empty() && tables("a | b | c\n--- | ---\n1 | 2").is_empty());
+    }
+
+    #[test]
     fn a_rule_of_another_width_is_written_again() {
         // The screen shows no table at all for it.
         assert_eq!(in_the_chat("| A | B |\n|---|\n| 1 | 2 |", false).unwrap(), "| A | B |\n| --- | --- |\n| 1 | 2 |");
@@ -307,6 +353,8 @@ Anything else?"#;
     fn a_table_written_again_takes_the_place_of_the_only_one() {
         let one = "Before.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nAfter.";
         assert_eq!(replaced(one, "NEW"), "Before.\n\nNEW\n\nAfter.");
+        let list = "1. Food\n   | A | B |\n   |---|---|\n   | 1 | 2 |\n2. Drink";
+        assert_eq!(replaced(list, "**T**\n\n| N |"), "1. Food\n\n   **T**\n\n   | N |\n\n2. Drink");
         assert_eq!(replaced("1. one\n2. two", "NEW"), "NEW");
     }
 }
