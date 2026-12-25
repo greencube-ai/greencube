@@ -56181,7 +56181,13 @@ pub fn send_message_streaming(
                         if let Some(before) = &new_email {
                             let before = before.as_ref().map(|(subject, body)| (subject.as_str(), body.as_str()));
                             let own_name = known_user_name();
-                            let asked = crate::email_ready::Asked { message: &typed_prompt, given: &full_prompt, before, own_name: own_name.as_deref() };
+                            // Who they are may have been said some messages ago.
+                            let mut said = typed_prompt.clone();
+                            for earlier in db_arc.lock().ok().and_then(|db| db.load_messages(&conv_id_thread).ok()).unwrap_or_default().iter().filter(|m| m.role == "user") {
+                                said.push('\n');
+                                said.push_str(&earlier.content);
+                            }
+                            let asked = crate::email_ready::Asked { message: &typed_prompt, said: &said, given: &full_prompt, before, own_name: own_name.as_deref() };
                             plain = crate::email_ready::ready(&plain, &asked);
                             // The email before, word for word, for somebody else: asked once more. The same again is what they want.
                             if crate::email_ready::repeats_the_last(&plain, &asked) {
