@@ -66,6 +66,7 @@ pub mod app_launch {}
 
 pub mod audio;
 pub mod automation_delivery;
+pub mod autotuner;
 pub mod benchmark;
 pub mod browser;
 pub mod browser_fetch;
@@ -76,6 +77,8 @@ pub mod code_check;
 pub mod compaction;
 pub mod code_edit;
 pub mod code_smoke;
+pub mod engine_adapter;
+pub mod hip_check;
 pub mod page_server;
 pub mod model_server;
 pub mod coding_agents;
