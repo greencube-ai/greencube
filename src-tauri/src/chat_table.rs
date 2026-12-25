@@ -1,7 +1,7 @@
 //! Tables stand in the chat itself, as Markdown. One written as a card is turned into one, and in either every row gets
 //! as many cells as there are headings: the screen leaves out what stands past them.
 
-use crate::table_card::{holds, put_right};
+use crate::table_card::{holds, only_commas, put_right};
 use serde_json::{json, Value};
 use std::ops::Range;
 
@@ -213,7 +213,18 @@ fn read(lines: &[&str]) -> (Value, bool) {
     let named = rows.iter().all(|row| row.len() == width + 1 && row.last().is_some_and(|cell| !cell.is_empty()));
     if !named {
         rows = rows.into_iter().flat_map(|row| fitted(row, width)).collect();
+        // A few rows with a cell too many: the last cell takes what is over. The table is not written again for them.
+        let too_long = rows.iter().filter(|row| row.len() > width).count();
+        if width > 0 && too_long * 2 < rows.len() {
+            for row in rows.iter_mut().filter(|row| row.len() > width) {
+                let last = row.split_off(width - 1);
+                row.push(last.join(" | "));
+            }
+        }
     }
+    let written = rows.len();
+    rows.retain(|row| !only_commas(&json!(row)));
+    as_it_should_be &= rows.len() == written;
     let card = json!({ "type": "table", "title": "", "columns": columns, "rows": rows });
     (put_right(&card, "").filter(|_| named).unwrap_or(card), as_it_should_be)
 }
@@ -320,7 +331,12 @@ Anything else?"#;
         // Names with no heading of their own.
         let named = in_the_chat("| Bus | Tram |\n|---|---|\n| Price | 2 | 3 |\n| Speed | slow | quick |", false).unwrap();
         assert!(named.starts_with("|  | Bus | Tram |\n| --- | --- | --- |\n| Price | 2 | 3 |"), "{named}");
-        // One cell too many in one row: first left for the engine, at last given a heading.
+        // A row of commas is no row; one of empty cells is there to be filled in.
+        assert_eq!(rows("| 1 | 2 |\n| , | , |\n| | |"), json!([["1", "2"], ["", ""]]));
+        assert!(!holds(&json!({"type": "table", "columns": ["A", "B"], "rows": [[",", ","]]})) && !holds(&tables("| A | B |\n|---|---|\n| , | , |")[0]));
+        // A row with a cell too many among good ones is put right here.
+        assert_eq!(rows("| 1 | 2 | 3 |\n| 4 | 5 |\n| 6 | 7 |"), json!([["1", "2 | 3"], ["4", "5"], ["6", "7"]]));
+        // One cell too many in half of the rows: first left for the engine, at last given a heading.
         let odd = "| A | B |\n|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 |";
         assert_eq!(in_the_chat(odd, false), None);
         assert!(!holds(&tables(odd)[0]));
