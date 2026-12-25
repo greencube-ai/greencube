@@ -1270,7 +1270,13 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
         _ => 1,
     };
     let clock = std::time::Instant::now();
-    let took = walk_step_sizes(model_key, first, || CHAT_WAITING.load(std::sync::atomic::Ordering::Relaxed) || clock.elapsed() >= patience, {
+    let stop = || CHAT_WAITING.load(std::sync::atomic::Ordering::Relaxed) || clock.elapsed() >= patience;
+    if first == 1 && !prepare_reading(backend, model, stop) {
+        set_prepared_guesses(model_key, 0);
+        log::info!("Steps are made ready later");
+        return;
+    }
+    let took = walk_step_sizes(model_key, first, stop, {
         let mut context = None;
         move |size| {
             if context.is_none() {
@@ -1287,20 +1293,52 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
             }
             ctx.decode(&mut batch)?;
             ctx.synchronize();
-            // Right after the first size: every answer of an engine with a helper needs it.
-            if size == 1 {
-                let started = std::time::Instant::now();
-                match prepare_helper(backend, model) {
-                    Ok(()) => log::info!("Helper made ready in {} ms", started.elapsed().as_millis()),
-                    Err(error) => log::info!("Helper not made ready: {error}"),
-                }
-            }
             Ok(())
         }
     });
     if !took.is_empty() {
         log::info!("Steps made ready from {first} words on, ms {took:?}");
     }
+}
+
+/// llama.cpp reads up to 32, up to 64 and more words at once with a program each. The
+/// instructions bring the last one, but not when they come from the disk, as after an
+/// update: the first message then waited 7 s (Gemma E2B, Core Ultra 5, 25 Dec).
+const MESSAGE_SIZES: [usize; 3] = [96, 48, 24];
+
+/// What every first answer needs before its first word: reading a message, and the helper.
+/// False when a message is waiting or the time is up.
+fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -> bool) -> bool {
+    let read = |size: usize| -> Result<()> {
+        let params = context_params_at(256, should_use_quantized_kv(model)).with_n_batch(128).with_n_ubatch(128);
+        let mut ctx = model.new_context(backend, params).context("no room for a small conversation")?;
+        let word = *model.str_to_token("ok", AddBos::Always)?.first().context("no words")?;
+        let mut batch = LlamaBatch::new(size, 1);
+        for at in 0..size {
+            batch.add(word, at as i32, &[0], at + 1 == size)?;
+        }
+        ctx.decode(&mut batch)?;
+        ctx.synchronize();
+        Ok(())
+    };
+    let mut took = Vec::new();
+    // The helper after the longest: most first messages need these two.
+    for size in [Some(MESSAGE_SIZES[0]), None, Some(MESSAGE_SIZES[1]), Some(MESSAGE_SIZES[2])] {
+        if stop() {
+            return false;
+        }
+        let started = std::time::Instant::now();
+        let done = match size {
+            Some(size) => read(size),
+            None => prepare_helper(backend, model),
+        };
+        if let Err(error) = done {
+            log::info!("Not made ready ({}): {error}", size.map_or("helper".into(), |size| format!("{size} words")));
+        }
+        took.push(started.elapsed().as_millis());
+    }
+    log::info!("Reading made ready, ms {took:?} (long message, helper, shorter ones)");
+    true
 }
 
 /// The helper's context: the engine's own settings, in small batches.
