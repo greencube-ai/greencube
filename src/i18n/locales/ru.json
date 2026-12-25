@@ -1539,6 +1539,7 @@
   "Send email from your Gmail and save documents and slides to your Google Drive. You see each email before it goes.": "Отправляйте письма из Gmail и сохраняйте документы и презентации на Google Диск. Вы видите каждое письмо до отправки.",
   "Finish signing in in your browser. This updates by itself.": "Завершите вход в браузере. Это обновится само.",
   "Email ready to send": "Письмо готово к отправке",
+  "Fill in the words in [brackets] before you send it.": "Заполните слова в [скобках] перед отправкой.",
   "Writing your email": "Пишу ваше письмо",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube попросит у Google разрешение отправлять письма, которые вы одобрите.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube не читает ваш Gmail: он отправляет только то, что вы одобрили.",

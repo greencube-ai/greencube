@@ -1539,6 +1539,7 @@
   "Send email from your Gmail and save documents and slides to your Google Drive. You see each email before it goes.": "从你的 Gmail 发送邮件，并把文档和幻灯片保存到 Google 云端硬盘。每封邮件发出前你都会先看到。",
   "Finish signing in in your browser. This updates by itself.": "请在浏览器中完成登录。这里会自动更新。",
   "Email ready to send": "邮件已可发送",
+  "Fill in the words in [brackets] before you send it.": "发送前请填写 [方括号] 里的内容。",
   "Writing your email": "正在写你的邮件",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube 会请求 Google 允许它发送你批准的邮件。",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube 不会读取你的 Gmail：只发送你批准的内容。",

@@ -5647,6 +5647,7 @@ function MailSendCard({
         value={body}
         onChange={(e) => setBody(e.target.value)}
       />
+      {/\[[^[\]\n]{2,40}\]/.test(`${subject}\n${body}`) && <div className="mt-1 text-[13px] font-semibold">{t("Fill in the words in [brackets] before you send it.")}</div>}
       {draft.error && <div className="mt-1 text-[13px]">{draft.error}</div>}
       <div className="mt-3 flex gap-3">
         <button type="button" className={button} disabled={draft.stage === "sending" || !body.trim() || !subject.trim()} onClick={() => onSend(body, subject.trim())}>

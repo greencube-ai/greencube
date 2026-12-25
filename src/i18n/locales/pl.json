@@ -1539,6 +1539,7 @@
   "Send email from your Gmail and save documents and slides to your Google Drive. You see each email before it goes.": "Wysyłaj e-maile z Gmaila i zapisuj dokumenty oraz prezentacje na Dysku Google. Każdy e-mail zobaczysz, zanim zostanie wysłany.",
   "Finish signing in in your browser. This updates by itself.": "Dokończ logowanie w przeglądarce. To odświeży się samo.",
   "Email ready to send": "E-mail gotowy do wysłania",
+  "Fill in the words in [brackets] before you send it.": "Uzupełnij słowa w [nawiasach], zanim wyślesz.",
   "Writing your email": "Piszę Twój e-mail",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube poprosi Google o pozwolenie na wysyłanie e-maili, które zatwierdzisz.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube nie czyta Twojego Gmaila: wysyła tylko to, co zatwierdzisz.",

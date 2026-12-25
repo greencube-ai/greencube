@@ -1539,6 +1539,7 @@
   "Send email from your Gmail and save documents and slides to your Google Drive. You see each email before it goes.": "أرسل البريد من Gmail واحفظ المستندات والعروض في Google Drive. ترى كل رسالة قبل إرسالها.",
   "Finish signing in in your browser. This updates by itself.": "أكمل تسجيل الدخول في المتصفح. سيتحدث هذا تلقائيًا.",
   "Email ready to send": "البريد جاهز للإرسال",
+  "Fill in the words in [brackets] before you send it.": "املأ الكلمات الموجودة بين [الأقواس] قبل الإرسال.",
   "Writing your email": "أكتب رسالتك",
   "GreenCube will ask Google for permission to send the emails you approve.": "سيطلب GreenCube من Google إذنًا لإرسال الرسائل التي توافق عليها.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "لا يقرأ GreenCube بريد Gmail: يرسل فقط ما توافق عليه.",

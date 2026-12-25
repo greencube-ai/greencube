@@ -1539,6 +1539,7 @@
   "Send email from your Gmail and save documents and slides to your Google Drive. You see each email before it goes.": "अपने Gmail से ईमेल भेजें और दस्तावेज़ व स्लाइड अपने Google Drive में सहेजें। हर ईमेल जाने से पहले आप उसे देखते हैं।",
   "Finish signing in in your browser. This updates by itself.": "अपने ब्राउज़र में साइन इन पूरा करें। यह अपने आप अपडेट हो जाएगा।",
   "Email ready to send": "ईमेल भेजने के लिए तैयार है",
+  "Fill in the words in [brackets] before you send it.": "भेजने से पहले [कोष्ठक] में दिए शब्द भरें।",
   "Writing your email": "आपका ईमेल लिखा जा रहा है",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube आपकी स्वीकृत ईमेल भेजने के लिए Google से अनुमति माँगेगा।",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube आपका Gmail नहीं पढ़ता: वह केवल वही भेजता है जिसे आप स्वीकृत करते हैं।",

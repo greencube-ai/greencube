@@ -1539,6 +1539,7 @@
   "Send email from your Gmail and save documents and slides to your Google Drive. You see each email before it goes.": "ส่งอีเมลจาก Gmail และบันทึกเอกสารและสไลด์ลงใน Google ไดรฟ์ คุณจะเห็นอีเมลทุกฉบับก่อนส่ง",
   "Finish signing in in your browser. This updates by itself.": "ลงชื่อเข้าใช้ในเบราว์เซอร์ให้เสร็จ หน้านี้จะอัปเดตเอง",
   "Email ready to send": "อีเมลพร้อมส่งแล้ว",
+  "Fill in the words in [brackets] before you send it.": "เติมคำใน [วงเล็บ] ก่อนส่ง",
   "Writing your email": "กำลังเขียนอีเมลของคุณ",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube จะขอสิทธิ์จาก Google เพื่อส่งอีเมลที่คุณอนุมัติ",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube ไม่อ่าน Gmail ของคุณ จะส่งเฉพาะสิ่งที่คุณอนุมัติ",

@@ -1539,6 +1539,7 @@
   "Send email from your Gmail and save documents and slides to your Google Drive. You see each email before it goes.": "Gmail'inden e-posta gönder, belgeleri ve sunuları Google Drive'ına kaydet. Her e-postayı gitmeden önce görürsün.",
   "Finish signing in in your browser. This updates by itself.": "Tarayıcında oturum açmayı bitir. Bu kendiliğinden güncellenir.",
   "Email ready to send": "E-posta gönderilmeye hazır",
+  "Fill in the words in [brackets] before you send it.": "Göndermeden önce [köşeli parantez] içindeki yerleri doldurun.",
   "Writing your email": "E-postan yazılıyor",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube, onayladığın e-postaları göndermek için Google'dan izin isteyecek.",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube Gmail'ini okumaz: yalnızca onayladığını gönderir.",
