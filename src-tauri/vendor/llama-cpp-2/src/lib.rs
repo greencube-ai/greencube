@@ -48,6 +48,7 @@ pub mod vocab;
 pub use crate::context::session::{LlamaStateSeqFlags, SeqState};
 #[cfg(feature = "common")]
 pub use llama_cpp_sys_2::layout_mismatches;
+pub use llama_cpp_sys_2::VERSION as LLAMA_CPP_VERSION;
 
 #[cfg(feature = "common")]
 pub(crate) fn status_is_ok(status: llama_cpp_sys_2::llama_rs_status) -> bool {
