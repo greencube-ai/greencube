@@ -20,10 +20,17 @@ jobs:
     timeout-minutes: 90
     env:
       CMAKE_GENERATOR: Ninja
+      # As in build-check-vulkan.yml, like a release.
+      LLAMA_CMAKE_C_COMPILER: clang-cl
+      LLAMA_CMAKE_CXX_COMPILER: clang-cl
       # Short on purpose: the shader tool's own build folder went past the 260 characters Windows allows.
       CARGO_TARGET_DIR: C:/t
     steps:
       - uses: actions/checkout@v4
+
+      - name: LLVM (the machine's own is too old for its Visual Studio)
+        shell: pwsh
+        run: ./scripts/install-llvm.ps1
 
       - name: Rust toolchain (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -32,7 +39,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> C:/t"
-          key: test-version
+          key: test-version-clang
 
       - name: Install Ninja
         run: choco install ninja -y --no-progress
