@@ -5663,6 +5663,18 @@ function MailSendCard({
 /// A WhatsApp message to check before it goes: who it is for, the text (editable), and Send. With a
 /// number, Send opens that chat and sends it; without one, it opens WhatsApp with the text to pick
 /// the chat there.
+/** An answer without its copy of the email on a card, however the lines are broken, and without that copy's subject line. */
+function withoutCopyOf(email: string, answer: string): string {
+  const words = email.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return answer
+    .replace(new RegExp(words.join("\\s+"), "iu"), "")
+    .split("\n")
+    .filter((line) => !SUBJECT_LINE.test(line))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /** The answer above a Send card, or a later answer repeating its whole text: one line pointing at the card. An answer that
  *  only starts like it is shown: "on the card above" stood over a card that still had the old date.
  *  The email showed twice, in the answer and on the card; a rewrite printed it again (Hector, 24 Nov).
@@ -5689,11 +5701,15 @@ function withoutCardText(content: string, cards: SavedCard[], index: number, ask
         ? "El correo está en la tarjeta de abajo: revísalo y pulsa **Enviar**."
         : "The email is on the card below: check it and press **Send**.";
   }
+  // "Yes, I can send emails" with the card's text printed under it: the answer stays, the copy goes.
+  const besides = above && content.trim().search(SUBJECT_LINE) !== 0 ? withoutCopyOf(above.body, content) : "";
+  if ((besides.match(/\p{L}+/gu) ?? []).length >= 4) return besides;
+  // The card said again and nothing else: a change the engine did not make. "Check it and press Send" stood over the old text.
   return catalan
-    ? "El correu és a la targeta de dalt: revisa'l i prem **Envia**."
+    ? "El correu de la targeta de dalt continua igual. Per canviar-lo, digues-m'ho amb altres paraules o escriu a la targeta."
     : spanish
-      ? "El correo está en la tarjeta de arriba: revísalo y pulsa **Enviar**."
-      : "The email is on the card above: check it and press **Send**.";
+      ? "El correo de la tarjeta de arriba sigue igual. Para cambiarlo, dímelo con otras palabras o escribe en la tarjeta."
+      : "The email on the card above is still the same. To change it, tell me in other words or write on the card.";
 }
 
 /** A Send card kept in its chat (see `save_chat_card`): an email or a WhatsApp, as it was last. */

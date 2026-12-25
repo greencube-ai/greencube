@@ -101,7 +101,8 @@ pub fn what_it_can_do(sends_from: Option<&str>, reads_inbox: bool) -> String {
 
 /// What the engine is told when an email is wanted for somebody whose address is not there yet.
 pub const WRITE_IT_AND_ASK: &str = "\n- They want an email and gave no address. Write the whole email now, its \"Subject:\" line first. \
-     After it, on a last line, ask which address it goes to.";
+     Keep to what they told you, with a greeting and a goodbye; add no date, reason or blank to fill in. After it, on a last line, ask \
+     which address it goes to.";
 
 /// The message with every address as the one the examples had, so the ask is read and not the name in it.
 fn with_one_address(message: &str) -> String {
