@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [write, new, change]
+        part: [write, new]
         id: [e2b, qwen]
         include:
           - { id: e2b, repo: unsloth/gemma-4-E2B-it-GGUF, file: gemma-4-E2B-it-Q4_K_M.gguf }
@@ -24,6 +24,6 @@ jobs:
           S=$(find . -name llama-server -type f | head -1)
           LD_LIBRARY_PATH=$(dirname $S) $S -m m.gguf --jinja -c 4096 -t 4 -np 1 --port 8080 > server.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8080/health && break; sleep 2; done
-          python3 measure/more.py ${{ matrix.id }} ${{ matrix.part }} || (tail -30 server.log; exit 1)
+          python3 measure/facts.py ${{ matrix.id }} ${{ matrix.part }} || (tail -30 server.log; exit 1)
       - uses: actions/upload-artifact@v4
         with: { name: "note-${{ matrix.id }}-${{ matrix.part }}", path: "measure/out-*.json", retention-days: 5 }
