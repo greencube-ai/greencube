@@ -2,6 +2,7 @@ use crate::llm_text::ModelText;
 use std::cell::Cell;
 use crate::no_window::NoConsoleWindow;
 use crate::connections::*;
+use crate::table_card::{cells_between_gaps, rows_cut_to_width};
 use crate::web_search::*;
 use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
@@ -2203,11 +2204,17 @@ fn reply_changes_a_card(reply: &str) -> bool {
 /// instead ("### Tarjeta 1…"): written again, once, under a grammar that
 /// allows only the card. Engines that already write the card never get here.
 /// `chat_prompt` is the prompt the reply was written from.
-/// Rows in the table card a reply holds, if it holds one that reads.
+/// Rows in the table card a reply holds, if it holds one that can be shown.
 fn table_rows_written(reply: &str) -> Option<usize> {
-    let json = reply.split("<greencube_artifact>").nth(1)?.split("</greencube_artifact>").next()?.trim();
-    let card: serde_json::Value = serde_json::from_str(json).ok()?;
-    (card["type"].as_str() == Some("table")).then(|| card["rows"].as_array().map_or(0, Vec::len))
+    let card = table_written(reply)?;
+    crate::table_card::holds(&card).then(|| card["rows"].as_array().map_or(0, Vec::len))
+}
+
+/// The table card a reply holds, put right where code can, whether it can be shown or not.
+fn table_written(reply: &str) -> Option<serde_json::Value> {
+    let repaired = with_table_cards_repaired(reply);
+    let json = repaired.as_deref().unwrap_or(reply).split("<greencube_artifact>").nth(1)?.split("</greencube_artifact>").next()?.trim();
+    serde_json::from_str::<serde_json::Value>(json).ok().filter(|card| card["type"].as_str() == Some("table"))
 }
 
 /// How many rows a table request names: "5 rows", or the number of what it
@@ -2321,6 +2328,12 @@ pub(crate) fn forced_card_for(
     // No table at all for a table asked for: Qwen3.5 listed "table of the first 10 elements of the periodic table" as
     // ten numbered lines.
     let short_table = short_table || (!has_a_card && asks_for_a_table(user_message) && table_rows_written(reply).is_none());
+    // A table with rows that do not fit its columns, asked for or not: it was shown as headings over nothing.
+    let broken_table = table_written(reply).is_some_and(|card| !crate::table_card::holds(&card));
+    if broken_table {
+        log::info!("[card] the table's rows do not fit its columns: written again");
+    }
+    let short_table = short_table || broken_table;
     // Slides too, where this computer is given decks at all: E2B answered all five deck requests with an outline in
     // text.
     let kind = direct_artifact_request(user_message)
@@ -2384,7 +2397,7 @@ pub(crate) fn forced_card_for(
         });
         // A one-slide "deck" is a title card, not a presentation.
         let deck_holds = kind != "slides" || card["slides"].as_array().is_some_and(|slides| slides.len() >= 4);
-        if questions_hold && deck_holds && (asked.is_none() || items == asked) {
+        if questions_hold && deck_holds && !broken_table && (asked.is_none() || items == asked) {
             // Cut off part-way: what was whole is shown, closed.
             return closed.as_ref().map(|closed| {
                 log::info!("[card] kept the {} whole items of a card cut off part-way", items.unwrap_or(0));
@@ -3019,15 +3032,19 @@ fn card_in_another_wrapper(reply: &str) -> Option<String> {
     if !wrapped {
         return None;
     }
-    let card: serde_json::Value = match serde_json::Deserializer::from_str(&reply[start..]).into_iter().next()? {
+    let mut card: serde_json::Value = match serde_json::Deserializer::from_str(&reply[start..]).into_iter().next()? {
         Ok(card) => card,
         Err(_) => document_with_loose_quotes(&reply[start..])?,
     };
+    // A table is judged once it is put right; one that cannot be is written again (see `forced_card_for`).
+    if let Some(rows) = Some(&card).filter(|card| card["type"] == "table").and_then(|card| crate::table_card::rows_put_right(card, &reply[start..])) {
+        card["rows"] = rows;
+    }
     let holds = match card["type"].as_str()? {
         "document" => card["markdown"].as_str().is_some_and(|text| !text.trim().is_empty()),
         "flashcards" => card["cards"].as_array().is_some_and(|items| !items.is_empty()),
         "quiz" => card["questions"].as_array().is_some_and(|items| !items.is_empty()),
-        "table" => card["rows"].as_array().is_some_and(|items| !items.is_empty()),
+        "table" => crate::table_card::holds(&card),
         "slides" => card["slides"].as_array().is_some_and(|items| !items.is_empty()),
         _ => false,
     };
@@ -13123,33 +13140,6 @@ fn with_runaway_text_dropped(response: &str) -> Option<String> {
     changed.then_some(out)
 }
 
-/// A table's cells with the empty ones between its rows left out, when rows were run together with gaps of any length
-/// between them (and perhaps one at the end): only when there is a gap and every stretch between the gaps is exactly a row
-/// wide, so a real empty cell inside a row is never taken for one.
-fn cells_between_gaps<T: Clone>(cells: &[T], width: usize, is_gap: impl Fn(&T) -> bool) -> Option<Vec<T>> {
-    if width == 0 || !cells.iter().any(&is_gap) {
-        return None;
-    }
-    let stretches: Vec<&[T]> = cells.split(|cell| is_gap(cell)).filter(|stretch| !stretch.is_empty()).collect();
-    (!stretches.is_empty() && stretches.iter().all(|stretch| stretch.len() == width)).then(|| stretches.concat())
-}
-
-/// Rows closed with empty cells past the table's width, each cut back to it: only when every row then is exactly the
-/// table's width, so a row short of a cell is never padded or merged.
-fn rows_cut_to_width<T: Clone>(rows: &[Vec<T>], width: usize, is_gap: impl Fn(&T) -> bool) -> Option<Vec<Vec<T>>> {
-    let cut: Vec<Vec<T>> = rows
-        .iter()
-        .map(|row| {
-            let mut row = row.clone();
-            while row.len() > width && row.last().is_some_and(&is_gap) {
-                row.pop();
-            }
-            row
-        })
-        .collect();
-    (width >= 2 && !cut.is_empty() && cut.iter().all(|row| row.len() == width)).then_some(cut)
-}
-
 /// The shape the screen reads as a table when no type is given (`inferArtifactType`).
 fn is_table_shaped(card: &serde_json::Value) -> bool {
     card.get("columns").is_some_and(serde_json::Value::is_array) && card.get("rows").is_some_and(serde_json::Value::is_array)
@@ -13194,38 +13184,7 @@ fn with_table_cards_repaired(response: &str) -> Option<String> {
                 mended = true;
             }
             if card.get("type").and_then(|t| t.as_str()) == Some("table") {
-                let width = card.get("columns").and_then(|c| c.as_array()).map_or(0, |c| c.len());
-                let mut regrouped = false;
-                if width >= 2 {
-                    if let Some(rows) = card.get("rows").and_then(|r| r.as_array()).cloned() {
-                        let mut cells: Vec<serde_json::Value> = rows
-                            .iter()
-                            .flat_map(|row| match row.as_array() {
-                                Some(items) => items.clone(),
-                                None => vec![row.clone()],
-                            })
-                            .collect();
-                        let misshapen = rows.iter().any(|row| row.as_array().map_or(true, |items| items.len() != width));
-                        // Rows run together with empty cells between them:
-                        // '["Purpose","Growth","Gametes","","Divisions",…]' (E4B, mitosis, 2026-10-26), and two at a
-                        // time with one at the end, or one closing every row. See `cells_between_gaps`.
-                        let is_gap = |cell: &serde_json::Value| cell.as_str().is_some_and(|text| text.trim().is_empty());
-                        if misshapen {
-                            let arrays: Option<Vec<Vec<serde_json::Value>>> = rows.iter().map(|row| row.as_array().cloned()).collect();
-                            if let Some(cut) = arrays.and_then(|arrays| rows_cut_to_width(&arrays, width, is_gap)) {
-                                cells = cut.concat();
-                            } else if let Some(kept) = cells_between_gaps(&cells, width, is_gap) {
-                                cells = kept;
-                            }
-                        }
-                        if misshapen && !cells.is_empty() && cells.len() % width == 0 {
-                            let fixed: Vec<serde_json::Value> =
-                                cells.chunks(width).map(|chunk| serde_json::Value::Array(chunk.to_vec())).collect();
-                            card["rows"] = serde_json::Value::Array(fixed);
-                            regrouped = true;
-                        }
-                    }
-                }
+                let regrouped = crate::table_card::rows_put_right(&card, body).map(|rows| card["rows"] = rows).is_some();
                 if mended || regrouped {
                     replaced = serde_json::to_string(&card).ok();
                 }
@@ -72734,10 +72693,24 @@ mod backup_source_tests {
         assert_eq!(super::table_rows_written("The periodic table has 118 elements."), None);
         let grammar = crate::inference::forced_artifact_grammar("table", Some(5));
         assert!(grammar.starts_with("root ::= table"), "{grammar}");
-        assert!(grammar.contains(r#"row "," row "," row "," row "," row "]}""#), "{grammar}");
+        assert!(grammar.contains(r#"row2 "," row2 "," row2 "," row2 "," row2 "]}""#), "{grammar}");
         // A cell cannot run on to the size cap.
-        assert!(grammar.contains(r#"row ::= "[" celltext ("," celltext)* "]""#), "{grammar}");
+        assert!(grammar.contains(r#"row2 ::= "[" celltext "," celltext "]""#), "{grammar}");
         assert!(grammar.contains("cardchar{1,160}"), "{grammar}");
+    }
+
+    #[test]
+    fn a_table_whose_rows_do_not_fit_is_no_table_yet() {
+        let card = |rows: &str| format!(r#"{{"type":"table","title":"T","columns":["F","A","B"],"rows":{rows}}}"#);
+        let tagged = |rows: &str| format!("<greencube_artifact>{}</greencube_artifact>", card(rows));
+        let two_of_three = r#"[{"front":"p","back":"1"},{"front":"q","back":"2"}]"#;
+        assert_eq!((super::table_rows_written(&tagged(two_of_three)), super::table_written(&tagged(two_of_three)).is_some()), (None, true));
+        assert_eq!(super::table_rows_written(&tagged(r#"[["p","1","2","q","3","4"],[",",","]]"#)), Some(2));
+        // In a wrapper of the engine's own: the card when it can be put right, else written again.
+        let wrapped = |rows: &str| super::card_in_another_wrapper(&format!("```json\n{}\n```", card(rows)));
+        assert_eq!(wrapped(two_of_three), None);
+        let shown = wrapped(r#"[{"front":"p","back":"1","front":"2"},["q","3","4"]]"#).expect("put right");
+        assert_eq!(super::table_written(&shown).unwrap()["rows"], serde_json::json!([["p", "1", "2"], ["q", "3", "4"]]));
     }
 
     #[test]

@@ -2360,6 +2360,25 @@ impl Drop for ForcedGrammar {
     }
 }
 
+/// A table whose every row has one cell for each column, however many columns it opens with. Free to go on, Qwen 4B wrote
+/// eighteen cells in the first of its three-column rows and then rows of commas. The cells are short: written again with
+/// the 5 rows asked, E4B ran on inside one until the size cap and the table could not be read (robot, 2026-10-28).
+fn fitted_table_rules(rows: Option<usize>) -> String {
+    const MOST_COLUMNS: usize = 10;
+    let mut rules = "table ::= \"{\\\"type\\\":\\\"table\\\",\\\"title\\\":\" celltext \",\\\"columns\\\":[\" celltext columns1".to_string();
+    for width in 1..=MOST_COLUMNS {
+        let row = format!("row{width}");
+        let list = match rows {
+            Some(n) => vec![row.as_str(); n.clamp(1, 40)].join(" \",\" "),
+            None => format!("{row} (\",\" {row}){{0,59}}"),
+        };
+        let one_more = if width < MOST_COLUMNS { format!(" | \",\" celltext columns{}", width + 1) } else { String::new() };
+        rules.push_str(&format!("\ncolumns{width} ::= \"],\\\"rows\\\":[\" {list} \"]}}\"{one_more}"));
+        rules.push_str(&format!("\n{row} ::= \"[\" {} \"]\"", vec!["celltext"; width].join(" \",\" ")));
+    }
+    rules
+}
+
 /// The artifact rules with `root` set to one kind ("flashcards" or "quiz")
 /// and the closing tag: what a forced card may consist of, and nothing else.
 /// With `count`, the cards or questions are exactly that many: "12 flashcards"
@@ -2375,11 +2394,11 @@ pub fn forced_artifact_grammar(kind: &str, count: Option<usize>) -> String {
     };
     let rules: String = ARTIFACT_GRAMMAR
         .lines()
-        .filter(|line| !line.trim_start().starts_with("root ::="))
+        .filter(|line| !line.starts_with("root ::=") && !line.starts_with("row ::="))
         .map(|line| match count {
             Some(_) if line.starts_with("flashcards ::=") => line.replace("card (\",\" card)*", &exactly("card")),
             Some(_) if line.starts_with("quiz ::=") => line.replace("question (\",\" question)*", &exactly("question")),
-            Some(_) if line.starts_with("table ::=") => line.replace("row (\",\" row)*", &exactly("row")),
+            _ if line.starts_with("table ::=") => fitted_table_rules(count),
             // No number asked: at most 15. Left open, Qwen3.5 wrote heart cards
             // until the 4,096-token cap and a round more, 13,839 characters and
             // 8 minutes, and the set never closed (robot, 2026-10-27).
@@ -2450,11 +2469,6 @@ pub fn forced_artifact_grammar(kind: &str, count: Option<usize>) -> String {
         // ("Wait, that's incorrect…") ran out the same way (2026-10-14).
         .map(|line| {
             let card_line = ["flashcards ::=", "card ::=", "quiz ::=", "question ::="].iter().any(|rule| line.starts_with(rule));
-            // A table's cells too, shorter: written again with the 5 rows
-            // asked, E4B ran on inside one until the size cap, the table could
-            // not be read, and the 2 rows it had first written stayed
-            // (robot, 2026-10-28).
-            let table_line = line.starts_with("table ::=") || line.starts_with("row ::=");
             // A deck's titles too: written again, Qwen3.5 began escaping its own
             // quotes inside a slide title and wrote on until the length cap,
             // 12,452 characters, and no deck could be read (robot, 2026-11-08).
@@ -2462,8 +2476,6 @@ pub fn forced_artifact_grammar(kind: &str, count: Option<usize>) -> String {
             let slide_line = kind == "slides" && (line.starts_with("slides ::=") || line.starts_with("slide ::="));
             if card_line {
                 line.replace(" string", " cardtext")
-            } else if table_line {
-                line.replace(" string", " celltext")
             } else if slide_line {
                 // And the opening slide's points, at most 7 like every other
                 // slide's: left open, Qwen3.5 wrote points on the first slide
@@ -5044,6 +5056,18 @@ mod forced_artifact_grammar_tests {
             let line = grammar.lines().find(|line| line.starts_with(&format!("{kind} ::="))).unwrap();
             assert!(line.contains(&format!("{item} (\",\" {item}){{4,14}}")), "{line}");
         }
+    }
+
+    #[test]
+    fn a_table_has_a_cell_for_every_column() {
+        let grammar = forced_artifact_grammar("table", Some(2));
+        let rule = |name: &str| grammar.lines().find(|line| line.starts_with(&format!("{name} ::="))).unwrap_or_else(|| panic!("{name}: {grammar}")).to_string();
+        assert_eq!(rule("table"), r#"table ::= "{\"type\":\"table\",\"title\":" celltext ",\"columns\":[" celltext columns1"#);
+        assert_eq!(rule("columns3"), r#"columns3 ::= "],\"rows\":[" row3 "," row3 "]}" | "," celltext columns4"#);
+        assert_eq!(rule("row3"), r#"row3 ::= "[" celltext "," celltext "," celltext "]""#);
+        assert!(!rule("columns10").contains('|') && !grammar.contains("row ::="), "the widest table");
+        let open = forced_artifact_grammar("table", None);
+        assert!(open.contains(r#"row2 ("," row2){0,59} "]}""#), "{open}");
     }
 
     #[test]
