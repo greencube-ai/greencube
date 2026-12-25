@@ -424,6 +424,36 @@ pub fn gpu_adapter_present() -> bool {
     *GPU_ADAPTER_PRESENT.get_or_init(gpu_adapter_present_inner)
 }
 
+/// The graphics cards and their driver versions, to notice a new one; empty where Windows is not there to ask.
+pub fn graphics_drivers() -> &'static str {
+    static DRIVERS: OnceLock<String> = OnceLock::new();
+    DRIVERS.get_or_init(graphics_drivers_inner)
+}
+
+#[cfg(windows)]
+fn graphics_drivers_inner() -> String {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
+
+    // SAFETY: same canonical DXGI enumeration as gpu_adapter_present_inner.
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return String::new();
+    };
+    (0u32..)
+        .map_while(|i| unsafe { factory.EnumAdapters(i) }.ok())
+        .filter_map(|adapter| {
+            let card = unsafe { adapter.GetDesc() }.ok()?;
+            let driver = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()?;
+            Some(format!("{:x}:{:x}:{driver:x};", card.VendorId, card.DeviceId))
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn graphics_drivers_inner() -> String {
+    String::new()
+}
+
 /// An NVIDIA graphics card is in this computer, so the CUDA engine is worth
 /// fetching (engine_backends.rs). Asked of Windows, not of the engine: the
 /// engine that would answer is the one being chosen.

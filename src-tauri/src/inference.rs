@@ -1272,10 +1272,29 @@ fn set_prepared_guesses(model_key: usize, guesses: usize) {
     }
 }
 
+/// The engine whose helper is made ready, by its key; 0 for none.
+static HELPER_READY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The note that says every step of this engine was made ready on this computer. The graphics
+/// driver keeps the programs on disk, so once is enough until llama.cpp or the driver changes.
+/// Made ready again at every start, they cost the first two answers their guesses and held
+/// messages back up to 6 s (Gemma E4B, Qwen3.5 4B, 26 Dec).
+fn steps_note(model: &LlamaModel) -> Option<std::path::PathBuf> {
+    let engine = disk_cache_model_sig(model, should_use_quantized_kv(model));
+    let sig = format!("{engine:016x}|{}|helper={}", crate::hardware::graphics_drivers(), helper_on_card(model));
+    Some(disk_prompt_cache_dir()?.join(format!("steps_{:016x}.ready", fnv1a_64(sig.as_bytes()))))
+}
+
+/// The helper of this engine is loaded, on the graphics card.
+fn helper_on_card(model: &LlamaModel) -> bool {
+    mtp_enabled() && mtp_draft_slot().lock().is_ok_and(|slot| slot.as_ref().is_some_and(|h| h.on_gpu && h.target_model_sig == (model.size(), model.n_vocab())))
+}
+
 /// Take a step of each size once, on a small conversation that is thrown away, while
 /// nobody waits. Stops between two sizes for a message or after `patience`, and goes on
-/// from there the next time; until then answers guess only as far as is ready.
-pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: std::time::Duration) {
+/// from there the next time; until then answers guess only as far as is ready. Done once
+/// per computer (`steps_note`). After an answer (`answered`) reading is ready: it just read.
+pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: std::time::Duration, answered: bool) {
     let on_vulkan = crate::engine_backends::gpu_engine() == Some(crate::engine_backends::GpuEngine::Vulkan) && !is_processor_only_context();
     if !on_vulkan {
         return;
@@ -1290,9 +1309,14 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
         Ok(Some((key, guesses))) if *key == model_key && *guesses > 0 => guesses + 2,
         _ => 1,
     };
+    let note = steps_note(model);
+    if note.as_ref().is_some_and(|note| note.exists()) {
+        set_prepared_guesses(model_key, usize::MAX);
+        return;
+    }
     let clock = std::time::Instant::now();
     let stop = || someone_waits() || clock.elapsed() >= patience;
-    if first == 1 && !prepare_reading(backend, model, stop) {
+    if first == 1 && !((answered || prepare_reading(backend, model, stop)) && prepare_helper_once(backend, model, model_key, stop)) {
         set_prepared_guesses(model_key, 0);
         log::info!("Steps are made ready later");
         return;
@@ -1320,6 +1344,11 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
     if !took.is_empty() {
         log::info!("Steps made ready from {first} words on, ms {took:?}");
     }
+    if first + took.len() > longest {
+        if let Some(Err(error)) = note.map(|note| std::fs::write(note, "")) {
+            log::info!("No note that the steps are ready: {error}");
+        }
+    }
 }
 
 /// Words read one after the other in one conversation. llama.cpp reads up to 32, up to 64
@@ -1329,7 +1358,7 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
 /// driver: the first message then waited 6 to 7 s (Gemma E2B, Core Ultra 5, 25 Dec).
 const MESSAGE_SIZES: [usize; 3] = [512, 48, 24];
 
-/// What every first answer needs before its first word: reading a message, and the helper.
+/// What every first answer needs before its first word: reading a message.
 /// False when a message is waiting or the time is up.
 fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -> bool) -> bool {
     const AT_ONCE: usize = 128;
@@ -1366,6 +1395,16 @@ fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -
         Ok(false) => return false,
         Err(error) => log::info!("Reading not made ready: {error}"),
     }
+    log::info!("Reading made ready, ms {took:?} (messages of {MESSAGE_SIZES:?} words)");
+    true
+}
+
+/// The helper, unless it is ready. False when a message is waiting or the time is up.
+fn prepare_helper_once(backend: &LlamaBackend, model: &LlamaModel, model_key: usize, stop: impl Fn() -> bool) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if HELPER_READY.load(Relaxed) == model_key || !helper_on_card(model) {
+        return true;
+    }
     if stop() {
         return false;
     }
@@ -1373,8 +1412,8 @@ fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -
     if let Err(error) = prepare_helper(backend, model) {
         log::info!("Helper not made ready: {error}");
     }
-    took.push(started.elapsed().as_millis());
-    log::info!("Reading made ready, ms {took:?} (messages of {MESSAGE_SIZES:?} words, helper)");
+    log::info!("Helper made ready in {} ms", started.elapsed().as_millis());
+    HELPER_READY.store(model_key, Relaxed);
     true
 }
 
