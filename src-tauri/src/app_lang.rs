@@ -1075,7 +1075,7 @@ pub fn es_or_ca_surely(message: &str) -> Option<Lang> {
     // Also German, Dutch, French, Italian, Portuguese, English or a name.
     const SHARED: &[&str] = &[
         "als", "ja", "dels", "pels", "pel", "dient", "ets", "mai", "res", "fer", "fes", "sense", "quant", "quants", "quanta", "quantes", "quan", "quin", "seva", "teva",
-        "meus", "havia", "ni", "q", "nada", "algo", "nunca", "porque", "pagar", "pago", "pagando", "cobra", "dime", "dame", "domingo", "martes", "lunes", "sigo", "tengo",
+        "meu", "teu", "meus", "havia", "pero", "ni", "q", "nada", "algo", "nunca", "porque", "pagar", "pago", "pagando", "cobra", "dime", "dame", "domingo", "martes", "lunes", "sigo", "tengo",
     ];
     let lower = crate::text_safe::lower(message);
     let words: Vec<&str> = lower

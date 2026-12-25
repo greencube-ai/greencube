@@ -8232,7 +8232,7 @@ fn answer_in_a_third_language(typed: &str, answer: &str) -> Option<&'static str>
     // answers put into Catalan.
     let own = crate::app_lang::shown(typed);
     let by_words = crate::app_lang::es_or_ca_surely(typed);
-    let asked = if own == Lang::Ca || (matches!(own, Lang::Es | Lang::En) && by_words == Some(Lang::Ca)) {
+    let asked = if matches!(own, Lang::Ca | Lang::Es | Lang::En) && by_words == Some(Lang::Ca) {
         "Catalan"
     } else if by_words == Some(Lang::Es) && matches!(own, Lang::Es | Lang::En) {
         "Spanish"
@@ -74537,6 +74537,7 @@ mod no_translation_tests {
         for (typed, answer) in [
             ("Schwimmt Eis, weil es leichter als Wasser ist?", "Ja, das Eis ist leichter, und deshalb schwimmt es oben auf dem Wasser."),
             ("combien d'oeufs dans l'omelette d'hier", "Il y a trois oeufs, et une omelette pour deux est faite avec des oeufs frais."),
+            ("uns fehlt Mehl, geht es per Hand", "Ja, das geht auch, und der Teig ist nicht schlechter als mit der Maschine."),
             ("hi Jo, does Li know the plan", "Yes, Li knows the plan and will be there with the others by noon."),
         ] {
             assert_eq!(super::answer_in_a_third_language(typed, answer), None, "{typed}");
