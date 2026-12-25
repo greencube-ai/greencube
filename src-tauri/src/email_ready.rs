@@ -243,12 +243,17 @@ impl Word<'_> {
     }
 }
 
-/// The words without the marks around them, a number apart from its letters: "8am" and "8 am" say the same.
+/// The words without the marks around them, a number apart from its letters: "8am" and "8 am" say the same. "7:30" is
+/// one number, so it can take the place of "7".
 fn words(text: &str) -> Vec<Word<'_>> {
     let kind = |c: char| if c.is_numeric() { 2 } else { u8::from(c.is_alphanumeric()) };
     let mut words = Vec::new();
     let mut open: Option<(usize, u8)> = None;
     for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        let in_a_number = matches!(open, Some((_, 2))) && matches!(c, ':' | '.' | ',') && text[at + 1..].starts_with(char::is_numeric);
+        if in_a_number {
+            continue;
+        }
         if let Some((start, _)) = open.filter(|&(_, of)| of != kind(c)) {
             words.push(Word { at: start, text: &text[start..at] });
             open = None;
@@ -448,6 +453,7 @@ mod tests {
         assert_eq!(changed("Bill of 9 pounds", "The bill comes at 9 by post.", "The bill comes at 10 by post."), "Subject: Bill of 9 pounds");
         assert_eq!(changed("Bill 9", "Come at 9 with the bill.", "Come at 10 with the bill."), "Subject: Bill 9");
         assert_eq!(changed("Van at 7pm", "The van comes at 7 pm. Bye.", "The van comes at 9 pm. Bye."), "Subject: Van at 9pm");
+        assert_eq!(changed("Van at 7", "The van comes at 7. Bye now.", "The van comes at 7:40. Bye now."), "Subject: Van at 7:40");
         assert_eq!(changed("Van (7:15), 7 seats", "The van comes at 7:15 today.", "The van comes at 7:40 today."), "Subject: Van (7:40), 7 seats");
         // Not in the subject, still in the text, or a text written anew: the subject stays.
         assert_eq!(changed("Lunch", "Lunch is at 1 today.", "Lunch is at 2 today."), "Subject: Lunch");
