@@ -2327,6 +2327,13 @@ pub(crate) fn forced_card_for(
     // engine already wrote: "explain the periodic table" stays prose.
     let table_named = names_a_table(user_message);
     let tables = tables_written(reply);
+    // Written in a code box: shown as the table it is, unless its source is what they asked for.
+    if tables.is_empty() && asks_for_a_table(user_message) {
+        if let Some(shown) = crate::chat_table::out_of_its_box(reply) {
+            let plain = format!(" {} ", crate::routing::normalize(user_message));
+            return (![" markdown ", " code ", " codigo ", " codi "].iter().any(|word| plain.contains(word))).then_some(shown);
+        }
+    }
     let short_table = table_named && asked_row_count(user_message).is_some_and(|asked| table_rows_written(reply).is_some_and(|rows| rows < asked));
     // No table at all for a table asked for: Qwen3.5 listed "table of the first 10 elements of the periodic table" as
     // ten numbered lines.
