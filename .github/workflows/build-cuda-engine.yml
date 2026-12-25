@@ -1,0 +1,109 @@
+# The CUDA engine NVIDIA computers download once (src-tauri/src/engine_backends.rs):
+# ggml-cuda.dll from the same llama-cpp-sys-2 as Cargo.lock, plus the CUDA
+# runtime and cuBLAS libraries it needs, as one flat zip. The run prints the folder,
+# size and SHA-256 to put in engine_backends::CUDA_PACK. Rebuild it whenever llama-cpp-2 is updated.
+
+name: build-cuda-engine
+
+on:
+  push:
+    branches: ["pack/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # CUDA 12.x only accepts Visual Studio 2017-2022 as its host compiler, and
+    # windows-latest has moved past 2022 (nvcc: "unsupported Microsoft Visual
+    # Studio version", 2026-10-20).
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+
+      - name: Install CUDA Toolkit
+        # 12.8: the same llama.cpp built with 12.4 read a long document 1.3-1.7x
+        # slower on a T4 (Gemma 4 12B, 20k tokens 40 s vs 32 s, 45k 92 s vs 55 s,
+        # Colab, 22 Dec). The app only offers the pack to drivers that know 12.8.
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: "12.8.1"
+          method: network
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "nvml_dev", "visual_studio_integration"]'
+
+      - name: Node toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend deps
+        run: npm install --no-audit --no-fund
+
+      # tauri-build checks the bundle's resources and the interface before it
+      # compiles, so build them first (what beforeBuildCommand does).
+      - name: Interface, WhatsApp bridge and picture engine
+        run: |
+          npm run build:whatsapp
+          npm run fetch:sd-engine
+          npm run build
+
+      # nvcc compiles through cl.exe, so the compiler must be on PATH.
+      - name: MSVC on PATH
+        uses: ilammy/msvc-dev-cmd@v1
+
+      # A short target folder: llama.cpp's nested CMake builds go past Windows'
+      # 260-character path limit under src-tauri/target.
+      # Ready code (SASS) for every card kind people own: GTX 10 (61), GTX 16 and
+      # RTX 20 (75), RTX 30 (86), RTX 40 (89), RTX 50 (120). With PTX only for 61
+      # and 75 the driver built the code itself at the first answer: 248 s instead
+      # of 24 s on a T4 (Colab, 22 Dec). The PTX of 61, 75, 89 and 120 stays for
+      # the cards in between and newer ones (V100, A100, H100).
+      - name: Build with CUDA
+        working-directory: src-tauri
+        env:
+          CMAKE_GENERATOR: Ninja
+          CMAKE_CUDA_ARCHITECTURES: "61;75;86-real;89;120"
+          CARGO_TARGET_DIR: C:/t
+        run: cargo build --release --features cuda
+
+      - name: Pack
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(awk '/^name = "llama-cpp-sys-2"/{getline; print $3}' src-tauri/Cargo.lock | tr -d '"')
+          # r2: CUDA 12.8 and the card list above. A new recipe gets a new folder, so a pack people
+          # already have (and the sha256 an app pins) is never replaced under them.
+          folder="cuda12-r2-llama-cpp-sys-2-${version}"
+          echo "=== Built ggml/llama DLLs under C:/t ==="
+          find C:/t -maxdepth 6 -iname "*ggml*.dll" -o -iname "*llama*.dll" 2>/dev/null || true
+          CARGO_TARGET_DIR='C:/t' node scripts/stage-engine.mjs --cuda-pack "$PWD/${folder}.zip" | tee pack.txt
+          echo "folder=${folder}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### CUDA pack"
+            echo
+            echo '```rust'
+            echo "pub const CUDA_PACK: Option<CudaPack> = Some(CudaPack {"
+            echo "    folder: \"${folder}\","
+            echo "    sha256: \"$(awk '/sha256:/{print $2}' pack.txt)\","
+            echo "    bytes: $(awk '/bytes:/{print $2}' pack.txt),"
+            echo "});"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.folder }}
+          path: ${{ steps.pack.outputs.folder }}.zip
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
