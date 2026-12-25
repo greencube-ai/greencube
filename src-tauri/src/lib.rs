@@ -155,6 +155,7 @@ pub mod subscriptions;
 pub mod agent_intent;
 pub mod card_reply;
 mod table_card;
+mod chat_table;
 mod card_reply_weights;
 pub mod new_email;
 mod email_ready;
