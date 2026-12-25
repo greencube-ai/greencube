@@ -8224,12 +8224,14 @@ fn answer_in_a_third_language(typed: &str, answer: &str) -> Option<&'static str>
     if words < 4 || answer.split_whitespace().count() < 8 || answer.contains("<greencube_") || answer.contains("```") {
         return None;
     }
-    if target_language_named(typed).is_some() || requested_reply_language(typed).is_some() || typed_mentions_a_language(typed) {
+    if crate::app_lang::plainly_english(typed) || target_language_named(typed).is_some() || requested_reply_language(typed).is_some() || typed_mentions_a_language(typed) {
         return None;
     }
     // The everyday-word check too: "quins paisos formen part de l'Amèrica Central? tots" shows no Catalan mark to `of`.
-    let own = crate::app_lang::of(typed);
-    let by_words = crate::app_lang::es_or_ca_by_words(typed);
+    // Only words no other language writes: on "als", "ja" or "l'" alone, German and French questions had their right
+    // answers put into Catalan.
+    let own = crate::app_lang::shown(typed);
+    let by_words = crate::app_lang::es_or_ca_surely(typed);
     let asked = if own == Lang::Ca || (matches!(own, Lang::Es | Lang::En) && by_words == Some(Lang::Ca)) {
         "Catalan"
     } else if by_words == Some(Lang::Es) && matches!(own, Lang::Es | Lang::En) {
@@ -74525,6 +74527,20 @@ mod p_m176_tests {
         assert_eq!(super::answer_in_a_third_language("com es diu 'República Dominicana' en francès", "En français, on dit République dominicaine, comme dans les livres de géographie."), None);
         assert_eq!(super::answer_in_a_third_language("quins paisos formen part de l'Amèrica Central?", "Los países de América Central son Belice, Costa Rica, El Salvador, Guatemala, Honduras, Nicaragua y Panamá."), None);
         assert_eq!(super::answer_in_a_third_language("explica'm què és la fotosíntesi de manera fàcil", "<greencube_artifact>{}</greencube_artifact>"), None);
+    }
+}
+
+#[cfg(test)]
+mod no_translation_tests {
+    #[test]
+    fn an_answer_in_the_language_typed_stays() {
+        for (typed, answer) in [
+            ("Schwimmt Eis, weil es leichter als Wasser ist?", "Ja, das Eis ist leichter, und deshalb schwimmt es oben auf dem Wasser."),
+            ("combien d'oeufs dans l'omelette d'hier", "Il y a trois oeufs, et une omelette pour deux est faite avec des oeufs frais."),
+            ("hi Jo, does Li know the plan", "Yes, Li knows the plan and will be there with the others by noon."),
+        ] {
+            assert_eq!(super::answer_in_a_third_language(typed, answer), None, "{typed}");
+        }
     }
 }
 
