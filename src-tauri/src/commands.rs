@@ -45272,6 +45272,12 @@ fn reply_claims_an_artifact_change(answer: &str) -> bool {
     .any(|claim| lower.contains(claim))
 }
 
+/// Whether a reply says it changed a card. Only in a chat that has one: without, "the address has been updated" is a
+/// message somebody asked for, or a fact.
+fn claims_a_change_to_a_card(answer: &str, a_card_in_the_chat: bool) -> bool {
+    a_card_in_the_chat && reply_claims_an_artifact_change(answer)
+}
+
 /// The engine refusing a batch, rather than anything about the request. Both
 /// messages come from `inference`, which now carries llama.cpp's own reason.
 fn looks_like_engine_decode_failure(message: &str) -> bool {
@@ -55294,6 +55300,12 @@ pub fn send_message_streaming(
                     }
                     card_check!("if !full_response.contains(<greencube_artifact_update>) && ArtifactInP");
                     let tried_an_update = full_response.contains("<greencube_artifact_update>");
+                    // "I've sent the contract", "the address has been updated", "no tengo acceso a la carpeta": in an email these are
+                    // the person's words to somebody. The checks below on what the app says of itself leave it alone; one
+                    // took the only sentence out of an email and left the greeting and the goodbye.
+                    let an_email = writes_email
+                        && (new_email.is_none() || crate::email_ready::is_an_email(&plain_email_text(&full_response[prefix_len.min(full_response.len())..])));
+                    let the_app_speaks = || generation_is_current() && !an_email;
                     // "cuantas palabras max debería tener cada slide" is a question: an update
                     // the engine wrote for it was mapped onto the deck (v152, c04, 11-11).
                     // Only a real question ("how many words…?", "why is 4 c?") drops it: "q sean
@@ -55367,9 +55379,11 @@ pub fn send_message_streaming(
                         }
                     } else if (!contains_artifact_block(&full_response)
                         || same_card_again(&full_response[prefix_len.min(full_response.len())..]))
+                        && !an_email
                         && (tried_an_update
-                            || reply_claims_an_artifact_change(
+                            || claims_a_change_to_a_card(
                                 &full_response[prefix_len.min(full_response.len())..],
+                                !artifacts_here.is_empty() || ArtifactInProgress::peek().is_some(),
                             ))
                     {
                         // The same card sent back under "He corregido…": nothing changed, so it goes like no card at all
@@ -55473,7 +55487,7 @@ pub fn send_message_streaming(
                     // A card is never swapped for a search answer: "mas formal" to a study page rewrote it, then a page
                     // of search snippets (one on Andorra) replaced it.
                     card_check!("let unchecked_live_figures = can_look_up");
-                    if generation_is_current()
+                    if the_app_speaks()
                         && !contains_artifact_block(&full_response)
                         && (pretended_search
                             || unchecked_live_figures
@@ -55553,7 +55567,7 @@ pub fn send_message_streaming(
                     // The engine's own words say a picture was wanted: the offer is made, and the reply is the app's
                     // note, as when the app knew from the start.
                     card_check!("if generation_is_current()");
-                    if generation_is_current()
+                    if the_app_speaks()
                         && matches!(prompt_flavor, PromptFlavor::General)
                         && !contains_artifact_block(&full_response)
                         && !drawn_or_taught(&prompt)
@@ -55604,7 +55618,7 @@ pub fn send_message_streaming(
                     }
                     // "I have added milk to `shopping list.txt`": the app changes no file's words (see `file_change_claimed`).
                     card_check!("if generation_is_current()");
-                    if generation_is_current() && matches!(prompt_flavor, PromptFlavor::General) && folder_path.is_none() {
+                    if the_app_speaks() && matches!(prompt_flavor, PromptFlavor::General) && folder_path.is_none() {
                         let answer_start = prefix_len.min(full_response.len());
                         if !contains_artifact_block(&full_response[answer_start..]) {
                             // The file read for this turn is the one to name: Cube 4B said "to do.txt" when the chat was
@@ -55648,7 +55662,7 @@ pub fn send_message_streaming(
                     // A file was attached and the engine said it has no access to it: the
                     // file did not say, which is the honest answer.
                     card_check!("if generation_is_current() && matches!(prompt_flavor PromptFlavor::Gen");
-                    if generation_is_current() {
+                    if the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(honest) = without_false_no_access(&prompt, &full_response[answer_start..]) {
                             rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &honest);
@@ -55658,7 +55672,7 @@ pub fn send_message_streaming(
                     // "eso está mal" under a right answer: the answer stands, without "Disculpa si mi respuesta
                     // anterior no fue correcta".
                     card_check!("if generation_is_current() ");
-                    if generation_is_current() {
+                    if the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         let before = history_for_prompt.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone());
                         if let Some(kept) = before.and_then(|b| without_apology_for_a_held_answer(&attachment_free_classification_text(&prompt), &b, &full_response[answer_start..])) {
@@ -55705,7 +55719,7 @@ pub fn send_message_streaming(
                     // No access to their bookings, said while Cal.com or Calendly is connected (see
                     // `without_false_no_access_to_bookings`).
                     card_check!("if generation_is_current() && history_for_prompt.iter().any(m m.role =");
-                    if generation_is_current() {
+                    if the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         let connected = ["calcom", "calendly"].iter().any(|s| booking_slot(s).and_then(|(_, slot)| slot.lock().ok().map(|k| k.is_some())).unwrap_or(false));
                         if let Some(honest) = without_false_no_access_to_bookings(&prompt, &full_response[answer_start..], connected) {
@@ -55752,7 +55766,7 @@ pub fn send_message_streaming(
                     // then add the note once, only under a question about
                     // weather, prices, scores or news.
                     card_check!("if generation_is_current() ");
-                    if !online_switch_shown_on() && generation_is_current() {
+                    if !online_switch_shown_on() && the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(cleaned) =
                             without_model_offline_lines(&prompt, &full_response[answer_start..])
@@ -55866,7 +55880,7 @@ pub fn send_message_streaming(
                     // access" is false and goes; with nothing else said, the
                     // honest "could not find it" is the whole reply.
                     card_check!("if generation_is_current() && !mail_turn && crate::mail_actions::could");
-                    if live_search_fallback_notice.is_some() && online_lookups_active() && generation_is_current() {
+                    if live_search_fallback_notice.is_some() && online_lookups_active() && the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(cleaned) = without_no_access_claims(&full_response[answer_start..]) {
                             if cleaned.split_whitespace().count() < 8 {
@@ -55893,7 +55907,7 @@ pub fn send_message_streaming(
                     // reply means it did not this turn. Qwen said "WhatsApp está abierto ... pulsa Intro para añadir la
                     // fecha (martes, 20 de noviembre)" with nothing opened and the wrong weekday.
                     card_check!("if generation_is_current() ");
-                    if generation_is_current() {
+                    if the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         // Only when a message was asked for: "how does WhatsApp end-to-end encryption actually work?"
                         // had its explanation replaced by this line.
@@ -55938,7 +55952,7 @@ pub fn send_message_streaming(
                     // The engine saying it sent or forwarded an email: only the Send card sends, after a click. "He
                     // tomado la información... y la he enviado a pepe.lopez@example.com" with nothing sent.
                     card_check!("if generation_is_current() ");
-                    if generation_is_current() {
+                    if the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         if claims_file_action(&full_response[answer_start..]) && !mail_turn {
                             crate::agent_core::set_reply_lang_in_chat(&prompt, history.iter().rev().find(|m| m.role == "user").map(|m| m.content.as_str()).unwrap_or(""));
@@ -55996,7 +56010,7 @@ pub fn send_message_streaming(
                     // engine's own limit taken for the app's (agent set, Cube 4B, m32, 22 Nov: "did Laura
                     // send the contract?", "tengo una cancion guardada, donde esta").
                     card_check!("if generation_is_current() ");
-                    if generation_is_current() {
+                    if the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         let mail_on = db_arc.lock().ok().is_some_and(|db| connected_mail_address(&db).is_some());
                         // Not when the question is about chats the app truly cannot read: "Could you read my WhatsApp
@@ -56047,7 +56061,7 @@ pub fn send_message_streaming(
                     // "As a text-based AI I can only describe it": the app draws, builds files and makes
                     // pictures, so that sentence goes when the rest stands alone.
                     card_check!("if generation_is_current() ");
-                    if generation_is_current() {
+                    if the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(kept) = without_text_only_claims(&full_response[answer_start..]) {
                             // "Sin embargo, puedo ofrecerte..." left first once that sentence went.
@@ -56060,7 +56074,7 @@ pub fn send_message_streaming(
                     // embargo, te lo explico...": a file attached by a loose match is no news to the person; the answer
                     // goes on.
                     card_check!("if generation_is_current() ");
-                    if generation_is_current() {
+                    if the_app_speaks() {
                         let answer_start = prefix_len.min(full_response.len());
                         if let Some(kept) = without_file_disclaimer(&full_response[answer_start..]) {
                             rewrite_answer(&app, chat_generation_id, &mut full_response, answer_start, &kept);
@@ -56081,7 +56095,7 @@ pub fn send_message_streaming(
                     // "The next eclipse will occur on April 8, 2024", from
                     // memory: a day already gone is never the next one.
                     card_check!("if generation_is_current() ");
-                    if generation_is_current() && matches!(prompt_flavor, PromptFlavor::General) {
+                    if the_app_speaks() && matches!(prompt_flavor, PromptFlavor::General) {
                         let answer_start = prefix_len.min(full_response.len());
                         // Their own files' dates are facts, not stale memory: "when's my next exam" with the exam
                         // calendar read was replaced by "I can't check the news", in Spanish.
@@ -74623,6 +74637,18 @@ mod p_m176_tests {
         assert_eq!(super::answer_in_a_third_language("com es diu 'República Dominicana' en francès", "En français, on dit République dominicaine, comme dans les livres de géographie."), None);
         assert_eq!(super::answer_in_a_third_language("quins paisos formen part de l'Amèrica Central?", "Los países de América Central son Belice, Costa Rica, El Salvador, Guatemala, Honduras, Nicaragua y Panamá."), None);
         assert_eq!(super::answer_in_a_third_language("explica'm què és la fotosíntesi de manera fàcil", "<greencube_artifact>{}</greencube_artifact>"), None);
+    }
+}
+
+#[cfg(test)]
+mod card_change_tests {
+    #[test]
+    fn without_a_card_nothing_was_changed_on_one() {
+        for said in ["Hi Bo, the address has been updated.", "La hora se ha cambiado: ahora es a las 8.", "The border has been changed twice."] {
+            assert!(!super::claims_a_change_to_a_card(said, false), "{said}");
+        }
+        assert!(super::claims_a_change_to_a_card("I've updated question 3 of the quiz.", true));
+        assert_eq!(super::without_change_claims("I've updated question 3 of the quiz. Good luck!"), "Good luck!");
     }
 }
 
