@@ -1,5 +1,6 @@
 import { isWebImage } from "../lib/webImage";
 import { htmlTablesAsMarkdown } from "../lib/htmlTables";
+import { lineBreakTags } from "../lib/lineBreakTags";
 import { Children, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -348,6 +349,11 @@ export function outsideCode(text: string, transform: (part: string) => string): 
     .join("");
 }
 
+/** For copying and reading aloud: a space where the chat draws a "<br>" as a line break. */
+export function withoutLineBreakTags(text: string): string {
+  return outsideCode(text, (part) => part.replace(/[ \t]*<br\s*\/?>[ \t]*/gi, " "));
+}
+
 function linkLabel(children: ReactNode): string {
   return Children.toArray(children)
     .map((child) => (typeof child === "string" || typeof child === "number" ? String(child) : ""))
@@ -512,7 +518,7 @@ export function Markdown({ content, svgPictures = false }: { content: string; sv
   return (
     <div className="gc-md" ref={fitted}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks, [remarkMath, MATH_OPTIONS]]}
+        remarkPlugins={[remarkGfm, remarkBreaks, lineBreakTags, [remarkMath, MATH_OPTIONS]]}
         rehypePlugins={[rehypeKatex]}
         urlTransform={keepSvgPictures}
         components={{
@@ -537,7 +543,7 @@ export function Markdown({ content, svgPictures = false }: { content: string; sv
 export function InlineMarkdown({ content }: { content: string }) {
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm, remarkBreaks, [remarkMath, MATH_OPTIONS]]}
+      remarkPlugins={[remarkGfm, remarkBreaks, lineBreakTags, [remarkMath, MATH_OPTIONS]]}
       rehypePlugins={[rehypeKatex]}
       components={{
         p: ({ node: _node, ...props }) => <span {...props} />,
