@@ -34,6 +34,7 @@ jobs:
         with:
           workspaces: src-tauri -> C:/t
           key: windows-clang
+          cache-on-failure: true
 
       - name: Install Ninja
         run: choco install ninja -y --no-progress

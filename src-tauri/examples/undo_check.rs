@@ -1,9 +1,8 @@
 //! Test only: are the next-word scores the same after wrong guesses were taken back?
 //! undo_check <model.gguf> <text file> [words]
-use app_lib::runtime;
+use app_lib::{llm_text::{AddBos, ModelText}, runtime};
 use llama_cpp_2::context::{params::LlamaContextParams, session::LlamaStateSeqFlags, LlamaContext};
 use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::model::AddBos;
 use llama_cpp_2::token::LlamaToken;
 use std::num::NonZeroU32;
 
