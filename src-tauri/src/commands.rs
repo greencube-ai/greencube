@@ -2422,13 +2422,17 @@ pub(crate) fn forced_card_for(
         }
         log::info!("[card] the {kind} written was not kept: {items:?} items for {asked:?} asked, answers hold {questions_hold}, deck holds {deck_holds}");
     }
-    // Put right; a table goes into the chat, in the place of the one it is written for.
+    // Put right; a table goes into the chat, in the place of the one it is written for, unless that one was better.
     let finished = |card: String| {
         let card = with_table_cards_repaired(&card).unwrap_or(card);
         if kind != "table" {
-            return card;
+            return Some(card);
         }
-        crate::chat_table::replaced(reply, &with_tables_in_the_chat(&card, true).unwrap_or(card))
+        if !tables.is_empty() && table_rows_written(&card) <= table_rows_written(reply) {
+            log::info!("[table] the one written again is no better: the first one stays");
+            return None;
+        }
+        Some(crate::chat_table::replaced(reply, &with_tables_in_the_chat(&card, true).unwrap_or(card)))
     };
     let lead = placeholder_lead.filter(|_| kind == "document").map(|lead| format!("{lead}\n\n")).unwrap_or_default();
     if !lead.is_empty() {
@@ -2453,12 +2457,12 @@ pub(crate) fn forced_card_for(
             return None;
         }
         log::info!("[card] kept the {} whole items of the {kind} written again; {} of its {} chars were cut off", items.len(), json.len().saturating_sub(closed.len()), json.len());
-        return Some(finished(format!("{lead}<greencube_artifact>{closed}</greencube_artifact>")));
+        return finished(format!("{lead}<greencube_artifact>{closed}</greencube_artifact>"));
     }
     log::info!("[card] the reply had no {kind}; wrote it under the card grammar ({} chars)", json.len());
     // The grammar keeps a row a list, not a row's length: "solo lo de 1978 en una tabla" came back as three columns
     // with two events run into one row of six.
-    Some(finished(format!("{lead}<greencube_artifact>{json}</greencube_artifact>")))
+    finished(format!("{lead}<greencube_artifact>{json}</greencube_artifact>"))
 }
 
 /// The lead-in above a reply's only card when that card holds no JSON at all: our tag around a word or nothing
