@@ -1277,10 +1277,12 @@ fn set_prepared_guesses(model_key: usize, guesses: usize) {
 /// from there the next time; until then answers guess only as far as is ready.
 pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: std::time::Duration) {
     let on_vulkan = crate::engine_backends::gpu_engine() == Some(crate::engine_backends::GpuEngine::Vulkan) && !is_processor_only_context();
-    let guesses = prompt_lookup_enabled() && can_undo_guesses(can_rewind(model), step_back_room());
-    if !on_vulkan || !guesses {
+    if !on_vulkan {
         return;
     }
+    // Every engine reads messages and writes word by word; longer steps are for guesses.
+    let guesses = prompt_lookup_enabled() && can_undo_guesses(can_rewind(model), step_back_room());
+    let longest = if guesses { STEP_SIZES } else { 1 };
     let model_key = model.identity_key();
     let first = match PREPARED_GUESSES.lock().as_deref() {
         Ok(Some((key, usize::MAX))) if *key == model_key => return,
@@ -1295,7 +1297,7 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
         log::info!("Steps are made ready later");
         return;
     }
-    let took = walk_step_sizes(model_key, first, stop, {
+    let took = walk_step_sizes(model_key, first..=longest, stop, {
         let mut context = None;
         move |size| {
             if context.is_none() {
@@ -1430,10 +1432,10 @@ fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
 }
 
 /// The order of `prepare_step_sizes`, apart from the engine: runs `step` for each size
-/// from `first` on and notes how far it got. Returns what each took, in milliseconds.
-fn walk_step_sizes(model_key: usize, first: usize, stop: impl Fn() -> bool, mut step: impl FnMut(usize) -> Result<()>) -> Vec<u128> {
+/// in `sizes` and notes how far it got. Returns what each took, in milliseconds.
+fn walk_step_sizes(model_key: usize, sizes: std::ops::RangeInclusive<usize>, stop: impl Fn() -> bool, mut step: impl FnMut(usize) -> Result<()>) -> Vec<u128> {
     let mut took = Vec::new();
-    for size in first..=STEP_SIZES {
+    for size in sizes {
         if stop() {
             set_prepared_guesses(model_key, size.saturating_sub(2));
             log::info!("Steps of {size} words and more are made ready later");
@@ -1483,7 +1485,7 @@ pub(crate) fn decide_step_back_room(backend: &LlamaBackend, model: &LlamaModel) 
         model.new_context(backend, params).ok().filter(|context| context.n_rs_seq() == room).map(|context| context.context_bytes() as u64)
     };
     let wanted = PROMPT_LOOKUP_DRAFT as u32;
-    let room = if !prompt_lookup_enabled() || can_rewind(model) {
+    let room = if !prompt_lookup_enabled() || !copies_with_running_state() || can_rewind(model) {
         0
     } else if let (Some(without), Some(with)) = (bytes(0), bytes(wanted)) {
         let extra = with.saturating_sub(without);
@@ -1514,6 +1516,15 @@ fn undo_guesses(ctx: &mut LlamaContext, from: i32) -> Result<()> {
         Ok(false) => anyhow::bail!("The engine could not take back its wrong guesses"),
         Err(error) => Err(error).context("The engine could not take back its wrong guesses"),
     }
+}
+
+/// Whether models with a running state copy from the text too. Off: the room to take a
+/// wrong guess back slows every word they write, so plain answers lose what tables and
+/// edits win, and on the processor nearly everything loses. `GREENCUBE_PROMPT_LOOKUP=1`
+/// turns it on for measuring.
+fn copies_with_running_state() -> bool {
+    std::env::var("GREENCUBE_PROMPT_LOOKUP")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
 }
 
 fn prompt_lookup_enabled() -> bool {
@@ -5519,17 +5530,17 @@ mod forced_artifact_grammar_tests {
             Ok(())
         };
         // A message comes in before anything is ready, then after steps of 1 to 3 words.
-        walk_step_sizes(engine, 1, || true, step);
+        walk_step_sizes(engine, 1..=STEP_SIZES, || true, step);
         assert_eq!((done.get(), prepared_guesses(engine)), (0, 0));
-        walk_step_sizes(engine, 1, || done.get() == 3, step);
+        walk_step_sizes(engine, 1..=STEP_SIZES, || done.get() == 3, step);
         assert_eq!((done.get(), prepared_guesses(engine)), (3, 2));
         assert_eq!(prepared_guesses(other), usize::MAX);
         // It goes on where it stopped.
-        assert_eq!(walk_step_sizes(engine, prepared_guesses(engine) + 2, || false, step).len(), STEP_SIZES - 3);
+        assert_eq!(walk_step_sizes(engine, prepared_guesses(engine) + 2..=STEP_SIZES, || false, step).len(), STEP_SIZES - 3);
         assert_eq!((done.get(), prepared_guesses(engine)), (STEP_SIZES, usize::MAX));
         // A failure lifts the limit instead of keeping it for good.
-        walk_step_sizes(engine, 1, || true, step);
-        walk_step_sizes(engine, 1, || false, |_| anyhow::bail!("no memory"));
+        walk_step_sizes(engine, 1..=STEP_SIZES, || true, step);
+        walk_step_sizes(engine, 1..=STEP_SIZES, || false, |_| anyhow::bail!("no memory"));
         assert_eq!(prepared_guesses(engine), usize::MAX);
     }
 
