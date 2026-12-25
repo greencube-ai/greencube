@@ -15617,6 +15617,12 @@ fn fit_with_earlier_note(
     question: &str,
     fits: &dyn Fn(&[db::StoredMessage]) -> Option<String>,
 ) -> Option<String> {
+    // Nothing was left out: the whole chat, as it is. The shorter ways below always fit too, so asked first they won.
+    if kept.len() == history.len() {
+        if let Some(prompt) = fits(kept) {
+            return Some(prompt);
+        }
+    }
     // Measuring only: the note as it was before 11-12, to compare on one build.
     if std::env::var_os("GREENCUBE_OLD_NOTE").is_some() {
         let with_note = |kept: &[db::StoredMessage]| -> Option<String> {
@@ -64745,6 +64751,30 @@ what is this".to_string() },
         let small = super::earlier_questions_note_sized(&dropped, 3, 110, "").unwrap().content;
         assert!(small.contains("BLUEFINCH"), "{small}");
         assert!(small.lines().count() <= 4, "{small}");
+    }
+
+    /// From the third question on, the oldest question and answer became a cut note with the window almost empty.
+    #[test]
+    fn a_chat_that_fits_goes_whole() {
+        let msg = |id: i64, role: &str, content: String| db::StoredMessage { id, role: role.to_string(), content };
+        let notes = (1..=12).map(|n| format!("Line {n} of the notes: the library opens at {n} on the day number {n}.")).collect::<Vec<_>>().join("\n");
+        let history = vec![
+            msg(1, "user", format!("Sum this up:\n{notes}")),
+            msg(2, "assistant", "FIRST ANSWER about the library.".to_string()),
+            msg(3, "user", "and on day 3?".to_string()),
+            msg(4, "assistant", "At 3.".to_string()),
+            msg(5, "user", "and on day 4?".to_string()),
+            msg(6, "assistant", "At 4.".to_string()),
+        ];
+        for length in [4, 6] {
+            let fitted = apply_chat_template_fitted(
+                None, &history[..length], "and on day 11?", &[], &[], "qwen-test.gguf", PromptFlavor::General, 32_768, false, None, Some(&fake_token_count),
+            );
+            assert_eq!(fitted.history_dropped, 0);
+            assert!(fitted.prompt.contains("FIRST ANSWER"), "{length} messages: the first answer is there");
+            assert!(fitted.prompt.contains(&notes), "{length} messages: the pasted notes are whole");
+            assert!(!fitted.prompt.contains("no longer fit"), "{length} messages: no note about messages left out");
+        }
     }
 
     #[test]
