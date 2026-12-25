@@ -150,6 +150,11 @@ pub fn into_chat(format: Format, request: Value) -> Result<(Value, Tools), Strin
     match format {
         Format::Chat if request.get("messages").is_some_and(Value::is_array) => Ok((request, Tools::default())),
         Format::Messages if request.get("messages").is_some_and(Value::is_array) => Ok((messages_into_chat(&request), Tools::default())),
+        // The rest of the chat would be on the server that wrote the earlier reply. This one keeps none, and a model that
+        // answers without it has forgotten everything said before.
+        Format::Responses if ["previous_response_id", "conversation"].iter().any(|key| request.get(*key).is_some_and(|id| !id.is_null())) => {
+            Err("GreenCube keeps no earlier replies: send the whole conversation in input, without previous_response_id or conversation.".to_string())
+        }
         Format::Responses if request.get("input").is_some() => Ok(responses_into_chat(&request)),
         Format::Responses => Err("The request needs an input.".to_string()),
         _ => Err("The request needs a messages list.".to_string()),
@@ -816,6 +821,8 @@ mod tests {
         let (chat, _) = into_chat(Format::Responses, json!({ "input": "Hi" })).unwrap();
         assert_eq!(chat["messages"], json!([{ "role": "user", "content": "Hi" }]));
         assert!(into_chat(Format::Responses, json!({ "messages": [] })).is_err());
+        assert!(into_chat(Format::Responses, json!({ "input": "And then?", "previous_response_id": "resp_1" })).is_err());
+        assert!(into_chat(Format::Responses, json!({ "input": "Hi", "previous_response_id": null })).is_ok());
         assert!(into_chat(Format::Messages, json!({ "input": "Hi" })).is_err());
         assert!(into_chat(Format::Chat, json!({})).is_err());
     }
