@@ -5824,6 +5824,14 @@ fn changed_email_file(card: &serde_json::Value) -> Option<String> {
     })
 }
 
+/// The subject and the text of the email in such an order.
+fn email_to_change(block: &str) -> Option<(String, String)> {
+    let (email, _) = block.split_once(CHANGED_EMAIL)?;
+    let (_, email) = email.split_once("\nSubject: ")?;
+    let (subject, body) = email.split_once('\n')?;
+    Some((subject.trim().to_string(), body.trim().to_string()))
+}
+
 /// The message as the chat sends it to the engine when it asks for a new email, for the
 /// measurement tools; None when it does not ask for one.
 pub fn new_email_prompt_for_bench(message: &str) -> Option<String> {
@@ -51946,6 +51954,8 @@ pub fn send_message_streaming(
     let writes_email = mail_block.as_deref().is_some_and(|block| {
         block.contains("<file name=\"Email to write.txt\"") || block.contains("<file name=\"Email to answer.txt\"") || block.contains("<file name=\"Email to forward.txt\"")
     });
+    // A new email or a change to one, with the email it changes; an answer to somebody's email is not (see `email_ready`).
+    let new_email = mail_block.as_deref().filter(|block| is_an_email_order(block)).map(email_to_change);
     // "Dile a Laura que el jueves no puedo" came back as "Hola Hector, le diré a Laura que no puedes" inside the card:
     // the engine read it as a message to relay. It gets what to write instead, in the person's own words.
     let prompt = match mail_block.as_deref() {
@@ -56160,7 +56170,11 @@ pub fn send_message_streaming(
                     card_check!("if picture_needs_bigger_computer && generation_is_current() ");
                     if writes_email && generation_is_current() {
                         let start = prefix_len.min(full_response.len());
-                        let plain = plain_email_text(&full_response[start..]);
+                        let mut plain = plain_email_text(&full_response[start..]);
+                        if let Some(before) = &new_email {
+                            let before = before.as_ref().map(|(subject, body)| (subject.as_str(), body.as_str()));
+                            plain = crate::email_ready::ready(&plain, &crate::email_ready::Asked { message: &typed_prompt, given: &full_prompt, before });
+                        }
                         if plain != full_response[start..] {
                             rewrite_answer(&app, chat_generation_id, &mut full_response, start, &plain);
                         }
@@ -73050,6 +73064,8 @@ mod history_reaches_the_engine {
         let card = |kind: &str| serde_json::json!({ "kind": kind, "to": "bo@example.com", "subject": "Keys", "body": "Hi Bo,\n\nThe keys are here.", "status": "draft" });
         let order = super::changed_email_file(&card("mail")).unwrap();
         assert!(super::is_an_email_order(&order) && order.contains("To: bo@example.com\nSubject: Keys\n\nHi Bo,\n\nThe keys are here."));
+        assert_eq!(super::email_to_change(&order), Some(("Keys".to_string(), "Hi Bo,\n\nThe keys are here.".to_string())));
+        assert_eq!(super::email_to_change(&super::new_email_file(&["bo@example.com".to_string()], false)), None);
         assert!(super::changed_email_file(&card("whatsapp")).is_none());
         let forwarded = serde_json::json!({ "kind": "mail", "to": "bo@example.com", "subject": "Fwd: Rent", "body": format!("See below.\n\n{}\nFrom: Cy\n\nThe rent goes up.", super::FORWARDED) });
         let order = super::changed_email_file(&forwarded).unwrap();

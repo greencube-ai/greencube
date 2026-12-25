@@ -157,6 +157,7 @@ pub mod card_reply;
 mod table_card;
 mod card_reply_weights;
 pub mod new_email;
+mod email_ready;
 mod new_email_weights;
 pub mod agent_intent_weights;
 pub mod graph;

@@ -65,10 +65,15 @@ pub fn to_somebody_else(message: &str) -> bool {
 /// shape, as "Subject" is written in the language of the email ("Тема: Ключи", "件名：鍵").
 pub fn opens_with_a_subject(answer: &str) -> bool {
     let mut lines = answer.trim_start().lines();
-    let Some((label, subject)) = lines.next().and_then(|line| line.split_once([':', '：'])) else { return false };
-    let label = label.trim_matches(['*', ' ']);
+    lines.next().and_then(subject_line).is_some() && lines.next().is_some_and(|line| line.trim().is_empty())
+}
+
+/// A line shaped as a subject line, as its label and its subject.
+pub fn subject_line(line: &str) -> Option<(&str, &str)> {
+    let (label, subject) = line.split_once([':', '：'])?;
+    let (label, subject) = (label.trim().trim_matches(['*', ' ']), subject.trim().trim_matches(['*', ' ']));
     let is_a_label = !label.is_empty() && label.chars().count() <= 16 && label.split_whitespace().count() <= 2 && !label.contains(|c: char| c.is_ascii_punctuation() || c.is_ascii_digit());
-    is_a_label && !subject.trim_matches(['*', ' ']).is_empty() && lines.next().is_some_and(|line| line.trim().is_empty())
+    (is_a_label && !subject.is_empty()).then_some((label, subject))
 }
 
 /// Whether the message is about email in any way ("can you send mail?", "write an email to my boss"), so the engine is
