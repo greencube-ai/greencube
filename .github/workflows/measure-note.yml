@@ -1,0 +1,27 @@
+# Measuring only, never merged: what the engines say with each wording of a note.
+name: measure-note
+on:
+  push:
+    branches: ["measure/**"]
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: e2b, repo: unsloth/gemma-4-E2B-it-GGUF, file: gemma-4-E2B-it-Q4_K_M.gguf }
+          - { id: qwen, repo: unsloth/Qwen3.5-4B-GGUF, file: Qwen3.5-4B-Q4_K_M.gguf }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ask
+        run: |
+          curl -sL https://github.com/ggml-org/llama.cpp/releases/download/b13129/llama-b13129-bin-ubuntu-x64.tar.gz | tar xz
+          curl -sL -o m.gguf https://huggingface.co/${{ matrix.repo }}/resolve/main/${{ matrix.file }}
+          S=$(find . -name llama-server -type f | head -1)
+          LD_LIBRARY_PATH=$(dirname $S) $S -m m.gguf --jinja -c 4096 -t 4 -np 1 --port 8080 > server.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8080/health && break; sleep 2; done
+          python3 measure/notes.py ${{ matrix.id }} || (tail -30 server.log; exit 1)
+      - uses: actions/upload-artifact@v4
+        with: { name: "note-${{ matrix.id }}", path: "measure/out-*.json", retention-days: 5 }
