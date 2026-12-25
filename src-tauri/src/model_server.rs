@@ -318,9 +318,30 @@ impl<'a> EventStream<'a> {
 /// from the start (two of ten tried on 25 Dec, on a processor that read their first question in eight).
 const SILENCE: Duration = Duration::from_secs(10);
 
+/// True once the client has closed its side of the connection.
+fn has_left(client: &TcpStream) -> bool {
+    if client.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let left = match client.peek(&mut [0u8; 1]) {
+        Ok(read) => read == 0,
+        Err(error) => error.kind() != std::io::ErrorKind::WouldBlock,
+    };
+    let _ = client.set_nonblocking(false);
+    left
+}
+
+/// How long to write on before the reply is read again. Each reading starts from its first word, so it takes longer as
+/// the reply grows. This keeps the reading to a tenth of the time, however long the reply is.
+fn rest_after_reading(took: Duration) -> Duration {
+    took * 9
+}
+
 /// A reply on its way to the client: the events when it is streamed, nothing until the end when it is not.
 struct Outgoing<'a> {
     events: Option<EventStream<'a>>,
+    /// The connection of a reply that is not streamed, to see whether the client is still there.
+    waiting: Option<TcpStream>,
     reply: Reply,
     last: Instant,
 }
@@ -328,15 +349,22 @@ struct Outgoing<'a> {
 impl Outgoing<'_> {
     /// False once the client has gone.
     fn send(&mut self, new: Vec<Event>) -> bool {
-        self.last = Instant::now();
+        // Words held back until a call is closed are still silence for the client.
+        if !new.is_empty() {
+            self.last = Instant::now();
+        }
         self.events.as_mut().is_none_or(|events| events.send(new))
     }
 
     /// Asked while the prompt is read and while the reply is written: a sign of life after a silence. It also finds out
     /// that the client has gone, so the model stops working for nobody.
     fn still_wanted(&mut self) -> bool {
-        if self.events.is_none() || self.last.elapsed() < SILENCE {
+        if self.last.elapsed() < SILENCE {
             return true;
+        }
+        if self.events.is_none() {
+            self.last = Instant::now();
+            return !self.waiting.as_ref().is_some_and(has_left);
         }
         let sign = self.reply.still_coming();
         self.send(sign)
@@ -683,7 +711,9 @@ fn reply(
     if count_only {
         return send_json(stream, 200, &json!({ "input_tokens": prompt_tokens }));
     }
+    let waiting = if streaming { None } else { stream.try_clone().ok() };
     let mut outgoing = Outgoing {
+        waiting,
         events: streaming.then(|| EventStream::begin(stream)),
         reply: Reply::new(format, model_name, now_secs(), prompt_tokens, with_usage, tools),
         last: Instant::now(),
@@ -700,6 +730,7 @@ fn reply(
     let mut text = String::new();
     let mut written = 0usize;
     let mut sent = Sent::default();
+    let mut read_again = Instant::now();
     let result = inference::generate_for_client(
         served.backend,
         model,
@@ -719,8 +750,11 @@ fn reply(
                 text.truncate(cut);
                 return false;
             }
-            if streaming {
-                if let Ok(message) = session.parse(&text, true).and_then(|m| serde_json::from_str::<Value>(&m).map_err(|e| e.to_string())) {
+            if streaming && Instant::now() >= read_again {
+                let began = Instant::now();
+                let message = session.parse(&text, true).and_then(|m| serde_json::from_str::<Value>(&m).map_err(|e| e.to_string()));
+                read_again = Instant::now() + rest_after_reading(began.elapsed());
+                if let Ok(message) = message {
                     for delta in deltas(&message, &mut sent, false) {
                         let mut outgoing = outgoing.borrow_mut();
                         let new = outgoing.reply.delta(delta);
@@ -731,7 +765,11 @@ fn reply(
                     }
                 }
             }
-            true
+            // A reply can go on for minutes with nothing to show, a long call for one: the client hears that it is
+            // coming, and once the client has gone the model is free for the next request.
+            let wanted = outgoing.borrow_mut().still_wanted();
+            alive.store(wanted, Ordering::Relaxed);
+            wanted
         },
     );
 
@@ -810,6 +848,42 @@ fn reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both ends of a connection on this machine.
+    fn connection() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (client, listener.accept().unwrap().0)
+    }
+
+    fn silent_since(seconds: u64) -> Instant {
+        Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap()
+    }
+
+    #[test]
+    fn a_client_that_waits_is_kept_and_one_that_left_is_noticed() {
+        let (client, server) = connection();
+        let reply = Reply::new(Format::Chat, "m".into(), 0, 0, false, Tools::default());
+        let mut outgoing = Outgoing { events: None, waiting: Some(server), reply, last: silent_since(11) };
+        assert!(outgoing.still_wanted());
+        drop(client);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(outgoing.still_wanted(), "asked only after a silence");
+        outgoing.last = silent_since(11);
+        assert!(!outgoing.still_wanted());
+    }
+
+    #[test]
+    fn words_held_back_do_not_count_as_a_sign_of_life() {
+        let (_client, mut server) = connection();
+        let reply = Reply::new(Format::Responses, "m".into(), 0, 0, false, Tools::default());
+        let last = silent_since(11);
+        let mut outgoing = Outgoing { events: Some(EventStream::begin(&mut server)), waiting: None, reply, last };
+        assert!(outgoing.send(Vec::new()));
+        assert_eq!(outgoing.last, last);
+        assert!(outgoing.still_wanted());
+        assert!(outgoing.last > last, "the silence was broken");
+    }
 
     #[test]
     fn the_next_request_parts_where_the_reply_opens() {
