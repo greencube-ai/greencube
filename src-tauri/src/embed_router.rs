@@ -422,9 +422,8 @@ pub fn meaning(text: &str) -> Option<Vec<f32>> {
 /// A message for a classifier (EmbeddingGemma's classification prompt). `None` without the
 /// embedding router.
 pub fn for_classifier(text: &str) -> Option<Vec<f32>> {
-    let embedder = EMBEDDER.get()?;
-    let mut guard = embedder.lock().ok()?;
-    embed_with(&mut guard, "task: classification | query: ", text)
+    // The vector the route is decided on: read once a message, kept for whoever asks next.
+    vector_for(EMBEDDER.get()?, text)
 }
 
 /// A question, for finding the passages of a file that answer it (EmbeddingGemma's

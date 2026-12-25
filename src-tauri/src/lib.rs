@@ -153,6 +153,8 @@ pub mod files_agent;
 pub mod mail_actions;
 pub mod subscriptions;
 pub mod agent_intent;
+pub mod new_email;
+mod new_email_weights;
 pub mod agent_intent_weights;
 pub mod graph;
 pub mod flow;

@@ -5678,10 +5678,10 @@ function withoutCardText(content: string, cards: SavedCard[], index: number, ask
         : "The email is on the card below: check it and press **Send**.";
   }
   return catalan
-    ? "He canviat la targeta de dalt: revisa-la i prem **Envia**."
+    ? "El correu és a la targeta de dalt: revisa'l i prem **Envia**."
     : spanish
-      ? "He cambiado la tarjeta de arriba: revísala y pulsa **Enviar**."
-      : "I've updated the card above: check it and press **Send**.";
+      ? "El correo está en la tarjeta de arriba: revísalo y pulsa **Enviar**."
+      : "The email is on the card above: check it and press **Send**.";
 }
 
 /** A Send card kept in its chat (see `save_chat_card`): an email or a WhatsApp, as it was last. */
@@ -10455,7 +10455,7 @@ export default function MainArea({
         const tidyUndoable = tidy && (tidy.stage === "done" || (tidy.stage === "ready" && (tidy.plan?.moves.length ?? 0) === 0));
         if (undo && mailAction?.stage === "ready" && mailAction.plan) {
           const es = mailAction.spanish;
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           keepInChat(es ? "No se había hecho nada todavía: quito el plan y todo sigue como estaba." : t("Nothing had been done yet: I've dropped the plan, and everything is as it was."));
           setMailAction({ ...mailAction, stage: "dismissed" });
           return;
@@ -10464,13 +10464,13 @@ export default function MainArea({
         // m38, 24 Nov: the engine asked "what do you want me to undo?").
         if (undo && tidy?.stage === "ready") {
           const es = tidy.spanish;
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           keepInChat(es ? "No se había movido nada todavía: quito el plan y la carpeta sigue como estaba." : t("Nothing had been moved yet: I've dropped the plan, and the folder is as it was."));
           setTidy({ ...tidy, stage: "dismissed" });
           return;
         }
         if (undo && tidyUndoable) {
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           void undoTidy();
           return;
         }
@@ -10478,7 +10478,7 @@ export default function MainArea({
         if (leavesOut && tidy?.stage === "ready" && tidy.plan) {
           const { folder, spanish } = tidy;
           tidyPromptRef.current = `${tidyPromptRef.current} ${draftText}`.trim();
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           const before = tidy.plan.moves.length;
           invoke<NonNullable<typeof tidy>["plan"]>("tidy_plan", { folder, prompt: tidyPromptRef.current })
             .then((plan) => {
@@ -10494,7 +10494,7 @@ export default function MainArea({
           return;
         }
         if (goAhead && tidy?.stage === "ready") {
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           void applyTidy();
           return;
         }
@@ -10519,7 +10519,7 @@ export default function MainArea({
               : spanishSaid || catalanSaid
                 ? `Ese número tiene ${digits.length} cifras y parece incompleto. ¿Me lo pasas entero?`
                 : t("That number has {n} digits and looks incomplete. Can you send me the whole number?", { n: String(digits.length) });
-            setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: reply }] as typeof prev);
+            answerHere(draftText, reply);
             if (phone) setWaDraft({ ...waDraft, phone, stage: "ready" });
             return;
           }
@@ -10534,7 +10534,7 @@ export default function MainArea({
             : spanishAsk
               ? "Pulsa **Enviar** en la tarjeta de arriba: solo envío cuando haces clic, nunca cuando me lo escribes."
               : t("Press **Send** on the card above: I only send when you click it, never from a typed message.");
-          setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: reply }] as typeof prev);
+          answerHere(draftText, reply);
           return;
         }
         // A change to the email on the Send card ("make it more formal and in spanish pls"): the
@@ -10548,9 +10548,12 @@ export default function MainArea({
         // "actually no, not Marcos, send it to me instead": the waiting card goes to their own address.
         // A deck was edited and "the change came out broken" (fresh set e, m37, 24 Nov).
         const toThemselves = /(send it to me\b|to me instead|to myself|to my (own )?(email|address|inbox)|a m[ií] (mismo|misma|mejor|en vez|en lugar)|m[aá]ndamelo|env[ií]amelo|reenv[ií]amelo|a mi (propio )?correo|envia-?me-?l|reenvia-?me-?l|a mi mateix|a mi mateixa)/.test(said);
-        if (mailDraft?.stage === "ready" && toThemselves && said.split(/\s+/).length <= 16) {
+        // "email this to myself: call the bank", "send an email to myself saying...": a new email with its own words,
+        // not the one on the card. It got the card's old text, now addressed to them.
+        const newEmail = /:\s*\S|\b(an?|new|another|one more|un|nou|nuevo|otro|altre) (\S+ )?(e-?mail|mail|correo|correu)\b/.test(said);
+        if (mailDraft?.stage === "ready" && toThemselves && !newEmail && said.split(/\s+/).length <= 16) {
           const draft = mailDraft;
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           void invoke<[boolean, string | null, string]>("mail_request", { prompt: draftText })
             .then(([, own]) => {
               const spanishSaid = /[áéíóúñ]|\b(a mi|mismo|misma|correo|mejor)\b/.test(said);
@@ -10577,7 +10580,7 @@ export default function MainArea({
         if (codeOffer && RELEASE_FEATURES.workbenchAgents && changesTheProject && !editsAWaitingCard && said.split(/\s+/).length <= 15) {
           const spanishAsk = /[áéíóúñ¿¡]|\b(a[ñn]ade|ponle|haz|arregla|cambia|tambi[eé]n)\b/.test(said);
           setCodeOffer(`${codeOffer}\n\n${draftText.trim()}`);
-          setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: spanishAsk ? "Eso va con el proyecto de arriba: pulsa «Ábrelo en Código» y lo hace con este cambio incluido." : t("That goes with the project above: press Open it in Code and Code builds it with this change included.") }] as typeof prev);
+          answerHere(draftText, spanishAsk ? "Eso va con el proyecto de arriba: pulsa «Ábrelo en Código» y lo hace con este cambio incluido." : t("That goes with the project above: press Open it in Code and Code builds it with this change included."));
           return;
         }
         // A change to the waiting mail card, in words: "wait keep the music one", "actually keep tech
@@ -10607,7 +10610,7 @@ export default function MainArea({
           if (folderAsk && folderAsk[1]) {
             const raw = draftText.trim().slice(-folderAsk[1].length).trim();
             const folder = raw.charAt(0).toUpperCase() + raw.slice(1);
-            setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: es ? `Cambiado: ahora van a «${folder}». No pasa nada hasta que confirmes.` : t(`Changed: they now go to "${folder}". Nothing happens until you confirm.`) }] as typeof prev);
+            answerHere(draftText, es ? `Cambiado: ahora van a «${folder}». No pasa nada hasta que confirmes.` : t(`Changed: they now go to "${folder}". Nothing happens until you confirm.`));
             setMailAction({ ...mailAction, plan: { ...plan, action: { kind: "move", folder } } });
             return;
           }
@@ -10626,14 +10629,14 @@ export default function MainArea({
               // Nothing matched: said so, the list stays, and a typed "ok" won't run it (see mailKeepUnresolvedRef).
               mailKeepUnresolvedRef.current = true;
               const senders = Array.from(new Set(plan.items.map((item) => item.from.replace(/<.*$/, "").trim() || item.from))).join(", ");
-              setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: es ? `No sé cuál quieres dejar fuera: ninguno coincide. En la lista están: ${senders}. Dime cuál, como sale ahí. No pasa nada hasta que confirmes en la tarjeta.` : t(`I can't tell which one to leave out: none matches. The list has: ${senders}. Tell me which, as it's written there. Nothing happens until you confirm on the card.`) }] as typeof prev);
+              answerHere(draftText, es ? `No sé cuál quieres dejar fuera: ninguno coincide. En la lista están: ${senders}. Dime cuál, como sale ahí. No pasa nada hasta que confirmes en la tarjeta.` : t(`I can't tell which one to leave out: none matches. The list has: ${senders}. Tell me which, as it's written there. Nothing happens until you confirm on the card.`));
               return;
             }
             if (targets.length > 0 && kept.length > 0) {
               mailKeepUnresolvedRef.current = false;
               const left = plan.items.filter((item) => !kept.includes(item));
               const who = Array.from(new Set(kept.map((item) => item.from.replace(/<.*$/, "").trim() || item.from))).join(", ");
-              setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: es ? `Quitado del plan: ${who}. Quedan ${left.length}. No pasa nada hasta que confirmes.` : t(`Taken off the plan: ${who}. ${left.length} left. Nothing happens until you confirm.`) }] as typeof prev);
+              answerHere(draftText, es ? `Quitado del plan: ${who}. Quedan ${left.length}. No pasa nada hasta que confirmes.` : t(`Taken off the plan: ${who}. ${left.length} left. Nothing happens until you confirm.`));
               setMailAction({ ...mailAction, plan: { ...plan, items: left } });
               return;
             }
@@ -10651,7 +10654,7 @@ export default function MainArea({
               mailKeepUnresolvedRef.current = false;
               const off = plan.items.filter((item) => !has(item));
               const who = Array.from(new Set(off.map((item) => item.from.replace(/<.*$/, "").trim() || item.from))).join(", ");
-              setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: es ? `Quitado del plan: ${who}. Quedan ${keptHere.length}. No pasa nada hasta que confirmes.` : t(`Taken off the plan: ${who}. ${keptHere.length} left. Nothing happens until you confirm.`) }] as typeof prev);
+              answerHere(draftText, es ? `Quitado del plan: ${who}. Quedan ${keptHere.length}. No pasa nada hasta que confirmes.` : t(`Taken off the plan: ${who}. ${keptHere.length} left. Nothing happens until you confirm.`));
               setMailAction({ ...mailAction, plan: { ...plan, items: keptHere } });
               return;
             }
@@ -10663,7 +10666,7 @@ export default function MainArea({
               const more = await invoke<MailPlan | null>("mail_action_plan", { prompt: verb }).catch(() => null);
               const fresh = (more?.items ?? []).filter((item) => !plan.items.some((have) => have.id === item.id));
               if (fresh.length > 0) {
-                setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: es ? `Añadidos al plan: ${fresh.length}. No pasa nada hasta que confirmes.` : t(`Added to the plan: ${fresh.length}. Nothing happens until you confirm.`) }] as typeof prev);
+                answerHere(draftText, es ? `Añadidos al plan: ${fresh.length}. No pasa nada hasta que confirmes.` : t(`Added to the plan: ${fresh.length}. Nothing happens until you confirm.`));
                 setMailAction({ ...mailAction, plan: { ...plan, items: [...plan.items, ...fresh] } });
                 return;
               }
@@ -10673,10 +10676,10 @@ export default function MainArea({
         if (goAhead && mailAction?.stage === "ready" && mailAction.plan && mailAction.plan.items.length > 0) {
           if (mailKeepUnresolvedRef.current) {
             const es = mailAction.spanish;
-            setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: es ? "Antes dime cuál dejar fuera, o pulsa Confirmar en la tarjeta si la lista ya está bien." : t("First tell me which one to leave out, or press Confirm on the card if the list is right as it is.") }] as typeof prev);
+            answerHere(draftText, es ? "Antes dime cuál dejar fuera, o pulsa Confirmar en la tarjeta si la lista ya está bien." : t("First tell me which one to leave out, or press Confirm on the card if the list is right as it is."));
             return;
           }
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           void applyMailPlan(mailAction.spanish, mailAction.plan, false);
           return;
         }
@@ -10694,7 +10697,7 @@ export default function MainArea({
           return;
         }
         if (planned.error || planned.plan) {
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           // Allowed always for this sender, inbox and action: done now, with Undo on the card.
           if (planned.plan && planned.plan.items.length > 0 && mailAlwaysAllowed(planned.plan)) {
             void applyMailPlan(spanish, planned.plan, true);
@@ -10710,7 +10713,7 @@ export default function MainArea({
         const adds = await invoke<boolean>("mail_adds_inbox", { prompt: draftText }).catch(() => false);
         if (adds) {
           const spanish = /[áéíóúñ¿¡]|\b(correos?|conecta|añade|mis?|trabajo|escuela)\b/i.test(draftText);
-          setMessages((prev) => [...prev, { role: "user", content: draftText }] as typeof prev);
+          keepAsked(draftText);
           setMailConnect({ text: draftText, spanish, adding: true });
           return;
         }
@@ -10744,7 +10747,7 @@ export default function MainArea({
             notes.push(spanish ? "Ordeno por tipo (fotos, documentos, música…), todavía no por fecha." : t("I sort by kind (photos, documents, music…), not by date yet."));
           }
           if (notes.length > 0) {
-            setMessages((prev) => [...prev, { role: "user", content: draftText }, { role: "assistant", content: notes.join(" ") }] as typeof prev);
+            answerHere(draftText, notes.join(" "));
           }
           setTidy({ folder, spanish, stage: "planning" });
           invoke<NonNullable<typeof tidy>["plan"]>("tidy_plan", { folder, prompt: draftText })
@@ -10917,6 +10920,17 @@ export default function MainArea({
     if (!text) return;
     setMessages((prev) => [...prev, { role: "assistant", content: text }] as typeof prev);
     if (conversationId) void invoke("save_card_note", { conversationId, content: text }).catch(() => null);
+  }
+
+  /// A message the app answers itself, without the engine: it is on screen from the moment it was sent, and this keeps
+  /// it in the chat. Added to the screen again it showed twice, and every card after it sat one place off.
+  function keepAsked(asked: string) {
+    if (conversationId) void invoke("save_card_note", { conversationId, content: asked, byUser: true }).catch(() => null);
+  }
+
+  function answerHere(asked: string, answer: string) {
+    keepAsked(asked);
+    keepInChat(answer);
   }
 
   function tidyPlanText(t: NonNullable<typeof tidy>): string {

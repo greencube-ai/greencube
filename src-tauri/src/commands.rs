@@ -453,6 +453,26 @@ const MIN_BELIEVABLE_PREFILL_TOK_PER_SEC: f64 = 20.0;
 /// reached the engine with no history, 11-10).
 const EXCHANGE_ROOM_TOKENS: usize = 350;
 
+/// Emails that went on a Send card, as one line each, all but the newest, which a change needs whole. After six emails
+/// word for word in one chat, Gemma E2B wrote an email to every message, "can you send emails?" too.
+fn emails_as_lines(history: Vec<db::StoredMessage>, cards: &[(i64, i64, String)]) -> Vec<db::StoredMessage> {
+    let mails: Vec<serde_json::Value> =
+        cards.iter().filter_map(|(_, _, card)| serde_json::from_str(card).ok()).filter(|card: &serde_json::Value| card["kind"] == "mail").collect();
+    let on_a_card = |m: &db::StoredMessage| {
+        let holds = |card: &&serde_json::Value| card["body"].as_str().map(str::trim).is_some_and(|body| !body.is_empty() && m.content.contains(body));
+        (m.role == "assistant").then(|| mails.iter().find(holds)).flatten()
+    };
+    let newest = history.iter().rposition(|m| on_a_card(m).is_some());
+    let shorten = |(i, m): (usize, db::StoredMessage)| match on_a_card(&m).filter(|_| Some(i) != newest) {
+        Some(card) => db::StoredMessage {
+            content: format!("[a mail was made here: \"{}\", to {}]", card["subject"].as_str().unwrap_or_default(), card["to"].as_str().unwrap_or_default()),
+            ..m
+        },
+        None => m,
+    };
+    history.into_iter().enumerate().map(shorten).collect()
+}
+
 /// Cards in the history as one line each, all but the newest: the engine only
 /// edits the newest, and a deck's or quiz's whole JSON earlier in the chat
 /// filled the window so the conversation itself was dropped (logs, 11-10).
@@ -5690,6 +5710,39 @@ fn mail_attached_for(state: &State<AppState>, ask: &crate::mail_agent::MailAsk) 
     Some(blocks.join("\n\n"))
 }
 
+/// The address a new email goes out from: the Google account that may send, or the one connected for the mail agent.
+fn address_mail_is_sent_from(db: &db::Db) -> Option<String> {
+    if google_can_send(db) {
+        if let Some(email) = load_nonempty_setting(db, GOOGLE_ACCOUNT_EMAIL_SETTING) {
+            return Some(email);
+        }
+    }
+    connected_mail_address(db)
+}
+
+/// Who the new email asked for goes to: the addresses typed, or for "to myself" the person's own connected one.
+fn new_email_goes_to(state: &State<AppState>, prompt: &str) -> Option<Vec<String>> {
+    match crate::new_email::asked(prompt)? {
+        crate::new_email::To::Addresses(to) => Some(to),
+        crate::new_email::To::Themselves => address_mail_is_sent_from(&*state.db.lock().ok()?).map(|own| vec![own]),
+    }
+}
+
+/// What this turn's engine is told about email (see `new_email::what_it_can_do`); None on any other turn.
+static ABOUT_EMAIL: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+fn tell_about_email(state: &State<AppState>, prompt: &str, mail_turn: bool) {
+    let note = (!mail_turn && crate::new_email::is_about_email(prompt))
+        .then(|| state.db.lock().ok().map(|db| crate::new_email::what_it_can_do(address_mail_is_sent_from(&db).as_deref(), connected_mail_address(&db).is_some())))
+        .flatten();
+    if note.is_some() {
+        log_activity("mail", "about email: the engine is told what GreenCube can do with it".to_string());
+    }
+    if let Ok(mut slot) = ABOUT_EMAIL.write() {
+        *slot = note;
+    }
+}
+
 /// "Send an email to ana@example.com saying...": the addresses the person typed go to the
 /// screen for the Send card (as a reply's do), and the engine is asked for the email itself,
 /// its subject on the first line so the card can show it apart. Nothing is read from the inbox,
@@ -5711,7 +5764,10 @@ fn new_email_file(to: &[String]) -> String {
 /// The message as the chat sends it to the engine when it asks for a new email, for the
 /// measurement tools; None when it does not ask for one.
 pub fn new_email_prompt_for_bench(message: &str) -> Option<String> {
-    crate::mail_agent::new_email_asked(message).map(|to| format!("{}\n\n{message}", new_email_file(&to)))
+    match crate::new_email::asked(message)? {
+        crate::new_email::To::Addresses(to) => Some(format!("{}\n\n{message}", new_email_file(&to))),
+        crate::new_email::To::Themselves => None,
+    }
 }
 
 /// `plain_email_text`, for the measurement tools.
@@ -6208,7 +6264,7 @@ pub fn mail_request(prompt: String, state: State<AppState>) -> (bool, Option<Str
     if a_title && !["my email", "mi correo", "my inbox", "mis correos", "el meu correu"].iter().any(|w| prompt.to_lowercase().contains(w)) {
         return (false, None, "none");
     }
-    let sends_new = !prompt.contains("<file name=\"") && crate::mail_agent::new_email_asked(&prompt).is_some();
+    let sends_new = !prompt.contains("<file name=\"") && crate::new_email::asked(&prompt).is_some();
     // "connect my gmail" got a line of text pointing to Settings: the card itself, with its steps.
     let connect_asked = { let p = format!(" {} ", crate::routing::normalize(&prompt)); [" connect ", " conecta ", " conectar ", " connecta ", " connectar ", " vincula ", " conectame ", " connecta m "].iter().any(|w| p.contains(w)) && [" gmail", " email", " correo", " correu", " inbox", " mail ", " icloud", " yahoo"].iter().any(|w| p.contains(w)) && ![" how do i ", " como ", " com ", " outlook", " hotmail"].iter().any(|w| p.contains(w)) };
     // A WhatsApp message is no email: "pásale a Irene un whats que sí que puedo lo de Navidad" showed the connect-email
@@ -6223,15 +6279,7 @@ pub fn mail_request(prompt: String, state: State<AppState>) -> (bool, Option<Str
                 || matches!(crate::agent_intent::classified(&prompt), Some("mail_read") | Some("mail_reply")))));
     // A new email needs only Google's permission to send, which is all the first review round grants: counting only a
     // Gmail that can be read sent the person back to sign in again, and again, after every sign-in.
-    let connected = state.db.lock().ok().and_then(|db| {
-        connected_mail_address(&db).or_else(|| {
-            if sends_new && google_can_send(&db) {
-                load_nonempty_setting(&db, GOOGLE_ACCOUNT_EMAIL_SETTING)
-            } else {
-                None
-            }
-        })
-    });
+    let connected = state.db.lock().ok().and_then(|db| if sends_new { address_mail_is_sent_from(&db) } else { connected_mail_address(&db) });
     // "¿cuánto me he gastado este mes?" showed the connect-email card with the budget on the PC: a question their files
     // answer, naming no email, is answered from the files. The files are opened only when that card would show: opened
     // first, they held a message back up to 18 s before it was sent.
@@ -15897,6 +15945,9 @@ fn apply_chat_template_fitted(
         name_given_in_chat(history, new_user_message),
     );
     let mut per_turn = system.per_turn;
+    if let Some(note) = ABOUT_EMAIL.read().ok().and_then(|note| note.clone()) {
+        per_turn.push_str(&note);
+    }
     // A length asked of the card on screen: "word for word" made the engine copy it back
     // unchanged, twice ("make it 300 words again": 426, then 426, robot, 13 Nov).
     if words_asked(new_user_message).or_else(|| ArtifactInProgress::peek().filter(|card| card.kind == "document").and_then(|_| words_asked_of_document(new_user_message))).is_some() {
@@ -51445,13 +51496,14 @@ pub fn list_chat_cards(conversation_id: String, state: State<'_, AppState>) -> R
 }
 
 #[tauri::command]
-pub fn save_card_note(conversation_id: String, content: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn save_card_note(conversation_id: String, content: String, by_user: Option<bool>, state: State<'_, AppState>) -> Result<(), String> {
     let content = content.trim();
     if content.is_empty() || content.len() > 20_000 {
         return Ok(());
     }
     let db = state.db.lock().map_err(|_| "The database is busy.".to_string())?;
-    db.add_message(&conversation_id, "assistant", content).map_err(|e| e.to_string())
+    let role = if by_user == Some(true) { "user" } else { "assistant" };
+    db.add_message(&conversation_id, role, content).map_err(|e| e.to_string())
 }
 
 /// The thread's own save of its reply, decided under the same lock as Stop's:
@@ -51795,6 +51847,7 @@ pub fn send_message_streaming(
     let (mail_block, scam_reply) = turn.material(which_inbox.is_some(), subscriptions_reply.is_some() || refused, last_asked_about);
     let subscriptions_reply = subscriptions_reply.or(scam_reply);
     let mail_turn = mail_block.is_some();
+    tell_about_email(&state, &typed_prompt, mail_turn);
     let writes_email = mail_block.as_deref().is_some_and(|block| {
         block.contains("<file name=\"Email to write.txt\"") || block.contains("<file name=\"Email to answer.txt\"") || block.contains("<file name=\"Email to forward.txt\"")
     });
@@ -52208,6 +52261,7 @@ pub fn send_message_streaming(
                     } else {
                         db.load_messages(&conv_id_thread).unwrap_or_default()
                     };
+                    let history = emails_as_lines(history, &db.list_chat_cards(&conv_id_thread).unwrap_or_default());
                     let memory_query = build_memory_lookup_query(&history, &history_prompt);
                     // Phase 1: read-only retrieval of saved memories (budgeted).
                     let memories = if MEMORY_RETRIEVAL_ENABLED {
@@ -72886,6 +72940,18 @@ mod history_reaches_the_engine {
 
     fn msg(id: i64, role: &str, content: &str) -> StoredMessage {
         StoredMessage { id, role: role.into(), content: content.into() }
+    }
+
+    #[test]
+    fn older_emails_on_cards_become_one_line_and_the_newest_stays() {
+        let card = |to: &str, body: &str| (0, 0, serde_json::json!({ "kind": "mail", "to": to, "subject": "Keys", "body": body, "status": "draft" }).to_string());
+        let first = "Subject: Keys\n\nHi Bo,\n\nThe keys are here.";
+        let second = "Subject: Keys\n\nHi Cy,\n\nCome at six.";
+        let h = vec![msg(1, "user", "tell bo"), msg(2, "assistant", first), msg(3, "user", "tell cy"), msg(4, "assistant", second), msg(5, "assistant", "Keys are made of brass.")];
+        let c = super::emails_as_lines(h.clone(), &[card("bo@example.com", "Hi Bo,\n\nThe keys are here."), card("cy@example.com", "Hi Cy,\n\nCome at six.")]);
+        assert_eq!(c[1].content, "[a mail was made here: \"Keys\", to bo@example.com]");
+        assert_eq!((c[3].content.as_str(), c[4].content.as_str()), (second, "Keys are made of brass."));
+        assert_eq!(super::emails_as_lines(h, &[])[1].content, first, "no card: an answer like any other");
     }
 
     #[test]

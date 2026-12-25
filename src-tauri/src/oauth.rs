@@ -242,7 +242,7 @@ pub struct BrowserSignIn {
 pub struct SignedIn {
     pub settings: Details,
     pub shown: Details,
-    /// "GreenCube connected successfully to ..."
+    /// "GreenCube is now connected to ..."
     pub connected_to: String,
 }
 
@@ -288,7 +288,7 @@ pub fn start(
             let outcome = code_in(&request, &sign_in)
                 .and_then(|code| connect(&sign_in, &db, &code, &redirect_uri, token_request, signed_in));
             let page = match &outcome {
-                Ok(done) => format!("GreenCube connected successfully to {}.", done.connected_to),
+                Ok(done) => format!("GreenCube is now connected to {}.", done.connected_to),
                 Err(refused) => refused.page.clone(),
             };
             write_page(&mut stream, name, outcome.is_ok(), &page);
@@ -377,10 +377,18 @@ fn connect(
 
 /// The page the browser ends on.
 fn write_page(stream: &mut TcpStream, provider: &str, ok: bool, detail: &str) {
-    let title = format!("GreenCube {provider} connection {}", if ok { "complete" } else { "failed" });
-    let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body style=\"font-family:Segoe UI,Arial,sans-serif;padding:32px;background:#f5f1e8;color:#1e2a22;\"><h2 style=\"margin:0 0 12px;\">{title}</h2><p style=\"max-width:640px;line-height:1.5;\">{detail}</p><p style=\"margin-top:18px;color:#526056;\">You can close this tab and return to GreenCube.</p></body></html>"
-    );
+    let (title, mouth, next) = if ok {
+        (format!("{provider} is connected"), "M91,46 q4,3.5 8,0", "You can close this page and go back to GreenCube.")
+    } else {
+        (format!("{provider} is not connected"), "M92,49 q3,-2.2 6,0", "Close this page, go back to GreenCube and press Connect again.")
+    };
+    // The account's name comes from outside, so it goes in last and as plain text.
+    let detail = detail.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let body = include_str!("signed_in_page.html")
+        .replace("{title}", &title)
+        .replace("{mouth}", mouth)
+        .replace("{next}", next)
+        .replace("{detail}", &detail);
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -483,13 +491,13 @@ mod tests {
         let saved = |db: &Mutex<Db>| db.lock().unwrap().get_app_setting_value("test.access_token").unwrap();
 
         let (page, status, db) = go_through("code=c&state=right", r#"{"access_token":" token "}"#);
-        assert!(page.contains("connected successfully to me@example.com."));
+        assert!(page.contains("Test is connected") && page.contains("now connected to me@example.com."));
         assert_eq!((&status["stage"], &status["active"]), (&"completed".into(), &false.into()));
         assert_eq!(status["account_email"], "me@example.com");
         assert_eq!(saved(&db).as_deref(), Some("token"));
 
         let (page, status, db) = go_through("code=c&state=wrong", r#"{"access_token":"token"}"#);
-        assert!(page.contains("connection failed"));
+        assert!(page.contains("Test is not connected"));
         assert_eq!((&status["stage"], &status["error"]), (&"error".into(), &"Test OAuth state mismatch".into()));
         assert_eq!(saved(&db), None);
 
