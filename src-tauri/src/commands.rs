@@ -5743,7 +5743,7 @@ fn mail_attached_for(state: &State<AppState>, ask: &crate::mail_agent::MailAsk) 
 }
 
 /// The address a new email goes out from: the Google account that may send, or the one connected for the mail agent.
-fn address_mail_is_sent_from(db: &db::Db) -> Option<String> {
+pub(crate) fn address_mail_is_sent_from(db: &db::Db) -> Option<String> {
     if google_can_send(db) {
         if let Some(email) = load_nonempty_setting(db, GOOGLE_ACCOUNT_EMAIL_SETTING) {
             return Some(email);

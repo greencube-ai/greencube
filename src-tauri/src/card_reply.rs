@@ -57,10 +57,22 @@ fn by_words(message: &str) -> Reply {
     }
 }
 
+/// "Send it to ben@example.org instead" sounds like "to me instead", and the card for somebody else went to the person's
+/// own address. An address in the message that is not theirs names who it is for: that is the next email, never "to
+/// themselves", and never "press Send" on a card that goes to somebody else.
+fn for_whom(heard: Reply, addresses: &[String], own: Option<&str>) -> Reply {
+    let somebody_else = addresses.iter().any(|address| !own.is_some_and(|own| own.eq_ignore_ascii_case(address)));
+    match heard {
+        Reply::ToThemselves | Reply::Send if somebody_else => Reply::Other,
+        heard => heard,
+    }
+}
+
 /// The same, for the screen.
 #[tauri::command(async)]
-pub fn card_reply(prompt: String) -> &'static str {
-    match to_the_card(&prompt) {
+pub fn card_reply(prompt: String, state: tauri::State<'_, crate::commands::AppState>) -> &'static str {
+    let own = state.db.lock().ok().and_then(|db| crate::commands::address_mail_is_sent_from(&db));
+    match for_whom(to_the_card(&prompt), &crate::mail_agent::addresses_in(&prompt), own.as_deref()) {
         Reply::Other => "other",
         Reply::Change => "change",
         Reply::ToThemselves => "to_themselves",
@@ -79,6 +91,20 @@ mod tests {
         assert_eq!(to_the_card("Envíalo"), Reply::Send);
         assert_eq!(to_the_card("no, to me"), Reply::ToThemselves);
         assert_eq!(to_the_card("what is the capital of Peru?"), Reply::Other);
+    }
+
+    #[test]
+    fn an_address_that_is_not_theirs_is_somebody_else() {
+        let to = |address: &str| vec![address.to_string()];
+        let own = Some("me@example.com");
+        for heard in [Reply::ToThemselves, Reply::Send] {
+            assert_eq!(for_whom(heard, &to("ben@example.org"), own), Reply::Other);
+            assert_eq!(for_whom(heard, &to("ben@example.org"), None), Reply::Other, "no email connected");
+            assert_eq!(for_whom(heard, &["me@example.com".to_string(), "ben@example.org".to_string()], own), Reply::Other);
+            assert_eq!(for_whom(heard, &to("me@example.com"), Some("Me@Example.com")), heard, "their own");
+            assert_eq!(for_whom(heard, &[], own), heard, "no address");
+        }
+        assert_eq!(for_whom(Reply::Change, &to("ben@example.org"), own), Reply::Change, "an address can be part of the text");
     }
 
     #[test]
