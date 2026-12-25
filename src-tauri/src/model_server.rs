@@ -15,11 +15,12 @@
 //! header gets 403 (coding agents send none). One reply at a time, shared with
 //! the chat through the model lock.
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use llama_cpp_2::chat_oai::{ChatTemplates, OaiChat};
 use llama_cpp_2::llama_backend::LlamaBackend;
@@ -310,6 +311,35 @@ impl<'a> EventStream<'a> {
             let _ = self.stream.write_all(b"0\r\n\r\n");
             let _ = self.stream.flush();
         }
+    }
+}
+
+/// The longest an agent waits without a word from here. Some leave after five minutes of silence, and then ask again
+/// from the start (two of ten tried on 25 Dec, on a processor that read their first question in eight).
+const SILENCE: Duration = Duration::from_secs(10);
+
+/// A reply on its way to the client: the events when it is streamed, nothing until the end when it is not.
+struct Outgoing<'a> {
+    events: Option<EventStream<'a>>,
+    reply: Reply,
+    last: Instant,
+}
+
+impl Outgoing<'_> {
+    /// False once the client has gone.
+    fn send(&mut self, new: Vec<Event>) -> bool {
+        self.last = Instant::now();
+        self.events.as_mut().is_none_or(|events| events.send(new))
+    }
+
+    /// Asked while the prompt is read and while the reply is written: a sign of life after a silence. It also finds out
+    /// that the client has gone, so the model stops working for nobody.
+    fn still_wanted(&mut self) -> bool {
+        if self.events.is_none() || self.last.elapsed() < SILENCE {
+            return true;
+        }
+        let sign = self.reply.still_coming();
+        self.send(sign)
     }
 }
 
@@ -653,11 +683,14 @@ fn reply(
     if count_only {
         return send_json(stream, 200, &json!({ "input_tokens": prompt_tokens }));
     }
-    let mut answer = Reply::new(format, model_name, now_secs(), prompt_tokens, with_usage, tools);
-    let mut events = streaming.then(|| EventStream::begin(stream));
-    if let Some(events) = events.as_mut() {
-        events.send(answer.open());
-    }
+    let mut outgoing = Outgoing {
+        events: streaming.then(|| EventStream::begin(stream)),
+        reply: Reply::new(format, model_name, now_secs(), prompt_tokens, with_usage, tools),
+        last: Instant::now(),
+    };
+    let opening = outgoing.reply.open();
+    outgoing.send(opening);
+    let outgoing = RefCell::new(outgoing);
 
     if let Some(head) = next_request_parts_at(&prompt, rendered.get("generation_prompt").and_then(Value::as_str).unwrap_or_default()) {
         inference::next_message_parts_after(head.to_string());
@@ -674,7 +707,11 @@ fn reply(
         max_tokens,
         served.n_ctx,
         &turn,
-        &|| alive.load(Ordering::Relaxed),
+        &|| {
+            let wanted = alive.load(Ordering::Relaxed) && outgoing.borrow_mut().still_wanted();
+            alive.store(wanted, Ordering::Relaxed);
+            wanted
+        },
         |piece| {
             text.push_str(&piece);
             written += 1;
@@ -682,10 +719,12 @@ fn reply(
                 text.truncate(cut);
                 return false;
             }
-            if let Some(events) = events.as_mut() {
+            if streaming {
                 if let Ok(message) = session.parse(&text, true).and_then(|m| serde_json::from_str::<Value>(&m).map_err(|e| e.to_string())) {
                     for delta in deltas(&message, &mut sent, false) {
-                        if !events.send(answer.delta(delta)) {
+                        let mut outgoing = outgoing.borrow_mut();
+                        let new = outgoing.reply.delta(delta);
+                        if !outgoing.send(new) {
                             alive.store(false, Ordering::Relaxed);
                             return false;
                         }
@@ -696,6 +735,7 @@ fn reply(
         },
     );
 
+    let Outgoing { events, reply: mut answer, .. } = outgoing.into_inner();
     let stop = match result {
         Ok(stop) => stop,
         Err(error) => {

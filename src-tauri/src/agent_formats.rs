@@ -445,6 +445,19 @@ impl Reply {
         }
     }
 
+    /// Says that the reply is still coming, in a way every client of the format accepts and nobody sees: agents close a
+    /// connection that stays silent, and a long first question takes minutes to read on a slow PC.
+    pub fn still_coming(&mut self) -> Vec<Event> {
+        match self.format {
+            Format::Chat => vec![self.chunk(json!({}), None)],
+            Format::Messages => vec![self.named("ping", json!({}))],
+            Format::Responses => {
+                let response = self.response("in_progress", Vec::new(), Value::Null);
+                vec![self.named("response.in_progress", json!({ "response": response }))]
+            }
+        }
+    }
+
     /// One delta of the chat format, in this reply's format.
     pub fn delta(&mut self, delta: Value) -> Vec<Event> {
         if self.format == Format::Chat {
@@ -889,6 +902,19 @@ mod tests {
         assert_eq!(responses["output"][0]["content"][0]["text"], "Hi");
         assert_eq!(responses["output"][1]["arguments"], "{\"n\":1}");
         assert_eq!(responses["status"], "completed");
+    }
+
+    #[test]
+    fn a_sign_of_life_adds_nothing_to_the_reply() {
+        for format in [Format::Chat, Format::Responses, Format::Messages] {
+            let mut reply = Reply::new(format, "m".into(), 1, 3, false, Tools::default());
+            reply.open();
+            let sign = data(&reply.still_coming());
+            assert_eq!(sign.len(), 1);
+            assert!(!sign[0].to_string().contains("\"text\""), "{format:?} shows nothing");
+            reply.delta(json!({ "content": "Hi" }));
+            assert_eq!(reply.parts.len(), usize::from(format != Format::Chat));
+        }
     }
 
     #[test]
