@@ -5467,7 +5467,7 @@ mod forced_artifact_grammar_tests {
         assert_eq!(rule("row3"), r#"row3 ::= "[" celltext "," celltext "," celltext "]""#);
         assert!(!rule("columns14").contains("columns15") && !grammar.contains("row ::="), "the widest table");
         let open = forced_artifact_grammar("table", None);
-        assert!(open.contains(r#"row2 ("," row2){0,59} "]}""#), "{open}");
+        assert!(open.contains(r#"(row2 ("," row2){0,59} | row3 ("," row3){0,59}) "]}""#), "{open}");
     }
 
     #[test]
