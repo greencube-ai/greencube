@@ -1585,7 +1585,7 @@ fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
     mtp.process(&batch)?;
     for _ in 0..2 {
         let at = read.len() as i32;
-        let Some(guess) = mtp.draft(at, word, &read, n_max)?.first().copied() else { break };
+        let Some(guess) = mtp.draft(at, word, &read, n_max as usize)?.first().copied() else { break };
         batch.clear();
         batch.add(word, at, &[0], true)?;
         batch.add(guess, at + 1, &[0], true)?;
@@ -4670,16 +4670,12 @@ where
         let mut accepted_total = 0usize;
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
-<<<<<<< HEAD
-        let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
-        let prepared = prepared_guesses(model.identity_key());
-=======
         // Block-diffusion drafters (DFlash/DFlash2/DSpark/LiliCorr) compute their full
         // block in one parallel pass; stepping 1->2->0 in DraftDepth would pay full-block
         // latency for 1 token and falsely turn drafting off.
         let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some()
             || mtp.kind().is_block_drafter();
->>>>>>> f11cbe2 (Fix DFlash/EAGLE-3 ctx_other, block output limits, and draft KV sync)
+        let prepared = prepared_guesses(model.identity_key());
         let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
         let (mut depth, mut copied) = learned
             .filter(|(depth, _)| depth.deepest() == deepest)
