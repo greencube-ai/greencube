@@ -1540,6 +1540,7 @@
   "Finish signing in in your browser. This updates by itself.": "ブラウザでログインを完了してください。表示は自動で更新されます。",
   "Email ready to send": "メールの送信準備ができました",
   "Fill in the words in [brackets] before you send it.": "送信する前に [かっこ] の部分を書き入れてください。",
+  "There is more than one email here. Ask for one at a time to send them from here.": "ここには複数のメールがあります。ここから送るには、1通ずつ頼んでください。",
   "Writing your email": "メールを作成しています",
   "GreenCube will ask Google for permission to send the emails you approve.": "GreenCube は、あなたが承認したメールを送信する許可を Google に求めます。",
   "GreenCube does not read your Gmail: it only sends what you approve.": "GreenCube は Gmail を読みません。あなたが承認したものだけを送信します。",
