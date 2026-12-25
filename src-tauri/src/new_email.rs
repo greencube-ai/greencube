@@ -13,6 +13,9 @@ pub enum To {
     Themselves,
 }
 
+/// The name the engine gets its order to write a new email under. The app's own words, never a file of theirs.
+pub const ORDER: &str = "Email to write.txt";
+
 /// How sure the meaning must be. A wrong yes shows a card that sends nothing; a wrong no says "I cannot send emails".
 const FLOOR: f32 = 0.5;
 
@@ -58,7 +61,8 @@ pub fn what_it_can_do(sends_from: Option<&str>, reads_inbox: bool) -> String {
     let inbox = if reads_inbox { "It can read their inbox." } else { "It cannot read their inbox yet." };
     format!(
         "\n- GreenCube sends email: {account}. Once the person gives an email address, what you write goes on a card and \
-         leaves when they press Send. If they want it sent and gave no address, write it and ask for the address. {inbox}"
+         leaves when they press Send. If they want it sent and gave no address, write the email first, then ask for the address \
+         of the person it goes to. {inbox}"
     )
 }
 

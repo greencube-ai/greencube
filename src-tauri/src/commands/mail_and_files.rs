@@ -49,7 +49,7 @@ impl Turn<'_> {
         let (state, app, prompt) = (self.state, self.app, self.prompt);
         if let Some(to) = new_email_goes_to(state, prompt).or_else(|| self.address_for_the_email_before()) {
             self.doing("Writing your email");
-            return mail_new_attached(app, &to);
+            return mail_new_attached(state, app, &to);
         }
         if let Some((what, to)) = mail_agent::forward_asked(prompt) {
             self.doing("Reading your email");
@@ -256,7 +256,7 @@ impl Turn<'_> {
         let prompt = self.prompt;
         let written_for = |name: &str| block.contains(name);
         if written_for("Email to forward.txt")
-            || written_for("Email to write.txt")
+            || written_for(crate::new_email::ORDER)
             || written_for("Your files.txt")
             || (written_for("Email to answer.txt") && !asks_for_the_document(prompt))
             || !files_agent::asks_for_a_file(prompt)

@@ -1307,12 +1307,13 @@ impl Db {
         Ok(())
     }
 
-    /// The documents kept for a conversation, oldest first, as (name, text).
+    /// The documents kept for a conversation, oldest first, as (name, text). Never the app's own order to write an email:
+    /// kept beside their files, it came back as a document, and "can you send emails?" wrote the three old ones again.
     pub fn attachment_texts(&self, conversation_id: &str) -> anyhow::Result<Vec<(String, String)>> {
         let mut stmt = self.conn.prepare(
-            "SELECT name, text FROM attachment_texts WHERE conversation_id = ?1 ORDER BY id ASC",
+            "SELECT name, text FROM attachment_texts WHERE conversation_id = ?1 AND name <> ?2 ORDER BY id ASC",
         )?;
-        let rows = stmt.query_map(params![conversation_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let rows = stmt.query_map(params![conversation_id, crate::new_email::ORDER], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -3947,6 +3948,20 @@ mod tests {
             .conn
             .query_row("SELECT COUNT(*) FROM memories WHERE memory_scope != 'online'", [], |r| r.get(0))?;
         assert_eq!(apart, 0, "nothing is kept apart any more");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn the_apps_own_order_for_an_email_is_no_document_of_theirs() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("gc-order-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let db = Db::open(&dir.join("conversations.db"))?;
+        let chat = db.create_conversation("Mail")?;
+        db.keep_attachment_text(&chat, crate::new_email::ORDER, "To: ana@example.com")?;
+        db.keep_attachment_text(&chat, "lease.pdf", "The rent is 700.")?;
+        assert_eq!(db.attachment_texts(&chat)?, [("lease.pdf".to_string(), "The rent is 700.".to_string())]);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())

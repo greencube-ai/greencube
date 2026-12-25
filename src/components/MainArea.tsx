@@ -5651,13 +5651,14 @@ function MailSendCard({
 /// A WhatsApp message to check before it goes: who it is for, the text (editable), and Send. With a
 /// number, Send opens that chat and sends it; without one, it opens WhatsApp with the text to pick
 /// the chat there.
-/** The answer above a Send card, or a later answer repeating its text: one line pointing at the card.
+/** The answer above a Send card, or a later answer repeating its whole text: one line pointing at the card. An answer that
+ *  only starts like it is shown: "on the card above" stood over a card that still had the old date.
  *  The email showed twice, in the answer and on the card; a rewrite printed it again (Hector, 24 Nov).
  *  The line is in the language the person asked in. */
 function withoutCardText(content: string, cards: SavedCard[], index: number, asked: string): string {
   const flat = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
   const below = cards.find((c) => c.kind === "mail" && c.position === index + 1);
-  const above = below ? undefined : [...cards].reverse().find((c) => c.kind === "mail" && c.position <= index && c.body.trim().length >= 12 && flat(content).includes(flat(c.body).slice(0, 30)));
+  const above = below ? undefined : [...cards].reverse().find((c) => c.kind === "mail" && c.position <= index && c.body.trim().length >= 12 && flat(content).includes(flat(c.body)));
   if (!below && !above) return content;
   const said = `${asked} ${content}`;
   const catalan = /\b(els|amb|perquè|teu|teva|aquí tens|respon|digues|escriu|dissabte|diumenge|dimecres|dijous|divendres|fes-ho|més|l'|d'|m'|t'|a l')/i.test(said);

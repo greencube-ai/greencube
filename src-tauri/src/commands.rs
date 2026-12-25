@@ -455,7 +455,10 @@ const EXCHANGE_ROOM_TOKENS: usize = 350;
 
 /// Emails that went on a Send card, as one line each, all but the newest, which a change needs whole. After six emails
 /// word for word in one chat, Gemma E2B wrote an email to every message, "can you send emails?" too.
-fn emails_as_lines(history: Vec<db::StoredMessage>, cards: &[(i64, i64, String)]) -> Vec<db::StoredMessage> {
+///
+/// For the next email (`writing` is its ask) the older ones go, with what asked for them: the fourth in one chat, a
+/// thank-you, came out as the second person's unpaid invoice. One whose person the ask names stays ("same as Tom's").
+fn emails_as_lines(history: Vec<db::StoredMessage>, cards: &[(i64, i64, String)], writing: Option<&str>) -> Vec<db::StoredMessage> {
     let mails: Vec<serde_json::Value> =
         cards.iter().filter_map(|(_, _, card)| serde_json::from_str(card).ok()).filter(|card: &serde_json::Value| card["kind"] == "mail").collect();
     let on_a_card = |m: &db::StoredMessage| {
@@ -463,6 +466,13 @@ fn emails_as_lines(history: Vec<db::StoredMessage>, cards: &[(i64, i64, String)]
         (m.role == "assistant").then(|| mails.iter().find(holds)).flatten()
     };
     let newest = history.iter().rposition(|m| on_a_card(m).is_some());
+    let asks = writing.map(|ask| format!(" {} ", crate::routing::normalize(ask).replace(|c: char| !c.is_alphanumeric(), " ")));
+    let in_the_way = |i: usize| {
+        let Some(card) = history.get(i).and_then(on_a_card).filter(|_| Some(i) != newest) else { return false };
+        let person = card["to"].as_str().unwrap_or_default().split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_lowercase();
+        asks.as_ref().is_some_and(|ask| person.is_empty() || !ask.contains(&format!(" {person} ")))
+    };
+    let kept: Vec<bool> = (0..history.len()).map(|i| !(in_the_way(i) || history[i].role == "user" && in_the_way(i + 1))).collect();
     let shorten = |(i, m): (usize, db::StoredMessage)| match on_a_card(&m).filter(|_| Some(i) != newest) {
         Some(card) => db::StoredMessage {
             content: format!("[a mail was made here: \"{}\", to {}]", card["subject"].as_str().unwrap_or_default(), card["to"].as_str().unwrap_or_default()),
@@ -470,7 +480,7 @@ fn emails_as_lines(history: Vec<db::StoredMessage>, cards: &[(i64, i64, String)]
         },
         None => m,
     };
-    history.into_iter().enumerate().map(shorten).collect()
+    history.into_iter().enumerate().zip(kept).filter(|(_, kept)| *kept).map(|(message, _)| shorten(message)).collect()
 }
 
 /// Cards in the history as one line each, all but the newest: the engine only
@@ -5747,16 +5757,20 @@ fn tell_about_email(state: &State<AppState>, prompt: &str, mail_turn: bool) {
 /// screen for the Send card (as a reply's do), and the engine is asked for the email itself,
 /// its subject on the first line so the card can show it apart. Nothing is read from the inbox,
 /// and nothing is sent until Send is pressed.
-fn mail_new_attached(app: &AppHandle, to: &[String]) -> Option<String> {
+fn mail_new_attached(state: &State<AppState>, app: &AppHandle, to: &[String]) -> Option<String> {
     app.emit("mail-draft", serde_json::json!({ "to": to.join(", "), "subject": "", "inReplyTo": "" })).ok();
     log_activity("mail", "writing a new email for the Send card".to_string());
-    Some(new_email_file(to))
+    let own = state.db.lock().ok().and_then(|db| address_mail_is_sent_from(&db));
+    let to_themselves = matches!((to, own), ([only], Some(own)) if only.eq_ignore_ascii_case(&own));
+    Some(new_email_file(to, to_themselves))
 }
 
-/// What the engine is given to write a new email with.
-fn new_email_file(to: &[String]) -> String {
+/// What the engine is given to write a new email with. One to themselves is a note: it began "Dear [Recipient Name]".
+fn new_email_file(to: &[String], to_themselves: bool) -> String {
+    let note = if to_themselves { " (their own address: a note to themselves, with no greeting and no signature)" } else { "" };
     format!(
-        "<file name=\"Email to write.txt\">\nTo: {}\nWrite the email the person asked for, in the language they wrote in. First line: \"Subject:\" and a short subject. Then only the email itself, ready to send, with nothing said to the person before or after it. Sign it with the person's name if you know it; never write a placeholder such as [Your Name].\n</file>",
+        "<file name=\"{}\">\nTo: {}{note}\nWrite the email the person asked for, in the language they wrote in. First line: \"Subject:\" and a short subject. Then only the email itself, ready to send, with nothing said to the person before or after it. Sign it with the person's name if you know it; never write a placeholder such as [Your Name].\n</file>",
+        crate::new_email::ORDER,
         to.join(", ")
     )
 }
@@ -5765,7 +5779,7 @@ fn new_email_file(to: &[String]) -> String {
 /// measurement tools; None when it does not ask for one.
 pub fn new_email_prompt_for_bench(message: &str) -> Option<String> {
     match crate::new_email::asked(message)? {
-        crate::new_email::To::Addresses(to) => Some(format!("{}\n\n{message}", new_email_file(&to))),
+        crate::new_email::To::Addresses(to) => Some(format!("{}\n\n{message}", new_email_file(&to, false))),
         crate::new_email::To::Themselves => None,
     }
 }
@@ -52251,7 +52265,7 @@ pub fn send_message_streaming(
                     } else {
                         db.load_messages(&conv_id_thread).unwrap_or_default()
                     };
-                    let history = emails_as_lines(history, &db.list_chat_cards(&conv_id_thread).unwrap_or_default());
+                    let history = emails_as_lines(history, &db.list_chat_cards(&conv_id_thread).unwrap_or_default(), writes_email.then_some(typed_prompt.as_str()));
                     let memory_query = build_memory_lookup_query(&history, &history_prompt);
                     // Phase 1: read-only retrieval of saved memories (budgeted).
                     let memories = if MEMORY_RETRIEVAL_ENABLED {
@@ -72859,10 +72873,15 @@ mod history_reaches_the_engine {
         let first = "Subject: Keys\n\nHi Bo,\n\nThe keys are here.";
         let second = "Subject: Keys\n\nHi Cy,\n\nCome at six.";
         let h = vec![msg(1, "user", "tell bo"), msg(2, "assistant", first), msg(3, "user", "tell cy"), msg(4, "assistant", second), msg(5, "assistant", "Keys are made of brass.")];
-        let c = super::emails_as_lines(h.clone(), &[card("bo@example.com", "Hi Bo,\n\nThe keys are here."), card("cy@example.com", "Hi Cy,\n\nCome at six.")]);
+        let cards = [card("bo@example.com", "Hi Bo,\n\nThe keys are here."), card("cy@example.com", "Hi Cy,\n\nCome at six.")];
+        let c = super::emails_as_lines(h.clone(), &cards, None);
         assert_eq!(c[1].content, "[a mail was made here: \"Keys\", to bo@example.com]");
         assert_eq!((c[3].content.as_str(), c[4].content.as_str()), (second, "Keys are made of brass."));
-        assert_eq!(super::emails_as_lines(h, &[])[1].content, first, "no card: an answer like any other");
+        assert_eq!(super::emails_as_lines(h.clone(), &[], None)[1].content, first, "no card: an answer like any other");
+        // The next email: only the newest one is in sight, or one whose person the ask names.
+        let left = |ask: &str| super::emails_as_lines(h.clone(), &cards, Some(ask)).iter().map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!(left("one more to di@example.com, thank her for the book"), [3, 4, 5]);
+        assert_eq!(left("the same as Bo's, to di@example.com"), [1, 2, 3, 4, 5]);
     }
 
     #[test]
