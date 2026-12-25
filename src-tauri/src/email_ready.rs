@@ -2,6 +2,8 @@
 //! shape is put right here, in any language: the last person's email in front of this one, "Re:" on an email that
 //! answers nothing, an address for a name, a signature nobody gave, and a subject that still says what the change took out.
 
+use std::ops::Range;
+
 use crate::mail_agent::addresses_in;
 use crate::new_email::{opens_with_a_subject, subject_line};
 use crate::routing::normalize;
@@ -58,8 +60,8 @@ fn emails(text: &str) -> Vec<&str> {
 
 /// Whether an answer holds a second email under the first, as far as its shape shows. On one card, one press would send
 /// both texts to everybody on it, so in doubt it does: a card less costs one more message. `answer` has the subject line
-/// the email began with, `body` is what would go on the card.
-pub fn more_than_one(answer: &str, body: &str) -> bool {
+/// the email began with, `body` is what would go on the card, `to` who it would go to.
+pub fn more_than_one(answer: &str, body: &str, to: &str) -> bool {
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
     let few_words = |line: &str| (1..=5).contains(&line.split_whitespace().count()) && line.chars().count() <= 60;
     // "P.S.", "P. D.", "PS:"
@@ -85,6 +87,10 @@ pub fn more_than_one(answer: &str, body: &str) -> bool {
     // Its own "To" and "Subject" may still stand above it.
     let start = lines.iter().position(|line| !line.is_empty() && !names_who(line) && !is_a_label(line)).unwrap_or(lines.len());
     let greeting = lines[start..].iter().find(|line| !line.is_empty()).filter(|line| few_words(line)).and_then(|line| first_word(line));
+    // Asked for one to Ana and one to Leo, Gemma E2B wrote only Leo's, and the card had both addresses.
+    if lines.get(start).is_some_and(|line| few_words(line) && greets_one_of(line, to)) {
+        return true;
+    }
     // The greeting, however it ends, and then the goodbye or the next greeting.
     let mut commas = 0;
     for (at, line) in lines.iter().enumerate().skip(start).filter(|(_, line)| !line.is_empty()) {
@@ -104,8 +110,20 @@ pub fn more_than_one(answer: &str, body: &str) -> bool {
 
 /// `more_than_one`, for the screen.
 #[tauri::command]
-pub fn more_than_one_email(answer: String, body: String) -> bool {
-    more_than_one(&answer, &body)
+pub fn more_than_one_email(answer: String, body: String, to: String) -> bool {
+    more_than_one(&answer, &body, &to)
+}
+
+/// Whether a greeting names some of the people an email goes to and not the others, by the name an address begins with.
+fn greets_one_of(greeting: &str, to: &str) -> bool {
+    let greeting = format!(" {} ", normalize(greeting));
+    let names: Vec<String> = addresses_in(to)
+        .iter()
+        .filter_map(|address| normalize(address.split('@').next()?).split_whitespace().next().map(str::to_string))
+        .filter(|name| name.chars().count() >= 2)
+        .collect();
+    let greeted = names.iter().filter(|name| greeting.contains(&format!(" {name} "))).count();
+    greeted > 0 && greeted < names.len()
 }
 
 /// The answer without the emails of the chat it repeats before the new one: asked for the third email of a chat, Gemma
@@ -191,64 +209,84 @@ fn without_made_up_name(body: &str, asked: &Asked) -> String {
 /// "Room B" became "Room D" in the text and stayed in the subject: what the change put in the place of other words goes
 /// there too. None when nothing in the subject was changed, or the text was written anew.
 fn subject_after_change(subject: &str, old_body: &str, new_body: &str) -> Option<String> {
-    let changes = replaced(&words(old_body), &words(new_body))?;
+    let (old_words, new_words) = (words(old_body), words(new_body));
+    let changes = replaced(&old_words, &new_words)?;
     let mut now = subject.to_string();
     for (old, new) in changes {
+        let (old, new) = (&old_words[old], &new_words[new]);
         // Still said somewhere in the text: the subject may mean that one.
-        if old.iter().chain(&new).any(String::is_empty) || position(&words(new_body), &old).is_some() {
+        if places(&new_words, old).next().is_some() {
             continue;
         }
-        let there: Vec<&str> = now.split_whitespace().collect();
-        let there_words = words(&now);
-        let Some(at) = position(&there_words, &old) else { continue };
-        if !same_number(&there_words, at, &old, &words(old_body)) {
-            continue;
-        }
-        // The marks around them stay: "(Room B)", "at 3,".
+        let there = words(&now);
+        let Some(at) = places(&there, old).find(|&at| same_number(&there, at, old, &old_words)) else { continue };
         let (first, last) = (there[at], there[at + old.len() - 1]);
-        let opens = &first[..first.len() - first.trim_start_matches(|c: char| !c.is_alphanumeric()).len()];
-        let closes = &last[last.trim_end_matches(|c: char| !c.is_alphanumeric()).len()..];
-        let mut put = new.join(" ");
-        if at == 0 && there_words[0].starts_with(char::is_uppercase) {
+        let mut put = new_body[new[0].at..new[new.len() - 1].end()].to_string();
+        if first.at == 0 && first.text.starts_with(char::is_uppercase) {
             put = put.chars().take(1).flat_map(char::to_uppercase).chain(put.chars().skip(1)).collect();
         }
-        let put = format!("{opens}{put}{closes}");
-        now = [&there[..at], &[put.as_str()], &there[at + old.len()..]].concat().join(" ");
+        now = format!("{}{put}{}", &now[..first.at], &now[last.end()..]);
     }
     (now != subject).then_some(now)
 }
 
-/// Words as written, without the marks around them.
-fn words(text: &str) -> Vec<String> {
-    text.split_whitespace().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_string()).collect()
+/// A word of a text and where it stands.
+#[derive(Clone, Copy)]
+struct Word<'a> {
+    at: usize,
+    text: &'a str,
 }
 
-fn same(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+impl Word<'_> {
+    fn end(&self) -> usize {
+        self.at + self.text.len()
+    }
 }
 
-fn position(text: &[String], phrase: &[String]) -> Option<usize> {
-    text.windows(phrase.len().max(1)).position(|window| window.iter().zip(phrase).all(|(a, b)| same(a, b)))
+/// The words without the marks around them, a number apart from its letters: "8am" and "8 am" say the same.
+fn words(text: &str) -> Vec<Word<'_>> {
+    let kind = |c: char| if c.is_numeric() { 2 } else { u8::from(c.is_alphanumeric()) };
+    let mut words = Vec::new();
+    let mut open: Option<(usize, u8)> = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        if let Some((start, _)) = open.filter(|&(_, of)| of != kind(c)) {
+            words.push(Word { at: start, text: &text[start..at] });
+            open = None;
+        }
+        if open.is_none() && kind(c) > 0 {
+            open = Some((at, kind(c)));
+        }
+    }
+    words
+}
+
+fn same(a: &Word, b: &Word) -> bool {
+    a.text.to_lowercase() == b.text.to_lowercase()
+}
+
+/// Where a phrase stands in a text.
+fn places<'t>(text: &'t [Word], phrase: &'t [Word]) -> impl Iterator<Item = usize> + 't {
+    text.windows(phrase.len().max(1)).enumerate().filter(move |(_, window)| window.iter().zip(phrase).all(|(a, b)| same(a, b))).map(|(at, _)| at)
 }
 
 /// A number alone may count something else in the subject ("7 euros", with 7 the hour in the text): it is the same one
 /// when a word beside it is the same. Anything but a number is the same.
-fn same_number(subject: &[String], at: usize, old: &[String], body: &[String]) -> bool {
-    let [number] = old else { return true };
-    if !number.chars().all(char::is_numeric) {
+fn same_number(subject: &[Word], at: usize, old: &[Word], body: &[Word]) -> bool {
+    if old.len() > 1 || !old[0].text.chars().all(char::is_numeric) {
         return true;
     }
-    let beside = |text: &[String], at: usize| (at.checked_sub(1).map(|i| text[i].to_lowercase()), text.get(at + 1).map(|w| w.to_lowercase()));
+    let beside = |text: &[Word], at: usize| (at.checked_sub(1).map(|i| text[i].text.to_lowercase()), text.get(at + 1).map(|word| word.text.to_lowercase()));
     let (before, after) = beside(subject, at);
-    (0..body.len()).filter(|&i| same(&body[i], number)).any(|i| {
+    let found = places(body, old).any(|i| {
         let (b, a) = beside(body, i);
         (before.is_some() && before == b) || (after.is_some() && after == a)
-    })
+    });
+    found
 }
 
-/// The words that took the place of others between two versions of a text, at most four each; None for a text with more
-/// than six such places or half of its words new: written anew, it says nothing about one word.
-fn replaced(old: &[String], new: &[String]) -> Option<Vec<(Vec<String>, Vec<String>)>> {
+/// Which words took the place of which between two versions of a text, at most five each; None for a text with more than
+/// six such places or half of its words new: written anew, it says nothing about one word.
+fn replaced(old: &[Word], new: &[Word]) -> Option<Vec<(Range<usize>, Range<usize>)>> {
     const LONGEST: usize = 600;
     if old.is_empty() || new.is_empty() || old.len() > LONGEST || new.len() > LONGEST {
         return None;
@@ -265,26 +303,25 @@ fn replaced(old: &[String], new: &[String]) -> Option<Vec<(Vec<String>, Vec<Stri
     }
     let mut changes = Vec::new();
     let (mut i, mut j) = (0, 0);
-    let (mut gone, mut came): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-    while i < old.len() || j < new.len() {
-        if i < old.len() && j < new.len() && same(&old[i], &new[j]) {
-            if !gone.is_empty() && !came.is_empty() && gone.len() <= 4 && came.len() <= 4 {
-                changes.push((std::mem::take(&mut gone), std::mem::take(&mut came)));
+    // Where the words both have ended last.
+    let (mut gone, mut came) = (0, 0);
+    loop {
+        let both = i < old.len() && j < new.len() && same(&old[i], &new[j]);
+        let end = i == old.len() && j == new.len();
+        if both || end {
+            if (1..=5).contains(&(i - gone)) && (1..=5).contains(&(j - came)) {
+                changes.push((gone..i, came..j));
             }
-            gone.clear();
-            came.clear();
-            i += 1;
-            j += 1;
+            if end {
+                break;
+            }
+            (i, j) = (i + 1, j + 1);
+            (gone, came) = (i, j);
         } else if j == new.len() || (i < old.len() && kept[i + 1][j] >= kept[i][j + 1]) {
-            gone.push(old[i].clone());
             i += 1;
         } else {
-            came.push(new[j].clone());
             j += 1;
         }
-    }
-    if !gone.is_empty() && !came.is_empty() && gone.len() <= 4 && came.len() <= 4 {
-        changes.push((gone, came));
     }
     (changes.len() <= 6).then_some(changes)
 }
@@ -323,7 +360,7 @@ mod tests {
     #[test]
     fn a_card_holds_one_email() {
         let first = "Hi Bo,\n\nThe tent is dry again.\n\nCheers,\nKim";
-        let two = |next: &str| more_than_one("Topic: Tent\n\n…", &format!("{first}\n\n{next}"));
+        let two = |next: &str| more_than_one("Topic: Tent\n\n…", &format!("{first}\n\n{next}"), "");
         for next in [
             "Topic: Boat\nThe boat is not.",
             "~~~\nTopic: Boat\n\nThe boat is not.",
@@ -335,9 +372,9 @@ mod tests {
         ] {
             assert!(two(next), "{next}");
         }
-        assert!(more_than_one("Topic: Tent", "Hi Bo!\n\nThe tent is dry.\n\nHi Mia!\n\nThe boat is not dry."), "no goodbye");
-        assert!(more_than_one("Topic: Tent", "Dear Bo:\n\nThe tent is dry.\n\nCheers,\nKim\n\nGood morning, Mia:\n\nThe boat is not dry."), "greeted with a colon");
-        assert!(more_than_one("件名：鍵", "こんにちは、\n\n鍵です。\n\n件名：船\n\n船は濡れています。"));
+        assert!(more_than_one("Topic: Tent", "Hi Bo!\n\nThe tent is dry.\n\nHi Mia!\n\nThe boat is not dry.", ""), "no goodbye");
+        assert!(more_than_one("Topic: Tent", "Dear Bo:\n\nThe tent is dry.\n\nCheers,\nKim\n\nGood morning, Mia:\n\nThe boat is not dry.", ""), "greeted with a colon");
+        assert!(more_than_one("件名：鍵", "こんにちは、\n\n鍵です。\n\n件名：船\n\n船は濡れています。", ""));
         for next in ["", "+34 600 000 000", "Email: kim@example.com\nPhone: 600 000 000", "P.S. The pegs are in the car.", "PS: The pegs are in the car.", "P. S. The pegs are in the car.", "Head of tents at the camp"] {
             assert!(!two(next), "{next}");
         }
@@ -347,7 +384,12 @@ mod tests {
             "To: bo@example.com\nTopic: Tent\n\nThe tent is dry again.",
             "Hi Bo,\n\nThanks!\n\nSee you at the lake.",
         ] {
-            assert!(!more_than_one("Topic: Tent\n\n…", one), "{one}");
+            assert!(!more_than_one("Topic: Tent\n\n…", one, "bo@example.com"), "{one}");
+        }
+        let to_both = |greeting: &str| more_than_one("Topic: Tent", &format!("{greeting}\n\nThe tent is dry."), "bo.lee@example.com, mia@example.com");
+        assert!(to_both("Hi Mia,"), "one of two people");
+        for both in ["Hi Bo and Mia,", "Hi both,", "The tent, at last:"] {
+            assert!(!to_both(both), "{both}");
         }
     }
 
@@ -405,6 +447,8 @@ mod tests {
         assert_eq!(changed("Monday lunch", "It is on monday at noon.", "It is on friday at noon."), "Subject: Friday lunch");
         assert_eq!(changed("Bill of 9 pounds", "The bill comes at 9 by post.", "The bill comes at 10 by post."), "Subject: Bill of 9 pounds");
         assert_eq!(changed("Bill 9", "Come at 9 with the bill.", "Come at 10 with the bill."), "Subject: Bill 9");
+        assert_eq!(changed("Van at 7pm", "The van comes at 7 pm. Bye.", "The van comes at 9 pm. Bye."), "Subject: Van at 9pm");
+        assert_eq!(changed("Van (7:15), 7 seats", "The van comes at 7:15 today.", "The van comes at 7:40 today."), "Subject: Van (7:40), 7 seats");
         // Not in the subject, still in the text, or a text written anew: the subject stays.
         assert_eq!(changed("Lunch", "Lunch is at 1 today.", "Lunch is at 2 today."), "Subject: Lunch");
         assert_eq!(changed("Bus 4", "Take bus 4 at 9 to stop 4.", "Take bus 5 at 9 to stop 4."), "Subject: Bus 4");
