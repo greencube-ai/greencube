@@ -1571,13 +1571,34 @@ fn prepare_helper_first(backend: &LlamaBackend, model: &LlamaModel) -> bool {
     true
 }
 
-/// The helper's context: the engine's own settings, in small batches.
-fn helper_params(params: LlamaContextParams, window: u32, on_card: bool) -> LlamaContextParams {
-    let params = params
+/// The helper's context: the engine's own settings, in small batches, configured for the
+/// exact speculative kind (Gemma MTP vs DFlash/DFlash2/DSpark/LiliCorr vs EAGLE-3).
+fn helper_params_for_kind(
+    params: LlamaContextParams,
+    window: u32,
+    on_card: bool,
+    kind: llama_cpp_2::speculative::SpeculativeKind,
+    n_max: i32,
+) -> LlamaContextParams {
+    let ctx_type = if kind.needs_mtp_context() {
+        llama_cpp_2::context::params::LlamaContextType::Mtp
+    } else {
+        llama_cpp_2::context::params::LlamaContextType::Default
+    };
+    let mut params = params
         .with_n_ctx(NonZeroU32::new(window))
-        .with_context_type(llama_cpp_2::context::params::LlamaContextType::Mtp)
+        .with_context_type(ctx_type)
+        .with_n_rs_seq(0)
         .with_n_batch(64)
         .with_n_ubatch(64);
+    if kind.is_block_drafter() {
+        // DFlash/DFlash2/DSpark/LiliCorr decode anchor + n_max masks in one pass
+        // and attach a backend sampler that needs n_max + 1 outputs per sequence.
+        let per_seq = (n_max + 1).max(1) as u32;
+        params = params
+            .with_n_outputs_max(per_seq)
+            .with_n_outputs_max_per_seq(per_seq);
+    }
     if on_card { params } else { params.with_op_offload(false) }
 }
 
@@ -1594,11 +1615,13 @@ fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
     let Some(helper) = slot.as_ref().filter(|h| h.on_gpu && h.target_model_sig == (model.size(), model.n_vocab())) else {
         return Ok(());
     };
+    let n_max = if helper.kind.is_block_drafter() { DEEPEST_DRAFT } else { 1 };
     let params = || context_params_at(WINDOW, should_use_quantized_kv(model)).with_n_batch(64).with_n_ubatch(64);
     let ctx = model.new_context(backend, params())?;
-    let draft_ctx = helper.draft_model.new_context_with_ctx_other(backend, helper_params(params(), WINDOW, true), &ctx)?;
-    let settings = llama_cpp_2::speculative::MtpSpeculativeParams { n_max: 1, n_min: 0, p_min: 0.0 };
-    let mut mtp = llama_cpp_2::speculative::MtpSpeculative::new(ctx, draft_ctx, settings)?;
+    let draft_params = helper_params_for_kind(params(), WINDOW, true, helper.kind, n_max);
+    let draft_ctx = helper.draft_model.new_context_with_ctx_other(backend, draft_params, &ctx)?;
+    let settings = llama_cpp_2::speculative::MtpSpeculativeParams { n_max, n_min: 0, p_min: 0.0 };
+    let mut mtp = llama_cpp_2::speculative::MtpSpeculative::new_with_kind(ctx, draft_ctx, helper.kind, settings)?;
 
     let word = *model.str_to_token("ok", AddBos::Always)?.first().context("no words")?;
     let mut read = vec![word; 24];
@@ -1611,7 +1634,7 @@ fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
     mtp.process(&batch)?;
     for _ in 0..2 {
         let at = read.len() as i32;
-        let Some(guess) = mtp.draft(at, word, &read, 1)?.first().copied() else { break };
+        let Some(guess) = mtp.draft(at, word, &read, n_max)?.first().copied() else { break };
         batch.clear();
         batch.add(word, at, &[0], true)?;
         batch.add(guess, at + 1, &[0], true)?;
@@ -4441,22 +4464,13 @@ where
                         .filter(|n| (1..=DEEPEST_DRAFT).contains(n))
                         .unwrap_or(DEEPEST_DRAFT);
                     let (draft_params, _) = build_ctx_params_inner(target_ctx_len, actual_qkv, false);
-                    let draft_ctx_type = if draft_kind.needs_mtp_context() {
-                        llama_cpp_2::context::params::LlamaContextType::Mtp
-                    } else {
-                        llama_cpp_2::context::params::LlamaContextType::Default
-                    };
-                    let mut draft_params = helper_params(draft_params, target_ctx_len, draft_on_gpu)
-                        .with_context_type(draft_ctx_type)
-                        .with_n_rs_seq(0);
-                    if draft_kind.is_block_drafter() {
-                        // DFlash/DFlash2/DSpark/LiliCorr decode anchor + n_max masks in one pass
-                        // and attach a backend sampler that needs n_max + 1 outputs per sequence.
-                        let per_seq = (n_max + 1).max(1) as u32;
-                        draft_params = draft_params
-                            .with_n_outputs_max(per_seq)
-                            .with_n_outputs_max_per_seq(per_seq);
-                    }
+                    let draft_params = helper_params_for_kind(
+                        draft_params,
+                        target_ctx_len,
+                        draft_on_gpu,
+                        draft_kind,
+                        n_max,
+                    );
                     // Pass `ctx_other = &ctx` for every speculative kind (matching llama.cpp's
                     // `common_speculative_init_result`): DFlash, DFlash2, EAGLE-3, and Gemma 4 MTP
                     // all read target layer state or shared tensors from `ctx_other`.
