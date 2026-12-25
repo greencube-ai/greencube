@@ -8,7 +8,12 @@ use serde_json::Value;
 pub fn holds(card: &Value) -> bool {
     let width = card["columns"].as_array().map_or(0, Vec::len);
     let whole = |row: &Value| row.as_array().is_some_and(|cells| cells.len() == width && cells.iter().all(|cell| !cell.is_array() && !cell.is_object()));
-    width > 0 && card["rows"].as_array().is_some_and(|rows| !rows.is_empty() && rows.iter().all(whole))
+    width > 0 && card["rows"].as_array().is_some_and(|rows| !rows.is_empty() && rows.iter().all(whole) && !rows.iter().all(only_commas))
+}
+
+/// A row an engine that lost its way wrote: commas and no word. A row of empty cells, to be filled in, is none.
+pub fn only_commas(row: &Value) -> bool {
+    row.as_array().is_some_and(|cells| cells.iter().all(is_blank) && cells.iter().any(|cell| cell.as_str().is_some_and(|text| text.contains(','))))
 }
 
 /// A table card put right, when code can: rows run together, rows closed with empty cells, rows of commas
@@ -49,9 +54,8 @@ fn rows_put_right(card: &Value, body: &str) -> Option<Value> {
     if rows.iter().any(Value::is_object) {
         return named_cells(body).map(Value::from);
     }
-    let commas = |row: &Value| row.as_array().is_some_and(|cells| cells.iter().all(is_blank) && cells.iter().any(|cell| cell != ""));
     let misshapen = |rows: &[&Value]| rows.iter().any(|row| row.as_array().is_none_or(|cells| cells.len() != width));
-    let kept: Vec<&Value> = rows.iter().filter(|row| !commas(row)).collect();
+    let kept: Vec<&Value> = rows.iter().filter(|row| !only_commas(row)).collect();
     if kept.is_empty() || !misshapen(&kept) {
         return (!kept.is_empty() && kept.len() < rows.len()).then(|| kept.into_iter().cloned().collect());
     }

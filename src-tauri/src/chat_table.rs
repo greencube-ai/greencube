@@ -1,7 +1,7 @@
 //! Tables stand in the chat itself, as Markdown. One written as a card is turned into one, and in either every row gets
 //! as many cells as there are headings: the screen leaves out what stands past them.
 
-use crate::table_card::{holds, put_right};
+use crate::table_card::{holds, only_commas, put_right};
 use serde_json::{json, Value};
 use std::ops::Range;
 
@@ -222,6 +222,9 @@ fn read(lines: &[&str]) -> (Value, bool) {
             }
         }
     }
+    let written = rows.len();
+    rows.retain(|row| !only_commas(&json!(row)));
+    as_it_should_be &= rows.len() == written;
     let card = json!({ "type": "table", "title": "", "columns": columns, "rows": rows });
     (put_right(&card, "").filter(|_| named).unwrap_or(card), as_it_should_be)
 }
@@ -328,7 +331,10 @@ Anything else?"#;
         // Names with no heading of their own.
         let named = in_the_chat("| Bus | Tram |\n|---|---|\n| Price | 2 | 3 |\n| Speed | slow | quick |", false).unwrap();
         assert!(named.starts_with("|  | Bus | Tram |\n| --- | --- | --- |\n| Price | 2 | 3 |"), "{named}");
-        // One such row among good ones is put right here.
+        // A row of commas is no row; one of empty cells is there to be filled in.
+        assert_eq!(rows("| 1 | 2 |\n| , | , |\n| | |"), json!([["1", "2"], ["", ""]]));
+        assert!(!holds(&json!({"type": "table", "columns": ["A", "B"], "rows": [[",", ","]]})) && !holds(&tables("| A | B |\n|---|---|\n| , | , |")[0]));
+        // A row with a cell too many among good ones is put right here.
         assert_eq!(rows("| 1 | 2 | 3 |\n| 4 | 5 |\n| 6 | 7 |"), json!([["1", "2 | 3"], ["4", "5"], ["6", "7"]]));
         // One cell too many in half of the rows: first left for the engine, at last given a heading.
         let odd = "| A | B |\n|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 |";
