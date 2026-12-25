@@ -70,6 +70,18 @@ pub fn replaced(text: &str, new: &str) -> String {
     }
 }
 
+/// The text with the first code box that holds a table opened, or None when no box holds one.
+pub fn out_of_its_box(text: &str) -> Option<String> {
+    let mut boxes = text.match_indices("```").map(|(at, _)| at);
+    while let (Some(open), Some(close)) = (boxes.next(), boxes.next()) {
+        let body = open + text[open..close].find('\n')? + 1;
+        if !in_text(text, body..close).is_empty() {
+            return Some(format!("{}{}{}", &text[..open], text[body..close].trim_end(), &text[close + 3..]));
+        }
+    }
+    None
+}
+
 /// How much of a text is its tables, 0 to 1.
 pub fn share_of(text: &str) -> f32 {
     found(text).iter().map(|table| table.at.len()).sum::<usize>() as f32 / text.trim().len().max(1) as f32
@@ -85,7 +97,9 @@ fn untagged(text: &str) -> Option<String> {
     if text[body..close].trim_start().starts_with('{') || in_text(text, body..close).is_empty() {
         return rest.map(|rest| format!("{}{rest}", &text[..after]));
     }
-    Some(format!("{}{}{}", &text[..open], &text[body..close], rest.as_deref().unwrap_or(&text[after..])))
+    // On lines of its own, or it is no table.
+    let parts = [&text[..open], &text[body..close], rest.as_deref().unwrap_or(&text[after..])];
+    Some(parts.map(str::trim).into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n"))
 }
 
 struct Table {
@@ -249,7 +263,7 @@ Anything else?"#;
             "Here it is.\n\n**Shelves**\n\n| Shelf | Holds |\n| --- | --- |\n| Top | a\\|b |\n| Low | 7 |\n\nAnything else?"
         );
         // Markdown in the card's tag.
-        assert_eq!(in_the_chat("<greencube_artifact>| A | B |\n|---|---|\n| 1 | 2 |</greencube_artifact> Done.", false).unwrap(), "| A | B |\n|---|---|\n| 1 | 2 | Done.");
+        assert_eq!(in_the_chat("<greencube_artifact>| A | B |\n|---|---|\n| 1 | 2 |</greencube_artifact> Done.", false).unwrap(), "| A | B |\n|---|---|\n| 1 | 2 |\n\nDone.");
         let quiz = r#"<greencube_artifact>{"type":"quiz","title":"T","questions":[]}</greencube_artifact>"#;
         assert_eq!(in_the_chat(quiz, true), None);
     }
@@ -261,6 +275,8 @@ Anything else?"#;
         assert_eq!(tables(good)[0]["rows"], json!([["1", "2"], ["x | y", ""]]));
         let code = "```md\n| A | B |\n|---|---|\n| 1 | 2 | 3 |\n```";
         assert!(tables(code).is_empty() && in_the_chat(code, true).is_none());
+        assert_eq!(out_of_its_box(&format!("Here:\n\n{code}\n\nDone.")).unwrap(), "Here:\n\n| A | B |\n|---|---|\n| 1 | 2 | 3 |\n\nDone.");
+        assert_eq!(out_of_its_box("```sh\nls | wc\n```"), None);
         assert!(tables("a | b\nno table").is_empty());
     }
 
