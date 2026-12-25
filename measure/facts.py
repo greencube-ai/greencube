@@ -5,7 +5,7 @@ src=open('measure/notes.py',encoding='utf-8').read(); exec(src[:src.index('YES='
 A='ana@example.com'
 SUBJ='First line: "Subject:" and a short subject. Then only the email itself, ready to send, with nothing said to the person before or after it. Sign it with the person\'s name if you know it; never write a placeholder such as [Your Name].'
 f=lambda body:f'<file name="Email to write.txt">\nTo: {A}\n{body}\n</file>'
-ADD={'now':'','only':' Say only what they told you: no date, reason or name of your own.','leave':' Leave out what they did not tell you; never make up a fact.'}
+ADD={'greet':' A greeting, what they told you and a goodbye: no date, reason or detail of your own.','keep':' Keep to what they told you, with a greeting and a goodbye; add no date, reason or blank to fill in.'}
 W='- They want an email and gave no address. Write the whole email now, its "Subject:" line first.%s After it, on a last line, ask which address it goes to.'
 O='Write the email the person asked for, in the language they wrote in. '+SUBJ+'%s'
 WRITE=['email the garage that i need to change the day i bring the car','write to my neighbour about the ladder she lent me, i will return it soon','manda un correo al casero, que la calefacción hace ruido','escriu un correu a l\'entrenador, que avui no puc anar a entrenar','send an email to the hotel asking to arrive earlier','email my boss that i am sick','write an email to the library, i lost a book','escribe un correo a mi tía para invitarla a comer']
