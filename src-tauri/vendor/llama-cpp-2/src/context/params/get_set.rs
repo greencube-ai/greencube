@@ -145,6 +145,35 @@ impl LlamaContextParams {
         self.context_params.n_rs_seq
     }
 
+    /// Set the maximum number of output positions in a ubatch (`0` defaults to `n_batch`).
+    #[must_use]
+    pub fn with_n_outputs_max(mut self, n_outputs_max: u32) -> Self {
+        self.context_params.n_outputs_max = n_outputs_max;
+        self
+    }
+
+    /// Get the maximum number of output positions in a ubatch.
+    #[must_use]
+    pub fn n_outputs_max(&self) -> u32 {
+        self.context_params.n_outputs_max
+    }
+
+    /// Set the maximum number of output positions per sequence (`0` defaults to `n_outputs_max`).
+    ///
+    /// Parallel block drafters (`DFlash`, `DFlash2`, `DSpark`, `LiliCorr`) sample all block
+    /// positions on the backend in one pass and require at least `n_max + 1` outputs per sequence.
+    #[must_use]
+    pub fn with_n_outputs_max_per_seq(mut self, n_outputs_max_per_seq: u32) -> Self {
+        self.context_params.n_outputs_max_per_seq = n_outputs_max_per_seq;
+        self
+    }
+
+    /// Get the maximum number of output positions per sequence.
+    #[must_use]
+    pub fn n_outputs_max_per_seq(&self) -> u32 {
+        self.context_params.n_outputs_max_per_seq
+    }
+
     /// Set the llama.cpp context type.
     #[must_use]
     pub fn with_context_type(mut self, context_type: LlamaContextType) -> Self {

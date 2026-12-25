@@ -62,10 +62,20 @@ impl SpeculativeKind {
         }
     }
 
-    /// True when the draft context must be created with `LlamaContextType::Mtp` and `ctx_other`.
+    /// True when the draft context must be created with `LlamaContextType::Mtp`.
     #[must_use]
     pub const fn needs_mtp_context(self) -> bool {
         matches!(self, Self::Mtp)
+    }
+
+    /// True for parallel block-diffusion drafters (`DFlash` family) that decode a full block
+    /// of tokens in a single forward pass and sample every block position on the backend.
+    #[must_use]
+    pub const fn is_block_drafter(self) -> bool {
+        matches!(
+            self,
+            Self::DFlash | Self::DFlash2 | Self::DSpark | Self::LiliCorr
+        )
     }
 
     /// Short human-readable label for logs.
@@ -132,6 +142,7 @@ pub struct MtpSpeculative<'model> {
     // hold `ctx_other = target_context` and must be freed while `target_context` is still alive.
     draft_context: LlamaContext<'model>,
     target_context: LlamaContext<'model>,
+    kind: SpeculativeKind,
     n_max: usize,
 }
 
@@ -190,8 +201,15 @@ impl<'model> MtpSpeculative<'model> {
             raw,
             target_context,
             draft_context,
+            kind,
             n_max,
         })
+    }
+
+    /// The speculative decoding method active on this wrapper.
+    #[must_use]
+    pub const fn kind(&self) -> SpeculativeKind {
+        self.kind
     }
 
     /// Access the target context.
