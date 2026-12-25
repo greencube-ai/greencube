@@ -173,6 +173,7 @@ pub mod processes;
 pub mod punnett;
 pub mod econ;
 pub mod table_totals;
+mod typed_figures;
 pub mod tool_pages;
 pub mod atom;
 pub mod visual_intent;

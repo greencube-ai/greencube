@@ -2379,7 +2379,16 @@ pub(crate) fn forced_card_for(
     if broken_table {
         log::info!("[card] the table's rows do not fit its columns: written again");
     }
-    let short_table = short_table || broken_table;
+    // A table without the figures the message gives for its rows.
+    let figures_missing = |tables: &[serde_json::Value]| match tables {
+        [table] => crate::typed_figures::missing(user_message, table).filter(|missing| crate::typed_figures::too_many(*missing, table)),
+        _ => None,
+    };
+    let lost_figures = figures_missing(&tables).filter(|_| !broken_table && !changes_a_table);
+    if let Some(missing) = lost_figures {
+        log::info!("[table] {missing} of the figures typed for it are not in it: written again");
+    }
+    let short_table = short_table || broken_table || lost_figures.is_some();
     // Slides too, where this computer is given decks at all: E2B answered all five deck requests with an outline in
     // text.
     let kind = direct_artifact_request(user_message)
@@ -2443,7 +2452,7 @@ pub(crate) fn forced_card_for(
         });
         // A one-slide "deck" is a title card, not a presentation.
         let deck_holds = kind != "slides" || card["slides"].as_array().is_some_and(|slides| slides.len() >= 4);
-        if questions_hold && deck_holds && !broken_table && (asked.is_none() || items == asked) {
+        if questions_hold && deck_holds && !broken_table && lost_figures.is_none() && (asked.is_none() || items == asked) {
             // Cut off part-way: what was whole is shown, closed.
             return closed.as_ref().map(|closed| {
                 log::info!("[card] kept the {} whole items of a card cut off part-way", items.unwrap_or(0));
@@ -2459,6 +2468,17 @@ pub(crate) fn forced_card_for(
             return Some(card);
         }
         let new = tables_written(&card);
+        // Written again for its figures: better when it holds more of them and no row is gone. What stood under the first
+        // one was about a table without them ("prices vary").
+        if let Some(before) = lost_figures {
+            let after = new.first().and_then(|table| crate::typed_figures::missing(user_message, table));
+            if after.is_none_or(|after| after >= before) || table_rows_written(&card) < table_rows_written(reply) {
+                log::info!("[table] the one written again has no more of the figures: the first one stays");
+                return None;
+            }
+            log::info!("[table] written again with the figures typed for it");
+            return Some(crate::chat_table::with_a_new_table(reply, &with_tables_in_the_chat(&card, true).unwrap_or(card)));
+        }
         let kept = |old: &serde_json::Value| new.first().is_some_and(|new| crate::table_card::goes_on_from(old, new));
         let good_one_lost = matches!(tables.as_slice(), [old] if crate::table_card::holds(old) && !kept(old));
         if !tables.is_empty() && (good_one_lost || table_rows_written(&card) <= table_rows_written(reply)) {

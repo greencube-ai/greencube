@@ -69,6 +69,14 @@ pub fn replaced(text: &str, new: &str) -> String {
     }
 }
 
+/// What stands before the text's only table, and a new one in its place: what was said under the old one goes with it.
+pub fn with_a_new_table(text: &str, new: &str) -> String {
+    match found(text).as_slice() {
+        [only] => put(&text[..only.at.end], &only.at, Some(new)),
+        _ => new.to_string(),
+    }
+}
+
 /// The text with the first code box that holds a table opened, or None when no box holds one.
 pub fn out_of_its_box(text: &str) -> Option<String> {
     let mut boxes = text.match_indices("```").map(|(at, _)| at);
@@ -382,5 +390,6 @@ Enjoy."#;
         let list = "1. Food\n   | A | B |\n   |---|---|\n   | 1 | 2 |\n2. Drink";
         assert_eq!(replaced(list, "**T**\n\n| N |"), "1. Food\n\n   **T**\n\n   | N |\n\n2. Drink");
         assert_eq!(replaced("1. one\n2. two", "NEW"), "NEW");
+        assert_eq!(with_a_new_table(one, "NEW"), "Before.\n\nNEW");
     }
 }
