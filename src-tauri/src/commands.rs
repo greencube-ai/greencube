@@ -36817,11 +36817,17 @@ fn code_offer_context(prompt: &str, flavor: PromptFlavor, in_code_project: bool)
 /// fix something. Works with Online off — the router is local maths.
 fn code_offer_applies(prompt: &str, flavor: PromptFlavor, in_code_project: bool) -> bool {
     code_offer_context(prompt, flavor, in_code_project)
+        && !only_addresses(prompt)
         && !asks_why_code_does_this(prompt)
         && matches!(
             crate::routing::classify(prompt),
             Some((crate::routing::Route::Code, _))
         )
+}
+
+/// Nothing but email addresses: who an email goes to, not a project. The router reads "ana@example.com" as code.
+fn only_addresses(prompt: &str) -> bool {
+    !prompt.trim().is_empty() && prompt.split_whitespace().all(|word| !crate::mail_agent::addresses_in(word).is_empty())
 }
 
 /// "Why does my code print None??" with four lines of it is a question about
@@ -69832,6 +69838,8 @@ summarise this");
         // A question about a snippet is answered here (graders, 2026-11-05).
         assert!(!offer("python question why does my code print None??\n\ndef add(a, b):\n    print(a + b)\n\nx = add(2, 3)\nprint(x)", General, false));
         assert!(super::asks_why_code_does_this("por que no funciona mi bucle for en python"));
+        assert!(super::only_addresses("Pete.Cousin@example.org") && super::only_addresses("ana@example.com, leo@example.net"));
+        assert!(!super::only_addresses("a contact page for ana@example.com") && !super::only_addresses(""));
         assert!(!super::asks_why_code_does_this("hazme un juego en python y explica como funciona"));
     }
 

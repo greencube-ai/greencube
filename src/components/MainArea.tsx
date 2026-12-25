@@ -5689,11 +5689,12 @@ function withoutCardText(content: string, cards: SavedCard[], index: number, ask
         ? "El correo está en la tarjeta de abajo: revísalo y pulsa **Enviar**."
         : "The email is on the card below: check it and press **Send**.";
   }
+  // The whole card said again: a change the engine did not make. "Check it and press Send" stood over the old text.
   return catalan
-    ? "El correu és a la targeta de dalt: revisa'l i prem **Envia**."
+    ? "El correu de la targeta de dalt continua igual. Per canviar-lo, digues-m'ho amb altres paraules o escriu a la targeta."
     : spanish
-      ? "El correo está en la tarjeta de arriba: revísalo y pulsa **Enviar**."
-      : "The email is on the card above: check it and press **Send**.";
+      ? "El correo de la tarjeta de arriba sigue igual. Para cambiarlo, dímelo con otras palabras o escribe en la tarjeta."
+      : "The email on the card above is still the same. To change it, tell me in other words or write on the card.";
 }
 
 /** A Send card kept in its chat (see `save_chat_card`): an email or a WhatsApp, as it was last. */
