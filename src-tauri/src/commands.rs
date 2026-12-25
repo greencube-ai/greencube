@@ -2237,15 +2237,45 @@ fn asked_row_count(message: &str) -> Option<usize> {
     if words.iter().filter(|word| word.chars().any(|c| c.is_ascii_digit())).count() >= 3 {
         return None;
     }
-    // "3 columns" says nothing of the rows.
-    let of_columns = |at: usize| words.get(at + 1).is_some_and(|next| next.starts_with("column"));
-    words.iter().enumerate().filter(|(at, _)| !of_columns(*at)).find_map(|(_, word)| {
+    words.iter().enumerate().filter(|(at, _)| counts_what_is_listed(&words, *at)).find_map(|(_, word)| {
         word.parse::<usize>()
             .ok()
             .or_else(|| NUMBER_WORDS.iter().find(|(w, _)| w == word).map(|(_, n)| *n))
             .filter(|n| (2..=40).contains(n))
     })
 }
+
+/// Whether the number at `at` counts the things a table is to list ("the ten longest rivers", "a table of 5 lakes") and
+/// not a time, a price or a size ("what it costs over 8 years", "tents under 90 euros"). In doubt it does not: a good table was
+/// written again, and worse, to have as many rows as there were years.
+fn counts_what_is_listed(words: &[&str], at: usize) -> bool {
+    const THE: &[&str] = &[
+        "the", "top", "first", "last", "my", "our", "los", "las", "primeros", "primeras", "ultimos", "ultimas", "mis", "els", "les", "primers", "primeres",
+    ];
+    const LISTS: &[&str] = &[
+        "of", "with", "table", "tables", "list", "me", "give", "show", "name", "de", "con", "tabla", "tablas", "lista", "dame", "amb", "taula", "taules", "llista", "dona",
+    ];
+    const UNITS: &[&str] = &[
+        "column", "columns", "columna", "columnas", "columnes", "euro", "euros", "eur", "dollar", "dollars", "usd", "pounds", "gbp", "percent", "por", "per",
+        "second", "seconds", "minute", "minutes", "min", "mins", "hour", "hours", "day", "days", "week", "weeks", "month", "months", "year", "years",
+        "segundos", "minutos", "hora", "horas", "dia", "dias", "semanas", "mes", "meses", "ano", "anos", "segons", "minuts", "hores", "dies", "setmanes", "mesos", "anys",
+        "people", "persons", "person", "personas", "persones", "adults", "kids", "guests", "am", "pm", "gb", "mb", "tb", "kg", "g", "mg", "km", "m", "cm", "mm", "ml", "l",
+        "meters", "metres", "metros", "metres", "miles", "litros", "litres", "liters", "kcal", "calories", "calorias", "degrees", "grados", "graus",
+    ];
+    let named = words[..at].iter().rev().take_while(|word| THE.contains(word)).count();
+    let before = (at - named).checked_sub(1).map(|i| words[i]);
+    let unit = words.get(at + 1).is_none_or(|next| UNITS.contains(next));
+    // "The 12 months of the year" are what is listed.
+    let of_a_whole = named > 0 && matches!(words.get(at + 2), Some(&("of" | "de" | "del")));
+    let listed = before.is_none_or(|word| LISTS.contains(&word)) || (named > 0 && !NO_COUNT_AFTER.contains(&before.unwrap_or_default()));
+    listed && (!unit || of_a_whole)
+}
+
+/// Words before a number that counts no rows, an article between them or not.
+const NO_COUNT_AFTER: &[&str] = &[
+    "over", "for", "under", "before", "after", "at", "least", "most", "in", "within", "during", "than", "until", "by", "every", "from", "to", "about", "around", "between",
+    "a", "en", "para", "antes", "despues", "menos", "mas", "que", "durante", "hasta", "desde", "cada", "entre", "sobre", "per", "abans", "menys", "mes", "fins", "des",
+];
 
 /// A message that says "table", asked for or not.
 fn names_a_table(message: &str) -> bool {
@@ -2428,7 +2458,10 @@ pub(crate) fn forced_card_for(
         if kind != "table" {
             return Some(card);
         }
-        if !tables.is_empty() && table_rows_written(&card) <= table_rows_written(reply) {
+        let new = tables_written(&card);
+        let kept = |old: &serde_json::Value| new.first().is_some_and(|new| crate::table_card::goes_on_from(old, new));
+        let good_one_lost = matches!(tables.as_slice(), [old] if crate::table_card::holds(old) && !kept(old));
+        if !tables.is_empty() && (good_one_lost || table_rows_written(&card) <= table_rows_written(reply)) {
             log::info!("[table] the one written again is no better: the first one stays");
             return None;
         }
@@ -72752,7 +72785,19 @@ mod backup_source_tests {
         assert_eq!(super::asked_row_count("table of my shopping: bread 3, milk 12, eggs 4, apples 6"), None);
         assert_eq!(super::table_rows_written("The periodic table has 118 elements."), None);
         assert_eq!(super::table_rows_written("Here:\n\n| Shelf | Holds |\n|---|---|\n| Top | jam |\n| Low | tins |"), Some(2));
-        assert_eq!(super::asked_row_count("a table with 3 columns and six shelves"), Some(6));
+        for (asked, rows) in [
+            ("a table with 3 columns", None),
+            ("table of what a boiler costs over 8 years", None),
+            ("the best tents under the 90 euros in a table", None),
+            ("una tabla de comidas para 6 personas", None),
+            ("una taula de rutes de 15 km", None),
+            ("table with the 12 months of the year", Some(12)),
+            ("una tabla con las 4 semanas de febrero", Some(4)),
+            ("give me 6 islands in a table", Some(6)),
+            ("4 oldest bridges, as a table", Some(4)),
+        ] {
+            assert_eq!(super::asked_row_count(asked), rows, "{asked}");
+        }
         assert_eq!(super::asked_row_count("add 2 columns to the table"), None);
         assert_eq!(super::asked_row_count("fes una taula amb cinc fruites"), Some(5));
         assert!(super::asks_for_a_table("fes-me una taula de fruites"));
