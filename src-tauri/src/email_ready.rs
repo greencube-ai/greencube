@@ -186,8 +186,9 @@ pub fn without_the_order(email: String, asked: &Asked, order: &str) -> String {
 }
 
 /// The email the chat has for `to` already, when the message only names them: Marta's and Hugo's were written in one answer,
-/// and asked for "now Hugo's", Gemma E2B wrote Marta's again. `answers` are the engine's, the oldest first.
-pub fn theirs_in_the_chat<'a>(answers: impl DoubleEndedIterator<Item = &'a str>, asked: &Asked, to: &str) -> Option<String> {
+/// and asked for "now Hugo's", Gemma E2B wrote Marta's again. `answers` are the engine's, the newest first. `also_labelled`:
+/// one under "To Hugo:" will do as well, without a greeting, when the engine wrote nothing better.
+pub fn theirs_in_the_chat<'a>(mut answers: impl Iterator<Item = &'a str>, asked: &Asked, to: &str, also_labelled: bool) -> Option<String> {
     let people = addresses_in(asked.said);
     // Their own address, for "email me that", was never typed.
     if asked.before.is_some() || addresses_in(to).len() != 1 || !addresses_in(asked.message).is_empty() || !people.iter().any(|address| address == to) {
@@ -195,17 +196,30 @@ pub fn theirs_in_the_chat<'a>(answers: impl DoubleEndedIterator<Item = &'a str>,
     }
     let others: Vec<&String> = people.iter().filter(|address| *address != to).collect();
     let theirs = |answer: &'a str| {
-        let own = |email: &str| only_theirs(email, to, &others).filter(|email| is_an_email(email) && !is_a_blank_to_fill(email));
+        let whole = |email: &String| is_an_email(email) && !is_a_blank_to_fill(email);
+        let own = |email: &str| only_theirs(email, to, &others).filter(whole).or_else(|| under_their_name(email, to, &others).filter(|email| also_labelled && whole(email)));
         emails(from_its_subject(answer)).into_iter().rev().find_map(own)
     };
-    answers.rev().find_map(theirs)
+    answers.find_map(theirs)
+}
+
+/// What stands under or after "To Hugo:", up to the next such label.
+fn under_their_name(email: &str, to: &str, others: &[&String]) -> Option<String> {
+    let (subject, body) = email.split_once('\n')?;
+    let labels = |line: &str, address: &str| line.split_once(':').is_some_and(|(label, _)| has_few_words(label) && who_is_named(label, address) == Named::All);
+    let lines: Vec<&str> = body.lines().collect();
+    let start = lines.iter().position(|line| labels(line, to) && !others.iter().any(|other| labels(line, other)))?;
+    let next = lines[start + 1..].iter().position(|line| others.iter().any(|other| labels(line, other)));
+    let end = next.map_or(lines.len(), |next| start + 1 + next);
+    let text = [&[lines[start].split_once(':')?.1], &lines[start + 1..end]].concat().join("\n");
+    Some(format!("{subject}\n\n{}", text.trim()))
 }
 
 /// The part of an answer that is for `to`, from their greeting to that of one of the others: Gemma E4B wrote "Hi Nadia," and
 /// "Hi Felix," under one subject. None when nobody is greeted alone.
 fn only_theirs(email: &str, to: &str, others: &[&String]) -> Option<String> {
     let (subject, body) = email.split_once('\n')?;
-    let greets = |line: &&str| has_few_words(line) && line.trim_end().ends_with([',', '!', ':', '，', '：']);
+    let greets = |line: &&str| has_few_words(line) && line.trim_end().ends_with([',', '!', '，']);
     let names = |line: &str, address: &str| who_is_named(line, address) == Named::All;
     let lines: Vec<&str> = body.lines().collect();
     let start = lines.iter().position(|line| greets(line) && names(line, to))?;
@@ -728,7 +742,7 @@ mod tests {
     fn an_email_written_next_to_another_is_found_again() {
         let both = "Subject: Class\n\nHi Rosa,\n\nThe class is off.\n\nSubject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?";
         let said = "one to rosa@example.org, the class is off, and one to hugo@example.org about the chairs";
-        let found_in = |answers: &[&str], message: &str, to: &str| theirs_in_the_chat(answers.iter().copied(), &Asked { message, said, given: "", before: None, own_name: None }, to);
+        let found_in = |answers: &[&str], message: &str, to: &str| theirs_in_the_chat(answers.iter().rev().copied(), &Asked { message, said, given: "", before: None, own_name: None }, to, false);
         let found = |message: &str, to: &str| found_in(&["Of course.", both, "Subject: Class\n\nHi Rosa,\n\nThe class is off."], message, to);
         assert_eq!(found("and now his", "hugo@example.org").as_deref(), Some("Subject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?"));
         assert_eq!(found("and now hers", "rosa@example.org").as_deref(), Some("Subject: Class\n\nHi Rosa,\n\nThe class is off."));
@@ -738,6 +752,11 @@ mod tests {
         assert_eq!(found_in(&[one_subject], "only hers", "rosa@example.org").as_deref(), Some("Subject: Class and chairs\n\nHi Rosa,\nThe class is off."));
         assert_eq!(found_in(&[one_subject], "now his", "hugo@example.org").as_deref(), Some("Subject: Class and chairs\n\nHi Hugo,\nCan you bring the chairs?"));
         assert_eq!(found_in(&["Subject: Class\n\nHi Rosa and Hugo,\n\nThe class is off."], "now his", "hugo@example.org"), None, "one for both");
+        let labelled = "Subject: Class and chairs\n\nTo Rosa: The class is off.\n\nTo Hugo:\nCan you bring the chairs?";
+        assert_eq!(found_in(&[labelled], "now his", "hugo@example.org"), None, "the engine may write it better");
+        let under = |to: &str| theirs_in_the_chat([labelled].into_iter(), &Asked { message: "that one", said, given: "", before: None, own_name: None }, to, true);
+        assert_eq!(under("rosa@example.org").as_deref(), Some("Subject: Class and chairs\n\nThe class is off."));
+        assert_eq!(under("hugo@example.org").as_deref(), Some("Subject: Class and chairs\n\nCan you bring the chairs?"));
         assert_eq!(found_in(&["Subject: Class\n\nHi Leo,\n\nThe class is off."], "email me that", "leo@example.org"), None, "their own address");
     }
 

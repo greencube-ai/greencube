@@ -10,14 +10,20 @@ impl Turn<'_> {
     /// The block for the engine, and the app's own warning when the email to answer looks like a scam (that is the
     /// reply then, see `scam_warning`).
     pub(super) fn material(&self, which_inbox: bool, answered: bool, last_asked_about: Option<String>) -> (Option<String>, Option<String>) {
+        // "Mention he can ask at ana@example.com" sounds like an email to her too, and reading it as one put a card to her
+        // on the screen: heard first.
+        let waiting = || card_being_edited(self.state, self.conversation_id, self.stored.as_ref().map_or(0, Vec::len), self.prompt);
+        if let Some(card) = Some(self.typed).filter(|typed| !self.has_file && crate::card_reply::says_an_address(typed)).and_then(|_| waiting()) {
+            log_activity("mail", "an address to say in the card on screen: nothing else read".to_string());
+            return (changed_email_file(&card), None);
+        }
         let block = if self.has_file || which_inbox || answered { None } else { self.read(last_asked_about) };
         let scam_reply = block.as_deref().and_then(|block| block.strip_prefix(SCAM_WARNING_MARK)).map(str::to_string);
         // "vale ahora añade al final que le pago los 200 con el alquiler de diciembre" under a reply card read the
         // lease and rewrote the contract: an edit of a waiting card reads nothing. With an address typed it may be the next
-        // email: "and one to ana@example.com" is no change of the one before, "mention he can ask at ana@example.com" is.
-        let for_somebody = !mail_agent::addresses_in(self.prompt).is_empty() && !crate::card_reply::says_an_address(self.typed);
-        let next_email = block.as_deref().is_some_and(is_an_email_order) && (for_somebody || self.one_of_several().is_some());
-        let card = if next_email { None } else { card_being_edited(self.state, self.conversation_id, self.stored.as_ref().map_or(0, Vec::len), self.prompt) };
+        // email: "and one to ana@example.com" is no change of the one before.
+        let next_email = block.as_deref().is_some_and(is_an_email_order) && (!mail_agent::addresses_in(self.prompt).is_empty() || self.one_of_several().is_some());
+        let card = if next_email { None } else { waiting() };
         if let Some(card) = card {
             log_activity("mail", "an edit of the card on screen: nothing else read".to_string());
             return (changed_email_file(&card), scam_reply);
@@ -51,9 +57,14 @@ impl Turn<'_> {
 
     fn read(&self, last_asked_about: Option<String>) -> Option<String> {
         let (state, app, prompt) = (self.state, self.app, self.prompt);
-        if let Some(to) = new_email_goes_to(state, prompt).or_else(|| crate::new_email::next_to(prompt).filter(|_| self.on_an_email())).or_else(|| self.one_of_several()) {
+        if let Some(to) = new_email_goes_to(state, prompt).or_else(|| crate::new_email::next_to(prompt).filter(|_| self.on_an_email())) {
             self.doing("Writing your email");
             return mail_new_attached(state, app, &to);
+        }
+        if let Some(to) = self.one_of_several() {
+            self.doing("Writing your email");
+            let new = mail_new_attached(state, app, &to);
+            return self.theirs_to_change(&to).or(new);
         }
         if let Some((what, to)) = mail_agent::forward_asked(prompt) {
             self.doing("Reading your email");
@@ -142,6 +153,21 @@ impl Turn<'_> {
             }
         }
         crate::new_email::theirs_of(self.prompt, &people).map(|address| vec![address])
+    }
+
+    /// "Now Louis's, but shorter": the email the chat has for him, to be changed. Asked for a new one, Gemma E4B wrote him
+    /// "Hi Emma, great news!".
+    fn theirs_to_change(&self, to: &[String]) -> Option<String> {
+        let [to] = to else { return None };
+        if !crate::card_reply::changes_theirs(self.typed, &crate::email_ready::first_name(to)?) {
+            return None;
+        }
+        let said = self.said_by("user").collect::<Vec<_>>().join("\n");
+        let asked = crate::email_ready::Asked { message: self.typed, said: &said, given: "", before: None, own_name: None };
+        let theirs = crate::email_ready::theirs_in_the_chat(self.said_by("assistant"), &asked, to, false)?;
+        let (subject, body) = theirs.split_once('\n')?;
+        let (_, subject) = crate::new_email::subject_line(subject)?;
+        changed_email_file(&serde_json::json!({ "kind": "mail", "to": to, "subject": subject, "body": body.trim() }))
     }
 
     /// The file one of the last questions was about. Only after a question that asked for a file (Hector, 6 Dec: files

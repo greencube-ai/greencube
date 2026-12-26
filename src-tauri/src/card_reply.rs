@@ -143,6 +143,23 @@ fn changes_it_too(message: &str, floor: f32) -> bool {
         })
 }
 
+/// Whether "now Hugo's" asks for more than his email as it is: "but shorter", "and say he can sleep here". `name` is his.
+/// The words after his name alone: the whole of "now Hugo's" sounds like a change too.
+pub fn changes_theirs(message: &str, name: &str) -> bool {
+    let after = after_the_name(message, name);
+    !after.is_empty()
+        && crate::embed_router::for_classifier(&after).is_some_and(|vector| {
+            let (reply, sure) = likeliest(&vector);
+            reply == Reply::Change && sure >= CHANGE_FLOOR
+        })
+}
+
+fn after_the_name(message: &str, name: &str) -> String {
+    let words: Vec<&str> = message.split_whitespace().collect();
+    let at = words.iter().rposition(|word| crate::routing::normalize(word).split_whitespace().any(|part| part == name));
+    at.map_or(String::new(), |at| words[at + 1..].join(" "))
+}
+
 /// The words after the last address typed.
 fn after_the_address(message: &str) -> &str {
     let end = message.rfind('@').and_then(|at| message[at..].find(char::is_whitespace).map(|space| at + space)).unwrap_or(message.len());
@@ -210,6 +227,14 @@ mod tests {
         assert_eq!(another_address(&[], goes_to), None);
         assert!(!moves_it("no, to eva@example.org"), "never guessed without the meaning model");
         assert!(!copies_it("the same to eva@example.org"));
+    }
+
+    #[test]
+    fn the_words_after_a_name_are_read_alone() {
+        assert_eq!(after_the_name("now Hugo's, but shorter", "hugo"), "but shorter");
+        assert_eq!(after_the_name("d'abord celui d'Emma", "emma"), "");
+        assert_eq!(after_the_name("the shorter one", "hugo"), "");
+        assert!(!changes_theirs("now Hugo's, but shorter", "hugo"), "never guessed without the meaning model");
     }
 
     #[test]
