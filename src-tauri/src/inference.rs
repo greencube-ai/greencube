@@ -1000,9 +1000,40 @@ fn read_token_sidecar(path: &std::path::Path) -> Option<Vec<LlamaToken>> {
     Some(out)
 }
 
+/// The saved instructions this launch loaded or wrote. Every start needs them again.
+static INSTRUCTIONS_IN_USE: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+fn note_instructions_in_use(path: &std::path::Path) {
+    if let Ok(mut kept) = INSTRUCTIONS_IN_USE.lock() {
+        if !kept.iter().any(|known| known == path) {
+            kept.push(path.to_path_buf());
+        }
+    }
+}
+
+/// A saved state on disk: where, its bytes, when it was last used.
+type SavedState = (std::path::PathBuf, u64, std::time::SystemTime);
+
+/// What has to go so that the rest fits in `limit`: the oldest first, the instructions
+/// in use last. By age alone they went before the chats saved after them, and an engine
+/// with big states (Qwen3.5 4B, 74 MB each) read them again at every start, 7 to 8 s.
+fn states_to_drop(mut saved: Vec<SavedState>, in_use: &[std::path::PathBuf], limit: u64) -> Vec<std::path::PathBuf> {
+    let mut total: u64 = saved.iter().map(|state| state.1).sum();
+    saved.sort_by_key(|state| (in_use.contains(&state.0), state.2));
+    let mut dropped = Vec::new();
+    for (path, bytes, _) in saved {
+        if total <= limit {
+            break;
+        }
+        total -= bytes;
+        dropped.push(path);
+    }
+    dropped
+}
+
 fn prune_disk_cache(dir: &std::path::Path) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = rd
+    let saved = rd
         .flatten()
         .filter_map(|e| {
             let p = e.path();
@@ -1010,22 +1041,12 @@ fn prune_disk_cache(dir: &std::path::Path) {
                 return None;
             }
             let meta = e.metadata().ok()?;
-            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            Some((p, meta.len(), mtime))
+            Some((p, meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)))
         })
         .collect();
-    let mut total: u64 = entries.iter().map(|e| e.1).sum();
-    if total <= DISK_CACHE_MAX_TOTAL_BYTES {
-        return;
-    }
-    entries.sort_by_key(|e| e.2); // oldest first
-    for (p, sz, _) in entries {
-        if total <= DISK_CACHE_MAX_TOTAL_BYTES {
-            break;
-        }
-        if std::fs::remove_file(&p).is_ok() {
-            total = total.saturating_sub(sz);
-        }
+    let in_use = INSTRUCTIONS_IN_USE.lock().map(|kept| kept.clone()).unwrap_or_default();
+    for path in states_to_drop(saved, &in_use, DISK_CACHE_MAX_TOTAL_BYTES) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -1084,6 +1105,9 @@ fn try_load_disk_instr(
                 bytes as f64 / 1_048_576.0,
                 t0.elapsed().as_millis()
             );
+            note_instructions_in_use(&path);
+            // Used now: for another engine's chats, it is not the oldest any more.
+            let _ = std::fs::File::options().write(true).open(&path).and_then(|file| file.set_modified(std::time::SystemTime::now()));
             true
         }
         Ok(_) => {
@@ -1106,6 +1130,7 @@ fn save_disk_instr(ctx: &LlamaContext, model: &LlamaModel, quantized_kv: bool, t
         return;
     }
     if let Some(path) = disk_instr_path(model, quantized_kv, tokens) {
+        note_instructions_in_use(&path);
         atomic_save_seq_file(ctx, &path, tokens, DISK_CACHE_MAX_CHAT_BYTES);
     }
 }
@@ -1254,28 +1279,28 @@ const DEEPEST_DRAFT: i32 = 32;
 /// words and one kind for all longer ones, and makes each when it is first needed. On a
 /// new install that took an Intel laptop chip 6.8 and 9.3 s, in the middle of an answer.
 const STEP_SIZES: usize = 9;
+/// Seconds after which no further step size is made ready: a slow computer goes on at the next launch.
+const PATIENCE: u64 = 90;
 
-/// How many guesses a step may hold until every size is ready: the engine's key and the
-/// number. An engine that is not in here has no limit.
-static PREPARED_GUESSES: Mutex<Option<(usize, usize)>> = Mutex::new(None);
-
-fn prepared_guesses(model_key: usize) -> usize {
-    match PREPARED_GUESSES.lock().as_deref() {
-        Ok(Some((key, guesses))) if *key == model_key => *guesses,
-        _ => usize::MAX,
-    }
+/// The note that says every step of this engine was made ready on this computer. The graphics
+/// driver keeps the programs on disk, so once is enough until llama.cpp or the driver changes.
+fn steps_note(model: &LlamaModel) -> Option<std::path::PathBuf> {
+    let engine = disk_cache_model_sig(model, should_use_quantized_kv(model));
+    let sig = format!("{engine:016x}|{}|helper={}", crate::hardware::graphics_drivers(), helper_on_card(model));
+    Some(disk_prompt_cache_dir()?.join(format!("steps_{:016x}.ready", fnv1a_64(sig.as_bytes()))))
 }
 
-fn set_prepared_guesses(model_key: usize, guesses: usize) {
-    if let Ok(mut prepared) = PREPARED_GUESSES.lock() {
-        *prepared = Some((model_key, guesses));
-    }
+/// The helper of this engine is loaded, on the graphics card.
+fn helper_on_card(model: &LlamaModel) -> bool {
+    mtp_enabled() && mtp_draft_slot().lock().is_ok_and(|slot| slot.as_ref().is_some_and(|h| h.on_gpu && h.target_model_sig == (model.size(), model.n_vocab())))
 }
 
-/// Take a step of each size once, on a small conversation that is thrown away, while
-/// nobody waits. Stops between two sizes for a message or after `patience`, and goes on
-/// from there the next time; until then answers guess only as far as is ready.
-pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, patience: std::time::Duration) {
+/// Take a step of each size once, on a small conversation that is thrown away, right after
+/// the launch and while nobody waits. A message stops it, for good: made ready between
+/// answers, it held the next message back up to 9 s (Gemma E4B, 26 Dec). What is not ready
+/// then is made in the answer that needs it. Done once per computer (`steps_note`); the
+/// launches after that only read a short message (`read_like_a_message`).
+pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel) {
     let on_vulkan = crate::engine_backends::gpu_engine() == Some(crate::engine_backends::GpuEngine::Vulkan) && !is_processor_only_context();
     if !on_vulkan {
         return;
@@ -1283,21 +1308,20 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
     // Every engine reads messages and writes word by word; longer steps are for guesses.
     let guesses = prompt_lookup_enabled() && can_undo_guesses(can_rewind(model), step_back_room());
     let longest = if guesses { STEP_SIZES } else { 1 };
-    let model_key = model.identity_key();
-    let first = match PREPARED_GUESSES.lock().as_deref() {
-        Ok(Some((key, usize::MAX))) if *key == model_key => return,
-        // `guesses` ready means steps of up to `guesses + 1` words are.
-        Ok(Some((key, guesses))) if *key == model_key && *guesses > 0 => guesses + 2,
-        _ => 1,
-    };
-    let clock = std::time::Instant::now();
-    let stop = || someone_waits() || clock.elapsed() >= patience;
-    if first == 1 && !prepare_reading(backend, model, stop) {
-        set_prepared_guesses(model_key, 0);
-        log::info!("Steps are made ready later");
+    let note = steps_note(model);
+    if note.as_ref().is_some_and(|note| note.exists()) {
+        match read_like_a_message(backend, model) {
+            Ok(took) => log::info!("First message made ready, ms {took:?}"),
+            Err(error) => log::info!("First message not made ready: {error}"),
+        }
         return;
     }
-    let took = walk_step_sizes(model_key, first..=longest, stop, {
+    let started = std::time::Instant::now();
+    if !prepare_reading(backend, model) || !prepare_helper_first(backend, model) {
+        log::info!("Steps not made ready: a message came first");
+        return;
+    }
+    let took = walk_step_sizes(longest, || someone_waits() || started.elapsed().as_secs() >= PATIENCE, {
         let mut context = None;
         move |size| {
             if context.is_none() {
@@ -1317,8 +1341,11 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
             Ok(())
         }
     });
-    if !took.is_empty() {
-        log::info!("Steps made ready from {first} words on, ms {took:?}");
+    log::info!("Steps made ready up to {} of {longest} words, ms {took:?}", took.len());
+    if took.len() == longest {
+        if let Some(Err(error)) = note.map(|note| std::fs::write(note, "")) {
+            log::info!("No note that the steps are ready: {error}");
+        }
     }
 }
 
@@ -1329,9 +1356,9 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel, pat
 /// driver: the first message then waited 6 to 7 s (Gemma E2B, Core Ultra 5, 25 Dec).
 const MESSAGE_SIZES: [usize; 3] = [512, 48, 24];
 
-/// What every first answer needs before its first word: reading a message, and the helper.
-/// False when a message is waiting or the time is up.
-fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -> bool) -> bool {
+/// What every first answer needs before its first word: reading a message.
+/// False when a message is waiting.
+fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel) -> bool {
     const AT_ONCE: usize = 128;
     let mut took = Vec::new();
     let mut read_all = || -> Result<bool> {
@@ -1346,7 +1373,7 @@ fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -
             let started = std::time::Instant::now();
             let end = at + size;
             while at < end {
-                if stop() {
+                if someone_waits() {
                     return Ok(false);
                 }
                 batch.clear();
@@ -1366,15 +1393,62 @@ fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel, stop: impl Fn() -
         Ok(false) => return false,
         Err(error) => log::info!("Reading not made ready: {error}"),
     }
-    if stop() {
+    log::info!("Reading made ready, ms {took:?} (messages of {MESSAGE_SIZES:?} words)");
+    true
+}
+
+/// What the driver does not keep: llama.cpp makes some programs new in every process, at
+/// the first reading. After the instructions came from the disk that was the first message,
+/// 1 to 1.7 s longer (Core Ultra 5, 26 Dec). So a short one is read here as a real one is,
+/// after the kept instructions, in three pieces; a message goes first between two of them.
+fn read_like_a_message(backend: &LlamaBackend, model: &LlamaModel) -> Result<Vec<u128>> {
+    // A first message is about 100 words long; shorter ones have a program each up to 64 and 32.
+    const PIECES: [usize; 3] = [100, 48, 24];
+    let mut took = Vec::new();
+    if someone_waits() {
+        return Ok(took);
+    }
+    let kept = checkpoint().lock().map_err(|_| anyhow::anyhow!("the kept instructions are locked"))?;
+    let key = model.identity_key();
+    let instructions = kept.instructions.iter().find(|saved| saved.model_key == key).context("no instructions kept")?;
+    let mut at = instructions.tokens.len();
+    let window = (at + PIECES.iter().sum::<usize>() + 1).next_multiple_of(256) as u32;
+    let mut ctx = model
+        .new_context(backend, context_params_at(window, should_use_quantized_kv(model)))
+        .context("no room for a small conversation")?;
+    ctx.state_seq_set(&instructions.state, 0).map_err(|error| anyhow::anyhow!("the instructions do not load: {error}"))?;
+    drop(kept);
+    let word = *model.str_to_token("ok", AddBos::Never)?.first().context("no words")?;
+    for size in PIECES {
+        if someone_waits() {
+            break;
+        }
+        let started = std::time::Instant::now();
+        let mut batch = LlamaBatch::new(size, 1);
+        for i in 0..size {
+            batch.add(word, (at + i) as i32, &[0], i + 1 == size)?;
+        }
+        ctx.decode(&mut batch)?;
+        ctx.synchronize();
+        at += size;
+        took.push(started.elapsed().as_millis());
+    }
+    Ok(took)
+}
+
+/// The helper, when it is on the card. False when a message is waiting.
+fn prepare_helper_first(backend: &LlamaBackend, model: &LlamaModel) -> bool {
+    if !helper_on_card(model) {
+        return true;
+    }
+    if someone_waits() {
         return false;
     }
     let started = std::time::Instant::now();
     if let Err(error) = prepare_helper(backend, model) {
         log::info!("Helper not made ready: {error}");
     }
-    took.push(started.elapsed().as_millis());
-    log::info!("Reading made ready, ms {took:?} (messages of {MESSAGE_SIZES:?} words, helper)");
+    log::info!("Helper made ready in {} ms", started.elapsed().as_millis());
     true
 }
 
@@ -1431,25 +1505,21 @@ fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
     Ok(())
 }
 
-/// The order of `prepare_step_sizes`, apart from the engine: runs `step` for each size
-/// in `sizes` and notes how far it got. Returns what each took, in milliseconds.
-fn walk_step_sizes(model_key: usize, sizes: std::ops::RangeInclusive<usize>, stop: impl Fn() -> bool, mut step: impl FnMut(usize) -> Result<()>) -> Vec<u128> {
+/// The order of `prepare_step_sizes`, apart from the engine: runs `step` for each size up to
+/// `longest`, until `stop` or an error. Returns what each took, in milliseconds.
+fn walk_step_sizes(longest: usize, stop: impl Fn() -> bool, mut step: impl FnMut(usize) -> Result<()>) -> Vec<u128> {
     let mut took = Vec::new();
-    for size in sizes {
+    for size in 1..=longest {
         if stop() {
-            set_prepared_guesses(model_key, size.saturating_sub(2));
-            log::info!("Steps of {size} words and more are made ready later");
-            return took;
+            break;
         }
         let started = std::time::Instant::now();
         if let Err(error) = step(size) {
-            // Better a pause than an engine that never guesses again.
             log::info!("Steps not made ready: {error}");
             break;
         }
         took.push(started.elapsed().as_millis());
     }
-    set_prepared_guesses(model_key, usize::MAX);
     took
 }
 
@@ -4472,7 +4542,6 @@ where
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
         let fixed_depth = std::env::var_os("GREENCUBE_MTP_N_MAX").is_some();
-        let prepared = prepared_guesses(model.identity_key());
         let learned = DRAFT_DEPTH.lock().ok().and_then(|mut learned| learned.take());
         let (mut depth, mut copied) = learned
             .filter(|(depth, _)| depth.deepest() == deepest)
@@ -4514,8 +4583,8 @@ where
             // accidental 4-gram matches on general Q&A), copy the words that followed
             // there instead of running the MTP drafter, as long as that is the faster
             // of the two for this text.
-            let mut pld_draft = if pld_on && rem_after.min(prepared) > 0 {
-                prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(PROMPT_LOOKUP_DRAFT).min(prepared))
+            let mut pld_draft = if pld_on && rem_after > 0 {
+                prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(PROMPT_LOOKUP_DRAFT))
             } else {
                 Vec::new()
             };
@@ -4527,8 +4596,7 @@ where
             let raw_draft = if using_pld {
                 pld_draft
             } else if rem_after > 0 {
-                let wanted = if fixed_depth { deepest } else { depth.next() };
-                let guesses = wanted.min(prepared);
+                let guesses = if fixed_depth { deepest } else { depth.next() };
                 if guesses == 0 && depth.wants_silent_guess() {
                     let guess = mtp.draft(n_cur, next_token, &read_tokens, 1).unwrap_or_default();
                     silent_guess = guess.first().copied();
@@ -4677,7 +4745,6 @@ where
         // a wrong guess back (`can_undo_guesses`): 0 ms overhead on
         // creative replies, 2x-3x faster on PDFs, rewrites, quotes, and code edits.
         let mut next_token = sampler.pick_ith(handle.target_ctx(), -1);
-        let prepared = prepared_guesses(model.identity_key());
         let mut verify_batch = LlamaBatch::new(10, 1);
         let mut pld_drafted_total = 0usize;
         let mut pld_accepted_total = 0usize;
@@ -4707,10 +4774,10 @@ where
             let rem_after = (n_prompt + max_tokens as i32 - n_cur - 1)
                 .min(ctx_window as i32 - n_cur - 2)
                 .max(0) as usize;
-            let draft = if rem_after.min(prepared) > 0 {
+            let draft = if rem_after > 0 {
                 // 4-gram minimum prevents wasted 3-gram guesses on ordinary prose while
                 // keeping ~80% draft acceptance on code editing & document rewrites.
-                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(PROMPT_LOOKUP_DRAFT).min(prepared))
+                prompt_lookup_draft(&read_tokens, next_token, 4, 6, rem_after.min(PROMPT_LOOKUP_DRAFT))
             } else {
                 Vec::new()
             };
@@ -5572,30 +5639,18 @@ mod forced_artifact_grammar_tests {
     }
 
     #[test]
-    fn answers_guess_only_as_far_as_the_steps_are_ready() {
-        use super::{prepared_guesses, walk_step_sizes, STEP_SIZES};
+    fn a_message_stops_the_steps_being_made_ready() {
+        use super::{walk_step_sizes, STEP_SIZES};
         use std::cell::Cell;
-        // One test for all of it: the note is shared, and tests run side by side.
-        let (engine, other) = (0xA11CE, 0xB0B);
-        assert_eq!(prepared_guesses(engine), usize::MAX, "nothing prepared it, so nothing limits it");
         let done = Cell::new(0);
         let step = |size: usize| {
             done.set(size);
             Ok(())
         };
-        // A message comes in before anything is ready, then after steps of 1 to 3 words.
-        walk_step_sizes(engine, 1..=STEP_SIZES, || true, step);
-        assert_eq!((done.get(), prepared_guesses(engine)), (0, 0));
-        walk_step_sizes(engine, 1..=STEP_SIZES, || done.get() == 3, step);
-        assert_eq!((done.get(), prepared_guesses(engine)), (3, 2));
-        assert_eq!(prepared_guesses(other), usize::MAX);
-        // It goes on where it stopped.
-        assert_eq!(walk_step_sizes(engine, prepared_guesses(engine) + 2..=STEP_SIZES, || false, step).len(), STEP_SIZES - 3);
-        assert_eq!((done.get(), prepared_guesses(engine)), (STEP_SIZES, usize::MAX));
-        // A failure lifts the limit instead of keeping it for good.
-        walk_step_sizes(engine, 1..=STEP_SIZES, || true, step);
-        walk_step_sizes(engine, 1..=STEP_SIZES, || false, |_| anyhow::bail!("no memory"));
-        assert_eq!(prepared_guesses(engine), usize::MAX);
+        assert_eq!((walk_step_sizes(STEP_SIZES, || true, step).len(), done.get()), (0, 0));
+        assert_eq!((walk_step_sizes(STEP_SIZES, || done.get() == 3, step).len(), done.get()), (3, 3));
+        assert_eq!((walk_step_sizes(STEP_SIZES, || false, step).len(), done.get()), (STEP_SIZES, STEP_SIZES));
+        assert!(walk_step_sizes(STEP_SIZES, || false, |_| anyhow::bail!("no memory")).is_empty());
     }
 
     #[test]
@@ -5659,6 +5714,26 @@ mod forced_artifact_grammar_tests {
         let b = vec![LlamaToken(1), LlamaToken(2), LlamaToken(4)];
         assert_ne!(hash_tokens(&a), hash_tokens(&b));
         assert_eq!(hash_tokens(&a), hash_tokens(&a));
+    }
+
+    /// Three chats saved after the instructions pushed them out of the 256 MB, on every
+    /// engine with states of 65 MB and more (Qwen3.5 4B, 26 Dec).
+    #[test]
+    fn the_instructions_in_use_outlast_the_saved_chats() {
+        let at = |seconds: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let state = |name: &str, megabytes: u64, seconds: u64| (std::path::PathBuf::from(name), megabytes, at(seconds));
+        let names = |dropped: Vec<std::path::PathBuf>| dropped.iter().map(|path| path.display().to_string()).collect::<Vec<_>>();
+        let saved = vec![state("instr", 74, 1), state("chat0", 80, 2), state("chat1", 82, 3), state("chat2", 78, 4)];
+        let in_use = vec![std::path::PathBuf::from("instr")];
+        assert_eq!(names(super::states_to_drop(saved.clone(), &in_use, 256)), ["chat0"]);
+        // Everything fits: nothing goes.
+        assert!(super::states_to_drop(saved.clone(), &in_use, 314).is_empty());
+        // Another engine's instructions go by their age, like the chats.
+        let mut two = saved;
+        two.push(state("other instr", 60, 0));
+        assert_eq!(names(super::states_to_drop(two, &in_use, 256)), ["other instr", "chat0"]);
+        // The limit holds, also when the instructions alone are over it.
+        assert_eq!(names(super::states_to_drop(vec![state("instr", 300, 1), state("chat0", 10, 2)], &in_use, 256)), ["chat0", "instr"]);
     }
 
     #[test]
