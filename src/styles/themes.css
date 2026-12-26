@@ -59,6 +59,8 @@
 [data-gc-dark] ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); }
 [data-gc-dark] ::placeholder { color: var(--ink-faint); }
 [data-gc-dark] svg g[stroke="#3A3936"] { stroke: var(--ink); }
+/* No green glow behind the greeting: on black it reads as a smudge (Hector, 26 Dec). */
+[data-gc-dark] main.justify-center.bg-cream .gc-halo::before { display: none; }
 
 /* ---- The picker in Settings ------------------------------------------------- */
 .gc-theme-tile { position: relative; overflow: hidden; border-radius: 12px; aspect-ratio: 16 / 10; border: 1px solid var(--border); cursor: pointer; padding: 0; background: var(--surface-sunken); }
