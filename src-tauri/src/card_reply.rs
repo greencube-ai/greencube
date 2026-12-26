@@ -3,7 +3,7 @@
 //! meaning. Two lists of words decided before, one for the screen and one for the engine, and disagreed: "too cold, warm
 //! it up a little" was a change for neither.
 
-use crate::card_reply_weights::{BIAS, MOVE_BIAS, MOVE_WEIGHTS, WEIGHTS};
+use crate::card_reply_weights::{BIAS, IN_TEXT_BIAS, IN_TEXT_WEIGHTS, MOVE_BIAS, MOVE_WEIGHTS, WEIGHTS};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reply {
@@ -22,7 +22,25 @@ pub fn to_the_card(message: &str) -> Reply {
     if message.split_whitespace().count() > MOST_WORDS {
         return Reply::Other;
     }
-    crate::embed_router::for_classifier(message).map_or_else(|| by_words(message), |vector| from(&vector))
+    let heard = crate::embed_router::for_classifier(message).map_or_else(|| by_words(message), |vector| from(&vector));
+    // An address drowns the words around it: of 22 changes with one in them, 8 were heard.
+    if heard == Reply::Other && about_the_address(message, IN_TEXT_BIAS, &IN_TEXT_WEIGHTS, IN_TEXT_FLOOR) {
+        return Reply::Change;
+    }
+    heard
+}
+
+/// How sure an address has to be meant for the text of the email.
+const IN_TEXT_FLOOR: f32 = 0.6;
+
+/// Whether a message with an address in it means what these weights were trained on. Nothing is guessed at without the
+/// meaning model.
+fn about_the_address(message: &str, bias: f32, weights: &[f32; 768], floor: f32) -> bool {
+    !crate::mail_agent::addresses_in(message).is_empty()
+        && crate::embed_router::for_classifier(&crate::new_email::with_one_address(message)).is_some_and(|vector| {
+            let score = bias + weights.iter().zip(&vector).map(|(w, x)| w * x).sum::<f32>();
+            1.0 / (1.0 + (-score).exp()) >= floor
+        })
 }
 
 fn from(vector: &[f32]) -> Reply {
@@ -93,11 +111,8 @@ const CHANGE_FLOOR: f32 = 0.8;
 /// Whether the waiting email is to go to the address typed, as it is. Nobody is guessed at without the meaning model.
 fn moves_it(message: &str) -> bool {
     message.split_whitespace().count() <= MOST_WORDS
+        && about_the_address(message, MOVE_BIAS, &MOVE_WEIGHTS, MOVE_FLOOR)
         && !changes_it_too(message)
-        && crate::embed_router::for_classifier(&crate::new_email::with_one_address(message)).is_some_and(|vector| {
-            let score = MOVE_BIAS + MOVE_WEIGHTS.iter().zip(&vector).map(|(w, x)| w * x).sum::<f32>();
-            1.0 / (1.0 + (-score).exp()) >= MOVE_FLOOR
-        })
 }
 
 /// "To ana@example.com instead, and shorter": the card would go to her with its old text. The engine writes it anew.
