@@ -368,10 +368,21 @@ pub fn offline_note(lang: Lang) -> &'static str {
     }
 }
 
+/// A title as it stands in the middle of a sentence: "a diagram of A right triangle" was offered.
+fn inside_a_sentence(title: &str) -> String {
+    const ARTICLES: &[&str] = &[
+        "A", "An", "The", "Un", "Una", "El", "La", "Los", "Las", "Els", "Les", "Une", "Le", "Um", "Uma", "O", "Os", "As", "Uno", "Il", "Lo", "Ein", "Eine", "Der", "Die", "Das", "Een", "De", "Het",
+    ];
+    match title.split_once(' ') {
+        Some((first, rest)) if ARTICLES.contains(&first) => format!("{} {rest}", first.to_lowercase()),
+        _ => title.to_string(),
+    }
+}
+
 /// Gentle follow-up question when a visual diagram exists for the topic,
 /// instead of inserting an unrequested diagram into a normal answer.
 pub fn diagram_offer_note(lang: Lang, title: &str) -> String {
-    let title = title.trim();
+    let title = &inside_a_sentence(title.trim());
     match lang {
         Lang::Es => format!("\n\n¿Quieres que te haga un diagrama de {title}?"),
         Lang::Ca => format!("\n\nVols que et faci un diagrama de {title}?"),
@@ -905,6 +916,13 @@ pub fn wiki_code(lang: Lang) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offered_drawing_is_named_inside_the_sentence() {
+        assert_eq!(diagram_offer_note(Lang::En, "A right triangle").trim(), "Would you like me to draw a diagram of a right triangle?");
+        assert_eq!(diagram_offer_note(Lang::Ca, "Un triangle rectangle").trim(), "Vols que et faci un diagrama de un triangle rectangle?");
+        assert!(diagram_offer_note(Lang::En, "DNA replication").contains("of DNA replication?"));
+    }
 
     #[test]
     fn spanish_past_tenses_are_not_catalan_nouns() {
