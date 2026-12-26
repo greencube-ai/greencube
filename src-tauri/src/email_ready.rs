@@ -36,6 +36,7 @@ pub fn ready(email: &str, asked: &Asked) -> String {
     let body = without_address_as_name(without_a_remark(body));
     let body = without_made_up_name(&body, asked);
     let body = asked.before.and_then(|(_, old_body)| with_the_addition_inside(&body, old_body)).unwrap_or(body);
+    let body = if asked.before.is_none() { without_an_earlier_person(body, asked) } else { body };
     let subject = without_answer_mark(subject, asked);
     let subject = match asked.before {
         Some((old_subject, old_body)) if old_subject.trim() == subject => subject_after_change(subject, old_body, &body),
@@ -67,6 +68,20 @@ fn from_its_subject(answer: &str) -> &str {
         at += line.len();
     }
     answer
+}
+
+/// The email without the name of somebody the chat wrote to before: "the same to Greta" came back as "Hi Frank," on her card.
+fn without_an_earlier_person(body: String, asked: &Asked) -> String {
+    let now = addresses_in(asked.message);
+    let message = format!(" {} ", normalize(asked.message));
+    let named_now = |address: &String| first_name(address).is_some_and(|name| message.contains(&format!(" {name} ")));
+    let earlier: Vec<String> = addresses_in(asked.said).into_iter().filter(|address| !now.contains(address) && !named_now(address)).collect();
+    if now.is_empty() || earlier.is_empty() {
+        return body;
+    }
+    let text = body.trim_start();
+    let above = body[..body.len() - text.len()].to_string();
+    above + &email_for_another(text.to_string(), earlier.join(", "))
 }
 
 /// The text without "(Note: I do not know your name, so…)" under it, said to the person: one press would have sent it, or
@@ -633,6 +648,20 @@ mod tests {
         let another = Asked { message: "one more to hugo@example.org, thank him", ..asked };
         assert_eq!(why_again(his, &another, "", "hugo@example.org"), Some(ONE_THE_CHAT_HAS));
         assert!(is_better(his, &asked, "", "rosa@example.org") && !is_better("Subject: Chairs\n\nHi Hugo,", &asked, "", "hugo@example.org"));
+    }
+
+    #[test]
+    fn somebody_the_chat_wrote_to_before_is_not_greeted() {
+        let written = |message: &str, greeting: &str| {
+            let said = format!("{message}\ntell gus@example.org the hall is shut");
+            let email = format!("Subject: Hall\n\n{greeting}\n\nThe hall is shut, Gus has the key.");
+            ready(&email, &Asked { message, said: &said, given: "Gus Rosa", before: None, own_name: None }).lines().nth(2).unwrap_or_default().to_string()
+        };
+        assert_eq!(written("the same to rosa@example.org", "Hi Gus,"), "Hi,");
+        assert_eq!(written("the same to rosa@example.org", "Hi Rosa,"), "Hi Rosa,");
+        assert_eq!(written("one to office@example.org for gus", "Hi Gus,"), "Hi Gus,");
+        assert_eq!(written("another to gus@example.org", "Hi Gus,"), "Hi Gus,");
+        assert_eq!(written("now that one", "Hi Gus,"), "Hi Gus,");
     }
 
     #[test]
