@@ -3,7 +3,7 @@
 //! meaning. Two lists of words decided before, one for the screen and one for the engine, and disagreed: "too cold, warm
 //! it up a little" was a change for neither.
 
-use crate::card_reply_weights::{BIAS, IN_TEXT_BIAS, IN_TEXT_WEIGHTS, MOVE_BIAS, MOVE_WEIGHTS, WEIGHTS};
+use crate::card_reply_weights::{BIAS, COPY_BIAS, COPY_WEIGHTS, IN_TEXT_BIAS, IN_TEXT_WEIGHTS, MOVE_BIAS, MOVE_WEIGHTS, WEIGHTS};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reply {
@@ -32,7 +32,7 @@ pub fn to_the_card(message: &str) -> Reply {
 
 /// How sure an address has to be meant for the text of the email. A wrong guess rewrites the waiting email, a missed one
 /// is answered in the chat.
-const IN_TEXT_FLOOR: f32 = 0.75;
+const IN_TEXT_FLOOR: f32 = 0.8;
 
 /// Whether a message with an address in it means what these weights were trained on. Nothing is guessed at without the
 /// meaning model.
@@ -113,16 +113,27 @@ const CHANGE_FLOOR: f32 = 0.8;
 fn moves_it(message: &str) -> bool {
     message.split_whitespace().count() <= MOST_WORDS
         && about_the_address(message, MOVE_BIAS, &MOVE_WEIGHTS, MOVE_FLOOR)
-        && !changes_it_too(message)
+        && !changes_it_too(message, CHANGE_FLOOR)
+}
+
+/// How sure "the same to Ana" has to be. Unsure, the engine writes it.
+const COPY_FLOOR: f32 = 0.65;
+
+/// Whether the same email, as it is, is to go to the address typed as well. Asked for it, Gemma E2B wrote "Please find the
+/// requested email below", and E4B that it cannot send emails. "The same to Ana but in French" is for the engine.
+fn copies_it(message: &str) -> bool {
+    message.split_whitespace().count() <= MOST_WORDS
+        && about_the_address(message, COPY_BIAS, &COPY_WEIGHTS, COPY_FLOOR)
+        && !changes_it_too(message, FLOOR)
 }
 
 /// "To ana@example.com instead, and shorter": the card would go to her with its old text. The engine writes it anew.
-fn changes_it_too(message: &str) -> bool {
+fn changes_it_too(message: &str, floor: f32) -> bool {
     let after = after_the_address(message);
     after.split_whitespace().count() >= 2
         && crate::embed_router::for_classifier(after).is_some_and(|vector| {
             let (reply, sure) = likeliest(&vector);
-            reply == Reply::Change && sure >= CHANGE_FLOOR
+            reply == Reply::Change && sure >= floor
         })
 }
 
@@ -140,6 +151,9 @@ pub fn card_reply(prompt: String, goes_to: Option<String>, state: tauri::State<'
     if let Some(to) = goes_to.and_then(|goes_to| another_address(&addresses, &goes_to)) {
         if moves_it(&prompt) {
             return ("to_another", Some(to));
+        }
+        if copies_it(&prompt) {
+            return ("copy_to", Some(to));
         }
     }
     let own = state.db.lock().ok().and_then(|db| crate::commands::address_mail_is_sent_from(&db));
@@ -188,6 +202,7 @@ mod tests {
         assert_eq!(another_address(&typed(&["eva@example.org", "leo@example.org"]), goes_to), None, "which of the two?");
         assert_eq!(another_address(&[], goes_to), None);
         assert!(!moves_it("no, to eva@example.org"), "never guessed without the meaning model");
+        assert!(!copies_it("the same to eva@example.org"));
     }
 
     #[test]

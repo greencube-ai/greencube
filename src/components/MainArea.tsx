@@ -10492,11 +10492,14 @@ export default function MainArea({
         });
         // An email newer than the card has no address yet: one typed now is its own, and moves no card. Ana's email would
         // have gone to the boss, whose email was just written.
-        const mailCard = mailDraft?.stage === "ready" ? savedCards.find((c) => c.id === mailDraft.cardId) : undefined;
+        const mailCard = mailDraft?.stage === "ready" || mailDraft?.stage === "sent" ? savedCards.find((c) => c.id === mailDraft.cardId) : undefined;
+        // Sent already, it can still go to somebody else as well: "the same to Ana".
+        const justSent = !cardWaits && mailDraft?.stage === "sent" && !!mailCard && messages.length - mailCard.position <= 2;
         const newerEmail = !!mailCard && messages.slice(mailCard.position).some((m) => m.role === "assistant" && (!!draftSubjectFrom(m.content) || SUBJECT_SHAPE.test(m.content)));
-        const [toCard, cardGoesTo] = cardWaits
+        const [heard, cardGoesTo] = cardWaits || justSent
           ? await invoke<[string, string | null]>("card_reply", { prompt: draftText, goesTo: mailCard && !newerEmail ? mailCard.to : null }).catch(() => ["other", null] as [string, null])
           : ["other", null];
+        const toCard = justSent && heard !== "copy_to" ? "other" : heard;
         const hedged = /\b(no|not|don'?t|but|pero|però|wait|espera|menos|except|excepto|keep|deja|primero|first)\b/.test(said);
         const goAhead = short && !hedged && /^(ok(ay)?|vale|va|venga|dale|s[ií]|yes|yep|yeah|sure|go|adelante|endavant|d'acord|perfect[oe]?|confirm[oa]?|hazlo|do it|fes-?ho)\b/.test(said);
         const undo = /\b(undo|deshaz(lo)?|desfes|desfés|desfes-ho|put (them|it|everything) back|como estaba|com estava|as it was|revert)\b/.test(said);
@@ -10605,6 +10608,15 @@ export default function MainArea({
           } else {
             keepInChat(spanishSaid ? "No sé cuál es tu dirección de correo: conecta tu correo y vuelve a pedírmelo." : t("I don't know your own email address: connect your email and ask me again."));
           }
+          return;
+        }
+        // "The same to ana@example.com": the app copies it, on a card of its own, and it stands in the chat as one the
+        // engine wrote. An answer or a forwarded email is not for somebody else as it is.
+        if (mailDraft && toCard === "copy_to" && cardGoesTo && !mailDraft.inReplyTo && !mailDraft.forward) {
+          const { subject, body: text, to } = mailDraft;
+          const body = await invoke<string>("email_for_another", { body: text, to }).catch(() => text);
+          answerHere(draftText, subject ? `Subject: ${subject}\n\n${body}` : body);
+          setMailDraft({ to: cardGoesTo, subject, inReplyTo: "", body, stage: "ready" });
           return;
         }
         if (mailDraft?.stage === "ready" && editsTheDraft) {
