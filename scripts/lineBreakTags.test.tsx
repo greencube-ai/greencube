@@ -40,6 +40,8 @@ for (const [written, shown] of [
 }
 const sum = drawn("Left: $\\$70 - \\$25 = \\$45$.");
 assert.ok(sum.includes("katex") && !words(sum).includes("$$"), sum);
+const perLitre = drawn("Oil: $9 / 4 \\approx \\$2.25$");
+assert.ok(perLitre.includes("katex") && !words(perLitre).includes("approx"), perLitre);
 assert.ok(drawn("so $x = 4$ and $P(A|B)$").match(/class="katex"/g)?.length === 2);
 
 // An answer that cannot be drawn stands as it was written, until there is new text to try.

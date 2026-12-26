@@ -309,8 +309,8 @@ export function promoteInlineMath(text: string): string {
     // A "$" right before a digit opens a price and closes nothing: "| $68.40 | $820.80 |" showed "$$68.40".
     // An escaped dollar is a dollar: engines write "\\$3 y \\$15", and its backslash
     // read as LaTeX showed "$$3 y $$15" (E2B, robot, 2026-11-02).
-    .replace(/(?<![\\$])\$([^$\n]{1,200})\$(?![$\d])/g, (whole, body: string) =>
-      !body.endsWith("\\") && looksLikeInlineMath(body) ? `$$${chemistryUpright(body)}$$` : whole,
+    .replace(/(?<![\\$])\$((?:[^$\n\\]|\\.){1,200})\$(?![$\d])/g, (whole, body: string) =>
+      looksLikeInlineMath(body.split("\\$").join("")) ? `$$${chemistryUpright(body)}$$` : whole,
     )
     .replace(/(?<![\\$])\$([^$\n]{201,600})\$(?![$\d])/g, (whole, body: string) =>
       !body.endsWith("\\") && /\\[A-Za-z]{2,}/.test(body) && looksLikeInlineMath(body) ? `$$${body.trim()}$$` : whole,
