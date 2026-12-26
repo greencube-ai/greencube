@@ -1654,8 +1654,10 @@ fn known_catalog_filenames_lower() -> std::collections::HashSet<String> {
         for (part, _, _) in extra_split_parts(m) {
             set.insert(part.to_ascii_lowercase());
         }
-        if let Some((mtp, _, _)) = mtp_companion_asset(m.id) {
-            set.insert(mtp.to_ascii_lowercase());
+        for discrete in [false, true] {
+            if let Some(comp) = speculative_companion_asset(m.id, discrete) {
+                set.insert(comp.filename.to_ascii_lowercase());
+            }
         }
     }
     set
@@ -1675,6 +1677,9 @@ pub fn is_custom_gguf_candidate(filename: &str, size_bytes: u64) -> bool {
     if lower.contains("mmproj")
         || lower.starts_with("mtp-")
         || lower.contains("-mtp-")
+        || lower.contains("dflash")
+        || lower.contains("eagle3")
+        || lower.contains("eagle-3")
         || lower.contains("embed")
         || lower.contains("z_image")
         || lower.contains("flux")
@@ -2568,5 +2573,25 @@ mod tests {
             speculative_companion_asset("gemma4-26b-moe", false).unwrap().filename,
             "mtp-gemma-4-26B-A4B-it-Q8_0.gguf"
         );
+    }
+
+    #[test]
+    fn dflash_and_eagle3_companions_never_appear_as_custom_models() {
+        let large = 700 * 1024 * 1024u64;
+        for drafter in [
+            "qwen35-4b-dflash-Q8_0.gguf",
+            "dflash-Qwen4-35B-A3B-Q8_0.gguf",
+            "gemma4-26b-a4b-it-dflash-Q4_K_M.gguf",
+            "LFM3-1.7B-DFlash2-Q8_0.gguf",
+            "qwen35-9b-dflash-Q4_K_M.gguf",
+            "llama-3.1-8b-eagle3-Q8_0.gguf",
+            "custom-eagle-3-draft.gguf",
+        ] {
+            assert!(
+                !is_custom_gguf_candidate(drafter, large),
+                "speculative drafter {drafter} must never show up as a standalone chat model"
+            );
+        }
+        assert!(is_custom_gguf_candidate("My-Custom-7B-Q4_K_M.gguf", large));
     }
 }

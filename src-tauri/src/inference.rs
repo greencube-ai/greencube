@@ -223,7 +223,7 @@ fn mtp_draft_slot() -> &'static Mutex<Option<MtpDraftSlot>> {
     MTP_DRAFT_MODEL.get_or_init(|| Mutex::new(None))
 }
 
-fn mtp_enabled() -> bool {
+pub(crate) fn mtp_enabled() -> bool {
     !cfg!(test)
         && !is_force_processor_only()
         && !std::env::var("GREENCUBE_MTP").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
