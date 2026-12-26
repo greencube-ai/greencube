@@ -10489,8 +10489,12 @@ export default function MainArea({
           const kept = draft?.stage === "ready" && savedCards.find((c) => c.id === draft.cardId);
           return !!kept && messages.length - kept.position <= 2;
         });
+        // An email newer than the card has no address yet: one typed now is its own, and moves no card. Ana's email would
+        // have gone to the boss, whose email was just written.
+        const mailCard = mailDraft?.stage === "ready" ? savedCards.find((c) => c.id === mailDraft.cardId) : undefined;
+        const newerEmail = !!mailCard && messages.slice(mailCard.position).some((m) => m.role === "assistant" && (!!draftSubjectFrom(m.content) || SUBJECT_SHAPE.test(m.content)));
         const [toCard, cardGoesTo] = cardWaits
-          ? await invoke<[string, string | null]>("card_reply", { prompt: draftText, goesTo: mailDraft?.stage === "ready" ? mailDraft.to : null }).catch(() => ["other", null] as [string, null])
+          ? await invoke<[string, string | null]>("card_reply", { prompt: draftText, goesTo: mailCard && !newerEmail ? mailCard.to : null }).catch(() => ["other", null] as [string, null])
           : ["other", null];
         const hedged = /\b(no|not|don'?t|but|pero|però|wait|espera|menos|except|excepto|keep|deja|primero|first)\b/.test(said);
         const goAhead = short && !hedged && /^(ok(ay)?|vale|va|venga|dale|s[ií]|yes|yep|yeah|sure|go|adelante|endavant|d'acord|perfect[oe]?|confirm[oa]?|hazlo|do it|fes-?ho)\b/.test(said);
