@@ -283,7 +283,8 @@ pub fn more_than_one_email(answer: String, body: String, to: String, message: St
 }
 
 /// The text of a card that goes to somebody else from now on: its greeting no longer names the one it went to. "Hola Pablo,"
-/// stood on the card moved to Clara. The new name is not guessed from the address ("office@…"): "Hola,".
+/// stood on the card moved to Clara. The new name is not guessed from the address ("office@…"): "Hola,". "Dear," is no
+/// greeting without a name, and goes.
 #[tauri::command]
 pub fn email_for_another(body: String, to: String) -> String {
     let start = body.len() - body.trim_start().len();
@@ -293,7 +294,8 @@ pub fn email_for_another(body: String, to: String) -> String {
     let words: Vec<&str> = greeting.split_whitespace().collect();
     let named = |word: &&str| normalize(word).split_whitespace().any(|part| names.iter().any(|name| name == part));
     let Some(at) = words.iter().position(named).filter(|_| words.len() <= 5) else { return body };
-    if at == 0 {
+    const STAND_ALONE: &[&str] = &["hi", "hello", "hey", "hola", "ei", "bones", "buenas", "bonjour", "salut", "coucou", "hallo", "moin", "servus", "ciao", "salve", "ola", "hoi", "hej", "czesc"];
+    if at == 0 || (at == 1 && !STAND_ALONE.contains(&normalize(words[0]).trim())) {
         return body[end..].trim_start().to_string();
     }
     let mark = greeting.trim_end().chars().next_back().filter(|c| !c.is_alphanumeric()).map(String::from).unwrap_or_default();
@@ -591,9 +593,11 @@ mod tests {
     fn a_card_moved_to_another_greets_nobody_by_name() {
         let moved = |body: &str, to: &str| email_for_another(body.to_string(), to.to_string());
         assert_eq!(moved("Hola Pablo,\n\nLa llave está en el buzón.", "pablo@example.org"), "Hola,\n\nLa llave está en el buzón.");
-        assert_eq!(moved("Dear Pablo Ruiz:\n\nThe key is there.", "pablo.ruiz@example.org"), "Dear:\n\nThe key is there.");
+        assert_eq!(moved("Dear Pablo Ruiz:\n\nThe key is there.", "pablo.ruiz@example.org"), "The key is there.");
         assert_eq!(moved("Hi Sara and Tom,\nDinner is at 9.", "sara@example.org, tom@example.org"), "Hi,\nDinner is at 9.");
         assert_eq!(moved("Pablo,\n\nThe key is there.", "pablo@example.org"), "The key is there.");
+        assert_eq!(moved("Estimado Pablo,\n\nLa llave está ahí.", "pablo@example.org"), "La llave está ahí.");
+        assert_eq!(moved("Bon dia Pablo,\n\nLa clau és allà.", "pablo@example.org"), "Bon dia,\n\nLa clau és allà.");
         for as_it_is in ["Hi,\n\nPablo has the key.", "Pablo knows where the key is, so please ask him.", "Hola Marta,\n\nHola.", ""] {
             assert_eq!(moved(as_it_is, "pablo@example.org"), as_it_is);
         }
