@@ -3263,6 +3263,19 @@ mod launch_memory_tests {
 
     #[test]
     fn rung1_proves_headroom_for_large_dflash_drafters_and_falls_back_when_tight() {
+        use super::{
+            FitAttemptOutcome, FitLadderPolicy, FitProbeError, FitRung, IDEAL_MARGIN_BYTES,
+            run_fit_ladder,
+        };
+        let full_outcome = |n_ctx: u32| FitAttemptOutcome {
+            params: (),
+            every_layer_on_card: true,
+            raw_n_gpu_layers: -1,
+            n_ctx,
+            experts_in_memory: false,
+            buft_override_count: 0,
+        };
+
         let dflash_bytes: u64 = 685_133_504; // Qwen 3.5 4B DFlash Q8_0 (~654 MiB)
         let expected_margin = super::roomy_drafter_margin_bytes(dflash_bytes)
             .expect("654 MiB drafter exceeds 512 MiB default Rung 1 slice");
@@ -3281,7 +3294,7 @@ mod launch_memory_tests {
         let mut roomy_margins = Vec::new();
         let roomy = run_fit_ladder(policy, |spec| {
             roomy_margins.push(spec.margin_bytes);
-            Ok(outcome(-1, 32_768))
+            Ok(full_outcome(32_768))
         })
         .expect("roomy Rung 1 win");
         assert_eq!(roomy_margins, vec![IDEAL_MARGIN_BYTES, expected_margin]);
@@ -3292,7 +3305,7 @@ mod launch_memory_tests {
         // Tight GPU: 1536 MiB fits, `expected_margin` does not -> still wins Rung 1 with GPU drafter OFF.
         let tight = run_fit_ladder(policy, |spec| {
             if spec.margin_bytes == IDEAL_MARGIN_BYTES {
-                Ok(outcome(-1, 16_384))
+                Ok(full_outcome(16_384))
             } else {
                 Err(FitProbeError::NoFit)
             }
