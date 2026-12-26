@@ -25,6 +25,12 @@ const NAMES: &[(&str, &str)] = &[
     ("€", "eur"), ("$", "usd"), ("£", "gbp"), ("¥", "jpy"),
 ];
 
+/// Whether a price is written in this text: the name or the sign of a currency.
+pub fn names_money(text: &str) -> bool {
+    let plain = without_accents(&text.to_lowercase());
+    plain.contains(['€', '$', '£', '¥']) || plain.split(|c: char| !c.is_alphanumeric()).any(|word| NAMES.iter().any(|(name, _)| *name == word))
+}
+
 const INTO: &[&str] = &["to", "in", "into", "en", "a", "->", "em", "naar"];
 const HOW_MANY: &[&str] = &["many", "much", "cuantos", "cuantas", "quants", "quantes", "combien", "viel", "viele", "quanti", "quante", "quantos", "quantas", "hoeveel"];
 

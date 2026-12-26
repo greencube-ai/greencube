@@ -14397,6 +14397,8 @@ fn build_chat_system_block(
     // A name the person gave in this chat ("my name is Carla"): the saved one
     // is left out, so the chat's own answer is the only one.
     name_given_in_chat: bool,
+    // The prices of this turn are the person's own (`prices_are_theirs`).
+    prices_given: bool,
 ) -> ChatSystemBlock {
     // Blocks that depend on what was JUST typed are collected separately and
     // placed at the very end of the prompt instead of in the middle of it.
@@ -14838,17 +14840,35 @@ The person asked to be called {called}: call them that.")),
 
     // Local engines only: a cloud turn has its own identity addendum.
     if local_model_path.is_some() {
-        per_turn.push_str(online_state_line(online_switch_shown_on()));
+        per_turn.push_str(online_state_line(online_switch_shown_on(), prices_given));
     }
 
     ChatSystemBlock { system, personal, per_turn }
 }
 
+/// The prices this turn is about are the ones the person typed, now or for the table above, not ones to look up.
+fn prices_are_theirs(prompt: &str, history: &[db::StoredMessage]) -> bool {
+    if asks_about_live_now(prompt) || asks_for_the_newest(prompt) {
+        return false;
+    }
+    let table_above = || history.iter().rev().find(|m| m.role == "assistant").is_some_and(|m| !crate::chat_table::tables(&m.content).is_empty());
+    crate::typed_figures::gives_prices(prompt)
+        || (short_and_not_about_code(prompt) && table_above() && history.iter().rev().filter(|m| m.role == "user").take(4).any(|m| crate::typed_figures::gives_prices(&m.content)))
+}
+
 /// What the model is told about the Online switch, every turn, at the end of the
 /// prompt. At the end because the switch can change mid-chat, and anything that
 /// changes must not sit in front of the text the model can skip re-reading.
-fn online_state_line(online: bool) -> &'static str {
-    if online {
+fn online_state_line(online: bool, prices_given: bool) -> &'static str {
+    if prices_given {
+        // Told how to give prices it does not know, Qwen put "these are estimates and may be out of date" under every
+        // table of prices the person had typed.
+        if online {
+            "\n- Online is ON. When no search results came with this message, never say you searched, checked or found anything."
+        } else {
+            "\n- Online is OFF: answer from what you know."
+        }
+    } else if online {
         // The second sentence exists because of a real chat: asked for the cheapest Alicante–Brussels flights, nothing
         // was looked up, and the model answered "I will search… here are the flight options I found" with a table of
         // invented Ryanair and Vueling fares. Told only that GreenCube CAN look things up, it played the part.
@@ -16093,6 +16113,7 @@ fn apply_chat_template_fitted(
         memory_was_saved_for(new_user_message),
         Some(model_path),
         name_given_in_chat(history, new_user_message),
+        prices_are_theirs(new_user_message, history),
     );
     let mut per_turn = system.per_turn;
     if let Some(note) = ABOUT_EMAIL.read().ok().and_then(|note| note.clone()) {
@@ -16659,6 +16680,7 @@ fn build_cloud_chat_context(
         memory_was_saved_for(new_user_message),
         None, // cloud turn: no local engine to name
         name_given_in_chat(history, new_user_message),
+        false,
     )
     .combined();
     system.push_str(&policy::cloud_identity_addendum(provider, model));
@@ -55833,7 +55855,7 @@ pub fn send_message_streaming(
                             // "what do you think, is it good?" under a deck got the offline note: the card's words,
                             // given for the question, read as a web question.
                             && !(asks_about_the_card_itself(&attachment_free_classification_text(&prompt)) && !artifacts_here.is_empty())
-                            && (asks_about_now || admits_no_live_information(&full_response[answer_start.min(full_response.len())..]))
+                            && (asks_about_now || (!prices_are_theirs(&prompt, &history) && admits_no_live_information(&full_response[answer_start.min(full_response.len())..])))
                             && !contains_artifact_block(&full_response)
                             // The app's own "kept the card as it was" needs no web.
                             && !is_kept_card_note(&full_response[answer_start.min(full_response.len())..])
@@ -64213,6 +64235,7 @@ Edited in Obsidian";
             false,
             Some(MODEL),
             false,
+            false,
         ).combined();
         let verbatim = apply_model_template(
             &system,
@@ -64257,6 +64280,7 @@ Edited in Obsidian";
                 false,
                 false,
                 Some(MODEL),
+                false,
                 false,
             ).combined())
         };
@@ -64391,6 +64415,7 @@ Edited in Obsidian";
             false,
             Some(MODEL),
             false,
+            false,
         ).combined();
         assert!(
             system.contains("Straight answers:"),
@@ -64489,6 +64514,7 @@ Edited in Obsidian";
             false,
             Some(MODEL),
             false,
+            false,
         ).combined();
         assert!(
             system.contains("What you learned stops well before today"),
@@ -64575,6 +64601,7 @@ Edited in Obsidian";
             false,
             false,
             Some(MODEL),
+            false,
             false,
         )
         .combined();
@@ -64670,6 +64697,7 @@ Edited in Obsidian";
             false,
             Some(MODEL),
             false,
+            false,
         ).combined();
 
         let prompt = apply_model_template(&system, &[], question, MODEL, false, None);
@@ -64739,6 +64767,7 @@ Edited in Obsidian";
             false,
             false,
             Some(MODEL),
+            false,
             false,
         ).combined();
         let without_block = with_block
@@ -65108,6 +65137,7 @@ what is this".to_string() },
             false,
             Some("qwen-test.gguf"),
             false,
+            false,
         ).combined();
         let with_card = build_chat_system_block(
             &[],
@@ -65121,6 +65151,7 @@ what is this".to_string() },
             false,
             false,
             Some("qwen-test.gguf"),
+            false,
             false,
         ).combined();
         assert!(!plain.contains("greencube_artifact"));
@@ -65174,6 +65205,7 @@ what is this".to_string() },
                 wants_deck,
                 false,
                 Some("gemma-test.gguf"),
+                false,
                 false,
             )
             .combined()
@@ -65357,6 +65389,7 @@ what is this".to_string() },
                 false,
                 remember,
                 Some("gemma-test.gguf"),
+                false,
                 false,
             )
         };
@@ -65670,6 +65703,7 @@ what is this".to_string() },
             false,
             Some("gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"),
             false,
+            false,
         ).combined();
         assert!(
             !quiet.contains("made by its founder Hector Gras"),
@@ -65702,6 +65736,7 @@ what is this".to_string() },
                 false,
                 Some("gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"),
                 false,
+                false,
             ).combined();
             assert!(
                 system.contains("made by its founder Hector Gras, who is not the person you"),
@@ -65731,6 +65766,7 @@ what is this".to_string() },
                 false,
                 false,
                 Some(model_path),
+                false,
                 false,
             ).combined()
         };
@@ -66205,6 +66241,7 @@ what is this".to_string() },
                 false,
                 false,
                 Some("gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"),
+                false,
                 false,
             ).combined()
         };
@@ -67316,6 +67353,7 @@ MEIOSIS I (division reduccional: se separan los cromosomas homologos)
             true,
             Some("Llama-3.2-3B-Instruct-Q4_K_M.gguf"),
             false,
+            false,
         ).combined();
         // The chat path saves an explicit "remember that …" on arrival, so the
         // model confirms it rather than telling the person to do it themselves.
@@ -67380,6 +67418,7 @@ MEIOSIS I (division reduccional: se separan los cromosomas homologos)
                 false,
                 Some(engine),
                 false,
+                false,
             ).combined();
             assert!(
                 system.contains("Is allergic to peanuts."),
@@ -67405,6 +67444,7 @@ MEIOSIS I (division reduccional: se separan los cromosomas homologos)
             false,
             false,
             Some("qwen-test.gguf"),
+            false,
             false,
         ).combined();
         let forbids_web_pages = system.contains("NEVER build a web page");
@@ -67884,12 +67924,12 @@ Sources: https://realmadrid.com/example";
 
     #[test]
     fn the_model_knows_whether_it_is_online_and_what_greencube_is() {
-        assert!(super::online_state_line(true).contains("Online is ON"));
-        assert!(super::online_state_line(true).contains("Never say you have no internet"));
-        assert!(super::online_state_line(false).contains("Online is OFF"));
+        assert!(super::online_state_line(true, false).contains("Online is ON"));
+        assert!(super::online_state_line(true, false).contains("Never say you have no internet"));
+        assert!(super::online_state_line(false, false).contains("Online is OFF"));
         // Offline, a guess may be given but never passed off as a forecast: a real user asked for Alicante's weekend
         // weather and got typical temperatures presented as THE forecast.
-        let offline = super::online_state_line(false);
+        let offline = super::online_state_line(false, false);
         assert!(offline.contains("weather"));
         assert!(offline.contains("estimate"));
         assert!(offline.split_whitespace().count() <= 45, "read again on every message");
@@ -68016,7 +68056,7 @@ Sources: https://realmadrid.com/example";
             None
         );
         // Online, a guess must never be passed off as a search that happened.
-        let online = super::online_state_line(true);
+        let online = super::online_state_line(true, false);
         assert!(online.contains("never say you searched"));
         assert!(online.contains("Would you like me to do a live web search?"));
         assert!(super::assistant_message_requests_live_lookup(

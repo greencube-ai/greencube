@@ -29,6 +29,26 @@ pub fn too_many(missing: usize, table: &Value) -> bool {
     missing >= 2 && missing * 2 >= table["rows"].as_array().map_or(0, Vec::len)
 }
 
+/// Whether the message gives a list of prices ("rope 8.20 EUR, tent 95 EUR, stove 31 EUR"): three things, each with its own.
+pub fn gives_prices(message: &str) -> bool {
+    let things = message.split(['\n', ';']).flat_map(|line| line.split(", "));
+    let priced = |thing: &&str| {
+        let figures = thing.split_whitespace().filter(|word| word.contains(|c: char| c.is_ascii_digit())).collect::<Vec<_>>();
+        thing.split(|c: char| !c.is_alphabetic()).any(|word| word.chars().count() >= 3 && !crate::currency::names_money(word))
+            && !figures.is_empty()
+            && (crate::currency::names_money(thing) || figures.iter().any(|figure| to_the_cent(figure)))
+    };
+    things.filter(priced).nth(2).is_some()
+}
+
+/// "68.40" and "68,40".
+fn to_the_cent(figure: &str) -> bool {
+    let figure = figure.trim_matches(|c: char| !c.is_ascii_digit());
+    figure.rsplit_once(['.', ',']).is_some_and(|(whole, cents)| {
+        cents.len() == 2 && [whole, cents].iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+    })
+}
+
 fn text(cell: &Value) -> String {
     cell.as_str().map_or_else(|| cell.to_string(), str::to_string)
 }
@@ -104,6 +124,16 @@ mod tests {
         // One of them taken into the name.
         assert_eq!(lost(ask, columns.clone(), json!([["Arc lamp hall 40", "Hall", "?"], ["Globe", "Attic", "?"], ["Reed lamp", "Porch", "?"]])), Some(2));
         assert_eq!(lost(ask, columns, json!([["Arc lamp", "Hall", "40 W"], ["Globe", "Attic", 25], ["Reed lamp", "Porch", "15"]])), None);
+    }
+
+    #[test]
+    fn a_list_of_prices_is_told_from_a_question_about_them() {
+        assert!(gives_prices("table of my gear: rope 8.20 EUR, tent 95 EUR, stove 31 EUR"));
+        assert!(gives_prices("corda 8,20\nllanterna 12,50\nfogonet 31,00"));
+        assert!(gives_prices("cuerda 8 €, tienda 95 € y mochila, hornillo 31 €"));
+        assert!(!gives_prices("what do a rope, a tent and a stove cost in euros"));
+        assert!(!gives_prices("price in euros of the model 16, the model 17, the model 18"));
+        assert!(!gives_prices("a flight for less than 90 euros"));
     }
 
     #[test]
