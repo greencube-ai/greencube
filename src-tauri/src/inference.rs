@@ -1664,7 +1664,11 @@ fn prepare_helper(backend: &LlamaBackend, model: &LlamaModel) -> Result<()> {
     mtp.process(&batch)?;
     for _ in 0..2 {
         let at = read.len() as i32;
-        let Some(guess) = mtp.draft(at, word, &read, n_max as usize)?.first().copied() else { break };
+        let drafted = mtp.draft(at, word, &read, n_max as usize)?;
+        if helper.kind.is_block_drafter() {
+            let _ = mtp.draft_context_mut().clear_kv_cache_seq(Some(0), Some(at as u32), None);
+        }
+        let Some(guess) = drafted.first().copied() else { break };
         batch.clear();
         batch.add(word, at, &[0], true)?;
         batch.add(guess, at + 1, &[0], true)?;
@@ -1710,18 +1714,26 @@ pub(crate) fn step_back_room() -> u32 {
 
 /// The room to take back a guess may cost this share of the engine's own size.
 const STEP_BACK_SHARE: u64 = 100;
+/// Full block_size=16 rewind room for hybrid models paired with DFlash/DFlash2 drafters
+/// (up to 15 rejected draft tokens in one verification batch).
+const DFLASH_STEP_BACK_ROOM: u32 = 16;
+const BLOCK_DRAFTER_STEP_BACK_SHARE: u64 = 50;
 
 fn step_back_is_cheap(extra: u64, engine: u64) -> bool {
     extra <= engine / STEP_BACK_SHARE
 }
 
+fn block_drafter_step_back_is_cheap(extra: u64, engine: u64) -> bool {
+    extra <= engine / BLOCK_DRAFTER_STEP_BACK_SHARE
+}
+
 /// Decide whether this engine's conversations keep room to take back wrong guesses.
-/// Only models with a running state (Qwen3.5, LFM2, Nemotron-H...) need it asked for.
+/// Only models with a running state (Qwen3.5, LFM2, LFM3, Nemotron-H...) need it asked for.
 /// Some keep a few numbers per word, others a whole copy of the state (Nemotron 3 Nano
 /// 4B: 81 MB grew to 568), so the difference is measured on two tiny conversations.
 /// Compared with the engine's size, not with free memory: the answer must stay the same
 /// between two starts, or the conversations saved on disk would no longer load.
-pub(crate) fn decide_step_back_room(backend: &LlamaBackend, model: &LlamaModel) {
+pub(crate) fn decide_step_back_room(backend: &LlamaBackend, model: &LlamaModel, model_path: &str) {
     let bytes = |room: u32| -> Option<u64> {
         let params = context_params_at(256, should_use_quantized_kv(model))
             .with_n_batch(32)
@@ -1730,19 +1742,46 @@ pub(crate) fn decide_step_back_room(backend: &LlamaBackend, model: &LlamaModel) 
         // llama.cpp gives no room to a model that cannot step back whatever it is asked.
         model.new_context(backend, params).ok().filter(|context| context.n_rs_seq() == room).map(|context| context.context_bytes() as u64)
     };
-    let wanted = PROMPT_LOOKUP_DRAFT as u32;
+    let has_block_drafter = mtp_enabled()
+        && speculative_companion_path(model_path, true).is_some_and(|p| {
+            llama_cpp_2::speculative::SpeculativeKind::infer_from_gguf(&p).is_block_drafter()
+        });
     let copies = prompt_lookup_enabled() && copying_pays_with_running_state(crate::runtime::gpu_layers_in_use(), crate::runtime::experts_run_from_memory());
-    let room = if !copies || can_rewind(model) {
+    let needs_room = (copies || (has_block_drafter && copying_pays_with_running_state(crate::runtime::gpu_layers_in_use(), crate::runtime::experts_run_from_memory()))) && !can_rewind(model);
+    let room = if !needs_room {
         0
-    } else if let (Some(without), Some(with)) = (bytes(0), bytes(wanted)) {
-        let extra = with.saturating_sub(without);
-        let cheap = step_back_is_cheap(extra, model.size());
-        log::info!(
-            "Room to take back {wanted} words: {} KB more per conversation, {}",
-            extra / 1024,
-            if cheap { "kept" } else { "too much for this engine, so no guessing from the text" }
-        );
-        if cheap { wanted } else { 0 }
+    } else if let Some(without) = bytes(0) {
+        let mut chosen = 0u32;
+        if has_block_drafter {
+            if let Some(with_block) = bytes(DFLASH_STEP_BACK_ROOM) {
+                let extra = with_block.saturating_sub(without);
+                let cheap = block_drafter_step_back_is_cheap(extra, model.size());
+                log::info!(
+                    "Room to take back {DFLASH_STEP_BACK_ROOM} words (block drafter): {} KB more per conversation, {}",
+                    extra / 1024,
+                    if cheap { "kept" } else { "too much for this engine, checking 6-word room" }
+                );
+                if cheap {
+                    chosen = DFLASH_STEP_BACK_ROOM;
+                }
+            }
+        }
+        if chosen == 0 && copies {
+            let wanted = PROMPT_LOOKUP_DRAFT as u32;
+            if let Some(with) = bytes(wanted) {
+                let extra = with.saturating_sub(without);
+                let cheap = step_back_is_cheap(extra, model.size());
+                log::info!(
+                    "Room to take back {wanted} words: {} KB more per conversation, {}",
+                    extra / 1024,
+                    if cheap { "kept" } else { "too much for this engine, so no guessing from the text" }
+                );
+                if cheap {
+                    chosen = wanted;
+                }
+            }
+        }
+        chosen
     } else {
         0
     };
@@ -4738,8 +4777,14 @@ where
         let mtp = handle.mtp_mut().expect("checked above");
         let _ = mtp.begin(&tokens);
         let mut next_token = sampler.pick_ith(mtp.target_context(), -1);
-        let deepest = mtp.n_max();
-        let mut verify_batch = LlamaBatch::new(deepest.max(PROMPT_LOOKUP_DRAFT) + 1, 1);
+        let raw_deepest = mtp.n_max();
+        let step_back_cap = if can_rewind(model) {
+            raw_deepest
+        } else {
+            mtp.target_context().n_rs_seq() as usize
+        };
+        let deepest = raw_deepest.min(step_back_cap);
+        let mut verify_batch = LlamaBatch::new(raw_deepest.max(PROMPT_LOOKUP_DRAFT) + 1, 1);
         let mut accepted_batch = LlamaBatch::new(PROMPT_LOOKUP_DRAFT + 1, 1);
         let mut drafted_total = 0usize;
         let mut accepted_total = 0usize;
@@ -4831,7 +4876,20 @@ where
                 if guesses == 0 {
                     Vec::new()
                 } else {
-                    mtp.draft(n_cur, next_token, &read_tokens, guesses.min(rem_after)).unwrap_or_default()
+                    let drafted = mtp
+                        .draft(n_cur, next_token, &read_tokens, guesses.min(rem_after))
+                        .unwrap_or_default();
+                    if is_block_drafter {
+                        // DFlash/DFlash2/DSpark/LiliCorr write their temporary noise block at
+                        // `n_cur..` into `ctx_dft`'s KV cache during `draft()`. Clear those
+                        // noise slots before `process(&verify_batch)` injects real target
+                        // features starting at `n_cur` (otherwise llama_batch_allocr rejects
+                        // non-consecutive positions).
+                        let _ = mtp
+                            .draft_context_mut()
+                            .clear_kv_cache_seq(Some(0), Some(n_cur as u32), None);
+                    }
+                    drafted
                 }
             } else {
                 Vec::new()
@@ -4922,6 +4980,15 @@ where
 
             if (n_accepted as usize) < draft.len() {
                 undo_guesses(mtp.target_context_mut(), n_cur)?;
+                if !mtp.kind().needs_mtp_context() {
+                    // `process(&verify_batch)` injected target features for every verified
+                    // position including rejected drafts; trim standalone draft KV caches
+                    // (DFlash, DFlash2, EAGLE-3, Simple) to `n_cur` so the next step stays
+                    // consecutive with `target_ctx`.
+                    let _ = mtp
+                        .draft_context_mut()
+                        .clear_kv_cache_seq(Some(0), Some(n_cur as u32), None);
+                }
             }
             if mtp_draft_pending {
                 let _ = mtp.accept(n_accepted);
@@ -5927,6 +5994,10 @@ mod forced_artifact_grammar_tests {
         assert!(step_back_is_cheap(9 * MB, 2_600 * MB));
         assert!(step_back_is_cheap(4 * MB, 1_000 * MB));
         assert!(!step_back_is_cheap(487 * MB, 2_700 * MB));
+        // Full 16-word DFlash/DFlash2 rewind room on Qwen 3.5 4B (~25 MB) & LFM3 1.7B (~10 MB).
+        assert!(super::block_drafter_step_back_is_cheap(26 * MB, 2_600 * MB));
+        assert!(super::block_drafter_step_back_is_cheap(10 * MB, 1_090 * MB));
+        assert!(!super::block_drafter_step_back_is_cheap(487 * MB, 2_700 * MB));
     }
 
     #[test]

@@ -49,6 +49,8 @@ fn main() {
     let path = args.next().expect("usage: serve_model <engine.gguf> [port] [window]");
     let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(model_server::DEFAULT_PORT);
     let loaded = app_lib::runtime::load_model(&path).expect("model load failed");
+    let use_gpu = !matches!(loaded.acceleration, app_lib::runtime::AccelerationMode::Cpu);
+    app_lib::inference::load_mtp_companion(loaded.backend, &loaded.model, &path, use_gpu);
     let n_ctx = args.next().and_then(|w| w.parse().ok()).unwrap_or_else(|| app_lib::commands::ctx_size_for(&path));
     let window = app_lib::inference::window_now(&loaded.model, n_ctx);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).expect("port taken");

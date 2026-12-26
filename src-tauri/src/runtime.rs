@@ -1087,6 +1087,23 @@ fn gpu_mtp_fits_headroom(
             <= RUNG2_GPU_MTP_MAX_BYTES
 }
 
+/// Required VRAM margin on Rung 1 to prove a companion drafter larger than 512 MiB
+/// (for example Qwen 3.5 4B DFlash Q8_0 at 654 MiB) still fits alongside runtime
+/// compute overhead (256 MiB) and 768 MiB of OS headroom. Returns `None` when the
+/// drafter already fits inside `IDEAL_MARGIN_BYTES` or exceeds the 4 GiB sanity cap.
+fn roomy_drafter_margin_bytes(mtp_companion_bytes: u64) -> Option<usize> {
+    const MAX_DRAFTER_MARGIN_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+    if mtp_companion_bytes == 0 {
+        return None;
+    }
+    let needed = mtp_companion_bytes.saturating_add(MTP_RUNTIME_OVERHEAD_BYTES);
+    if needed <= RUNG2_GPU_MTP_MAX_BYTES {
+        return None;
+    }
+    let total = (TIGHT_MARGIN_BYTES as u64).saturating_add(needed);
+    (total <= MAX_DRAFTER_MARGIN_BYTES).then_some(total as usize)
+}
+
 /// Pure 4-rung Auto-Fit Ladder priority engine (all layers on GPU beats every
 /// other knob by 3-6x):
 /// - Rung 1 (ideal): hardware-preferred KV (Q8_0 on iGPU / `GREENCUBE_KV=q8`,
@@ -1188,6 +1205,44 @@ where
                     outcome.experts_in_memory,
                     policy.mtp_companion_bytes,
                 );
+                // Drafters > 512 MiB (e.g. Qwen 3.5 4B DFlash Q8_0 at 654 MiB) do not
+                // fit inside the default 768 MiB headroom slice of Rung 1's 1536 MiB
+                // margin. Verify with one quick Rung 1 probe at the exact margin needed
+                // (`drafter + 256 MiB scratch + 768 MiB OS headroom`) so roomy cards
+                // enable GPU DFlash while tight cards keep `gpu_mtp_allowed = false`.
+                if !mtp_ok
+                    && !outcome.experts_in_memory
+                    && fit_window >= RUNG2_GPU_MTP_MIN_CTX
+                {
+                    if let Some(drafter_margin) = roomy_drafter_margin_bytes(policy.mtp_companion_bytes) {
+                        let drafter_spec = FitAttemptSpec {
+                            kv: r1_probe_kv,
+                            margin_bytes: drafter_margin,
+                            window: FitWindow::Roomy,
+                            yes_or_no: quick,
+                        };
+                        if let Ok(d_out) = probe(drafter_spec) {
+                            let d_window = normalize_fit_window(d_out.n_ctx);
+                            if d_out.every_layer_on_card
+                                && !d_out.experts_in_memory
+                                && d_window >= RUNG2_GPU_MTP_MIN_CTX
+                            {
+                                return Some(FitLadderResult {
+                                    params: d_out.params,
+                                    fitted_layers: fitted_layer_count(d_out.raw_n_gpu_layers),
+                                    fit_window: d_window,
+                                    experts_in_memory: d_out.experts_in_memory,
+                                    buft_override_count: d_out.buft_override_count,
+                                    rung: FitRung::Rung1Ideal,
+                                    kv_mode: r1_kv_mode,
+                                    margin_bytes: drafter_margin,
+                                    gpu_mtp_allowed: true,
+                                    winning_spec: drafter_spec,
+                                });
+                            }
+                        }
+                    }
+                }
                 return Some(FitLadderResult {
                     params: outcome.params,
                     fitted_layers: fitted_layer_count(outcome.raw_n_gpu_layers),
@@ -1657,7 +1712,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                 // "All of it" (u32::MAX) becomes the real number, and an engine
                 // trained for less than `GOOD_FIT_CONTEXT` keeps its own limit.
                 FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
-                crate::inference::decide_step_back_room(backend, &model);
+                crate::inference::decide_step_back_room(backend, &model, path);
                 log::info!("Loaded model with Metal acceleration ({on_card}/{total} layers)");
                 return Ok(LoadedLlama {
                     _resident_guard: ResidentDropGuard(model.identity_key()),
@@ -1769,7 +1824,7 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                     // "All of it" (u32::MAX) becomes the real number, and an engine
                     // trained for less than `GOOD_FIT_CONTEXT` keeps its own limit.
                     FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
-                    crate::inference::decide_step_back_room(backend, &model);
+                    crate::inference::decide_step_back_room(backend, &model, path);
                     // Loaded, and no room left beside it for even the smallest
                     // conversation: every answer would come back empty. LFM2.5
                     // 24B (14.5 GB) filled a laptop's built-in graphics this way
@@ -2141,7 +2196,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
             if resident {
                 reset_fit_state(false);
                 remember_gpu_layers((0, model.n_layer()));
-                crate::inference::decide_step_back_room(backend, &model);
+                crate::inference::decide_step_back_room(backend, &model, path);
                 give_back_file_pages();
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
@@ -2185,7 +2240,7 @@ fn load_on_cpu(backend: &'static LlamaBackend, path: &str, resident: bool, fills
             if resident {
                 reset_fit_state(false);
                 remember_gpu_layers((0, model.n_layer()));
-                crate::inference::decide_step_back_room(backend, &model);
+                crate::inference::decide_step_back_room(backend, &model, path);
                 measure_ram_cost(backend, &model, path, private_before_load, u32::MAX);
             }
             Ok(LoadedLlama {
@@ -3204,5 +3259,47 @@ mod launch_memory_tests {
         }];
         assert_eq!(super::find_fresh_fit_hint(&fresh, &key, now), Some(r3_hint));
         assert_eq!(super::find_fresh_fit_hint(&expired, &key, now), None);
+    }
+
+    #[test]
+    fn rung1_proves_headroom_for_large_dflash_drafters_and_falls_back_when_tight() {
+        let dflash_bytes: u64 = 685_133_504; // Qwen 3.5 4B DFlash Q8_0 (~654 MiB)
+        let expected_margin = super::roomy_drafter_margin_bytes(dflash_bytes)
+            .expect("654 MiB drafter exceeds 512 MiB default Rung 1 slice");
+        assert!(expected_margin > IDEAL_MARGIN_BYTES);
+        assert_eq!(super::roomy_drafter_margin_bytes(444 * 1024 * 1024), None);
+
+        let policy = FitLadderPolicy {
+            prefer_f16_amd_vulkan: false,
+            allow_q8_kv: true,
+            prefer_q8_kv: false,
+            mtp_companion_bytes: dflash_bytes,
+            one_card: true,
+        };
+
+        // Roomy GPU (e.g. 8-24 GB): follow-up probe at `expected_margin` fits -> GPU DFlash allowed.
+        let mut roomy_margins = Vec::new();
+        let roomy = run_fit_ladder(policy, |spec| {
+            roomy_margins.push(spec.margin_bytes);
+            Ok(outcome(-1, 32_768))
+        })
+        .expect("roomy Rung 1 win");
+        assert_eq!(roomy_margins, vec![IDEAL_MARGIN_BYTES, expected_margin]);
+        assert_eq!(roomy.rung, FitRung::Rung1Ideal);
+        assert_eq!(roomy.margin_bytes, expected_margin);
+        assert!(roomy.gpu_mtp_allowed);
+
+        // Tight GPU: 1536 MiB fits, `expected_margin` does not -> still wins Rung 1 with GPU drafter OFF.
+        let tight = run_fit_ladder(policy, |spec| {
+            if spec.margin_bytes == IDEAL_MARGIN_BYTES {
+                Ok(outcome(-1, 16_384))
+            } else {
+                Err(FitProbeError::NoFit)
+            }
+        })
+        .expect("tight Rung 1 fallback");
+        assert_eq!(tight.rung, FitRung::Rung1Ideal);
+        assert_eq!(tight.margin_bytes, IDEAL_MARGIN_BYTES);
+        assert!(!tight.gpu_mtp_allowed);
     }
 }
