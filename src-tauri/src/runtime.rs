@@ -2368,12 +2368,31 @@ mod tests {
         assert_eq!(win_tight_r1.rung, FitRung::Rung1Ideal);
         assert!(!win_tight_r1.gpu_mtp_allowed, "tight 4k Rung 1 must not let GPU MTP erode margin");
 
+        // A >512 MiB drafter (e.g. DFlash Q8_0 at 654 MiB) stays OFF on Rung 1 when
+        // VRAM cannot absorb the wider drafter margin, and turns ON when the wider
+        // margin probe proves `drafter + 256 MiB overhead + 768 MiB OS headroom` fits.
         let bulky_r1_policy = FitLadderPolicy {
             mtp_companion_bytes: 600 * 1024 * 1024, // 600 + 256 MiB overhead = 856 MiB > 768 MiB
             ..amd_policy
         };
-        let win_bulky_r1 = run_fit_ladder(bulky_r1_policy, |_| Ok(outcome(-1, 32_768))).expect("Rung 1 win");
-        assert!(!win_bulky_r1.gpu_mtp_allowed, "bulky MTP + runtime overhead must stay off GPU on Rung 1");
+        let win_bulky_r1_tight = run_fit_ladder(bulky_r1_policy, |spec| {
+            if spec.margin_bytes == IDEAL_MARGIN_BYTES {
+                Ok(outcome(-1, 32_768))
+            } else {
+                Err(FitProbeError::NoFit)
+            }
+        })
+        .expect("Rung 1 win");
+        assert!(
+            !win_bulky_r1_tight.gpu_mtp_allowed,
+            "bulky drafter must stay off GPU on Rung 1 when wider margin probe does not fit"
+        );
+        let win_bulky_r1_roomy = run_fit_ladder(bulky_r1_policy, |_| Ok(outcome(-1, 32_768)))
+            .expect("Rung 1 roomy win");
+        assert!(
+            win_bulky_r1_roomy.gpu_mtp_allowed,
+            "bulky drafter is allowed on Rung 1 once wider margin probe proves VRAM headroom"
+        );
 
         // Non-AMD-Vulkan discrete GPU (e.g. CUDA) leaves KV mode as Auto on Rung 1.
         let other_policy = FitLadderPolicy {
