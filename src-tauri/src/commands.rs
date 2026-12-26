@@ -51998,6 +51998,7 @@ pub fn send_message_streaming(
     });
     // A new email or a change to one, with the email it changes; an answer to somebody's email is not (see `email_ready`).
     let new_email = mail_block.as_deref().filter(|block| is_an_email_order(block)).map(email_to_change);
+    let new_email_goes_to = mail_block.as_deref().and_then(|block| block.lines().find_map(|line| line.strip_prefix("To: "))).unwrap_or_default().to_string();
     // "Dile a Laura que el jueves no puedo" came back as "Hola Hector, le diré a Laura que no puedes" inside the card:
     // the engine read it as a message to relay. It gets what to write instead, in the person's own words.
     let prompt = match mail_block.as_deref() {
@@ -56242,15 +56243,15 @@ pub fn send_message_streaming(
                             let asked = crate::email_ready::Asked { message: &typed_prompt, said: &said, given: &full_prompt, before, own_name: own_name.as_deref() };
                             plain = crate::email_ready::ready(&plain, &asked);
                             // No email, the app's own order, or the email before word for word: asked once more. The same again is what they want.
-                            let why = crate::email_ready::why_again(&plain, &asked, WRITE_A_NEW_EMAIL).map(|why| (why, NEW_EMAIL_NOTE.to_string()));
-                            let left_out = |email: &str| crate::email_ready::address_left_out(email, &asked);
-                            let why = why.or_else(|| Some(("the change left the address out", format!("(The email has to say {}.)", left_out(&plain)?))));
+                            let why = crate::email_ready::why_again(&plain, &asked, WRITE_A_NEW_EMAIL, &new_email_goes_to).map(|why| (why, NEW_EMAIL_NOTE.to_string()));
+                            let left_out = crate::email_ready::address_left_out(&plain, &asked);
+                            let why = why.or_else(|| Some(("the change left the address out", format!("(The email has to say {}.)", left_out?))));
                             if let Some((why, note)) = why {
                                 log::info!("[mail] {why}: asked once more");
                                 let stopped = || !generation_is_current() || stop_flag.load(Ordering::Relaxed);
                                 let again = crate::inference::generate_with_cancel(&ls.inner.backend, &ls.inner.model, &with_note(&note), 900, ls.context_size, stopped);
                                 let again = again.map(|again| crate::email_ready::ready(&plain_email_text(&again), &asked)).unwrap_or_default();
-                                if !stopped() && crate::new_email::opens_with_a_subject(&again) && !crate::email_ready::repeats_the_order(&again, WRITE_A_NEW_EMAIL) && left_out(&again).is_none() {
+                                if !stopped() && crate::email_ready::is_better(&again, &asked, WRITE_A_NEW_EMAIL, &new_email_goes_to) {
                                     plain = again;
                                 }
                             }
