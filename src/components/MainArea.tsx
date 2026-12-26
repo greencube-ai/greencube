@@ -5692,7 +5692,8 @@ function withoutCardText(content: string, cards: SavedCard[], index: number, ask
   if (!below && !above) return content;
   const catalan = /(?<!\p{L})((els|amb|perquè|teu|teva|aquí tens|respon|digues|escriu|dissabte|diumenge|dimecres|dijous|divendres|fes-ho|més)(?!\p{L})|[ldmt]'\p{L})/iu.test(asked);
   const spanish = !catalan && /[áéíóúñ¿¡]|\b(el|la|que|para|tu|hola|dile|contesta|responde|escribe|hazlo|más)\b/i.test(asked);
-  const again = below && cards.some((c) => c.kind === "mail" && c.status === "replaced" && c.position <= index);
+  // The card just before this one: after one change, every new email of the chat was called the updated version.
+  const again = below && cards.filter((c) => c.kind === "mail" && c.position <= index).sort((a, b) => a.position - b.position).at(-1)?.status === "replaced";
   if (again) {
     return catalan
       ? "Aquí tens la versió actualitzada, a la targeta de sota: revisa-la i prem **Envia**."
