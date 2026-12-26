@@ -760,6 +760,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_tray_words,
             email_ready::more_than_one_email,
+            email_ready::email_for_another,
             commands::take_low_memory_warning,
             commands::log_ui_crash,
             commands::get_model_info,

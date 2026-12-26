@@ -10598,7 +10598,8 @@ export default function MainArea({
           const spanishSaid = /[áéíóúñ]|\b(a mi|mismo|misma|correo|mejor)\b/.test(said);
           keepAsked(draftText);
           if (cardGoesTo) {
-            setMailDraft({ ...mailDraft, to: cardGoesTo });
+            const body = toCard === "to_another" ? await invoke<string>("email_for_another", { body: mailDraft.body, to: mailDraft.to }).catch(() => mailDraft.body) : mailDraft.body;
+            setMailDraft({ ...mailDraft, to: cardGoesTo, body });
             keepInChat(spanishSaid ? `Cambiado: ahora va a ${cardGoesTo}. Revísalo y pulsa **Enviar**.` : t("Changed: it now goes to {own}. Check it and press **Send**.", { own: cardGoesTo }));
           } else {
             keepInChat(spanishSaid ? "No sé cuál es tu dirección de correo: conecta tu correo y vuelve a pedírmelo." : t("I don't know your own email address: connect your email and ask me again."));

@@ -138,6 +138,24 @@ pub fn more_than_one_email(answer: String, body: String, to: String, message: St
     more_than_one(&answer, &body, &to, &message)
 }
 
+/// The text of a card that goes to somebody else from now on: its greeting no longer names the one it went to. "Hola Pablo,"
+/// stood on the card moved to Clara. The new name is not guessed from the address ("office@…"): "Hola,".
+#[tauri::command]
+pub fn email_for_another(body: String, to: String) -> String {
+    let start = body.len() - body.trim_start().len();
+    let end = body[start..].find('\n').map_or(body.len(), |line| start + line);
+    let greeting = &body[start..end];
+    let names: Vec<String> = addresses_in(&to).iter().filter_map(|address| first_name(address)).collect();
+    let words: Vec<&str> = greeting.split_whitespace().collect();
+    let named = |word: &&str| normalize(word).split_whitespace().any(|part| names.iter().any(|name| name == part));
+    let Some(at) = words.iter().position(named).filter(|_| words.len() <= 5) else { return body };
+    if at == 0 {
+        return body[end..].trim_start().to_string();
+    }
+    let mark = greeting.trim_end().chars().next_back().filter(|c| !c.is_alphanumeric()).map(String::from).unwrap_or_default();
+    format!("{}{mark}{}", words[..at].join(" ").trim_end_matches([',', ':']), &body[end..])
+}
+
 #[derive(PartialEq)]
 enum Named {
     Nobody,
@@ -423,6 +441,18 @@ mod tests {
 
     fn new(email: &str) -> String {
         ready(email, &Asked { message: "", said: "", given: "", before: None, own_name: None })
+    }
+
+    #[test]
+    fn a_card_moved_to_another_greets_nobody_by_name() {
+        let moved = |body: &str, to: &str| email_for_another(body.to_string(), to.to_string());
+        assert_eq!(moved("Hola Pablo,\n\nLa llave está en el buzón.", "pablo@example.org"), "Hola,\n\nLa llave está en el buzón.");
+        assert_eq!(moved("Dear Pablo Ruiz:\n\nThe key is there.", "pablo.ruiz@example.org"), "Dear:\n\nThe key is there.");
+        assert_eq!(moved("Hi Sara and Tom,\nDinner is at 9.", "sara@example.org, tom@example.org"), "Hi,\nDinner is at 9.");
+        assert_eq!(moved("Pablo,\n\nThe key is there.", "pablo@example.org"), "The key is there.");
+        for as_it_is in ["Hi,\n\nPablo has the key.", "Pablo knows where the key is, so please ask him.", "Hola Marta,\n\nHola.", ""] {
+            assert_eq!(moved(as_it_is, "pablo@example.org"), as_it_is);
+        }
     }
 
     #[test]
