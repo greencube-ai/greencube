@@ -44,6 +44,12 @@ fn amount(cell: &str) -> Option<Amount> {
     Some(Amount { value: plain.parse().ok()?, before: before.to_string(), after: after.to_string(), decimals, thousands, decimal })
 }
 
+/// A bare whole number that reads as a year.
+fn a_year(amount: &Amount) -> bool {
+    let bare = amount.before.trim().is_empty() && amount.after.trim().is_empty() && amount.decimals == 0 && amount.thousands.is_none();
+    bare && (1900.0..=2100.0).contains(&amount.value)
+}
+
 fn written(value: f64, like: &Amount) -> String {
     let fixed = format!("{:.*}", like.decimals, value);
     let (whole, frac) = fixed.split_once('.').map(|(w, f)| (w.to_string(), Some(f.to_string()))).unwrap_or((fixed.clone(), None));
@@ -100,6 +106,10 @@ fn wrong_totals(rows: &[Vec<String>]) -> Vec<(usize, usize, String)> {
             let parts: Vec<Option<Amount>> = rows[start..n].iter().filter(|r| !r.first().is_some_and(|l| is_subtotal(l))).map(|r| r.get(col).and_then(|c| amount(c))).collect();
             // Every row above has an amount here, written the same way, or nothing is touched.
             if parts.len() < 2 || parts.iter().any(|p| p.as_ref().is_none_or(|p| p.after.trim() != stated.after.trim() || p.before.trim() != stated.before.trim())) {
+                continue;
+            }
+            // "2026" beside every expense is a year: the app wrote 8104 under four of them.
+            if a_year(&stated) && parts.iter().flatten().all(a_year) {
                 continue;
             }
             let sum: f64 = parts.iter().flatten().map(|p| p.value).sum();
@@ -250,6 +260,9 @@ mod tests {
         assert_eq!(with_totals_checked("| a | b |\n|---|---|\n| x | 2 kg |\n| y | 3 g |\n| Total | 9 kg |"), None);
         // A row with no number: not a column to add.
         assert_eq!(with_totals_checked("| a | b |\n|---|---|\n| x | 2 |\n| y | varies |\n| Total | 9 |"), None);
+        // Years are not added up; amounts of that size are.
+        assert_eq!(with_totals_checked("| a | year |\n|---|---|\n| x | 2026 |\n| y | 2026 |\n| Total | 2026 |"), None);
+        assert!(with_totals_checked("| a | b |\n|---|---|\n| x | 2000 € |\n| y | 2010 € |\n| Total | 2026 € |").is_some());
         // Not a table.
         assert_eq!(with_totals_checked("Total: 9"), None);
     }
