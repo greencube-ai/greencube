@@ -56250,7 +56250,12 @@ pub fn send_message_streaming(
                                 log::info!("[mail] {why}: asked once more");
                                 let stopped = || !generation_is_current() || stop_flag.load(Ordering::Relaxed);
                                 let again = crate::inference::generate_with_cancel(&ls.inner.backend, &ls.inner.model, &with_note(&note), 900, ls.context_size, stopped);
-                                let again = again.map(|again| crate::email_ready::ready(&plain_email_text(&again), &asked)).unwrap_or_default();
+                                // Signed by the person, as the first answer is above, never by the app.
+                                let signed = |text: String| {
+                                    let text = without_app_signature(&text).unwrap_or(text);
+                                    stated_name(&prompt).or_else(known_user_name).and_then(|name| with_the_persons_name(&text, &name)).unwrap_or(text)
+                                };
+                                let again = again.map(|again| crate::email_ready::ready(&plain_email_text(&signed(again)), &asked)).unwrap_or_default();
                                 if !stopped() && crate::email_ready::is_better(&again, &asked, WRITE_A_NEW_EMAIL, &new_email_goes_to) {
                                     plain = again;
                                 }

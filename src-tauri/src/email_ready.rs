@@ -33,7 +33,7 @@ pub fn ready(email: &str, asked: &Asked) -> String {
     // Without its subject line it is no email yet, and the screen leaves it in the chat.
     let Some((first, body)) = email.split_once('\n') else { return email.to_string() };
     let Some((label, subject)) = subject_line(first) else { return email.to_string() };
-    let body = without_address_as_name(without_a_remark(body));
+    let body = without_address_as_name(without_a_remark(body, asked));
     let body = without_made_up_name(&body, asked);
     let body = asked.before.and_then(|(_, old_body)| with_the_addition_inside(&body, old_body)).unwrap_or(body);
     let body = if asked.before.is_none() { without_an_earlier_person(body, asked) } else { body };
@@ -85,15 +85,18 @@ fn without_an_earlier_person(body: String, asked: &Asked) -> String {
 }
 
 /// The text without "(Note: I do not know your name, so…)" under it, said to the person: one press would have sent it, or
-/// it read as a second email and there was no card.
-fn without_a_remark(body: &str) -> &str {
+/// it read as a second email and there was no card. Set apart by brackets or stars, or under the goodbye; a note the person
+/// asked for stays.
+fn without_a_remark<'a>(body: &'a str, asked: &Asked) -> &'a str {
     let text = body.trim_end();
     let Some((above, last)) = text.rsplit_once("\n\n") else { return body };
-    let inside = last.trim().strip_prefix('(').and_then(|inside| inside.strip_suffix(')'));
-    let a_remark = inside.is_some_and(|inside| {
-        let labelled = inside.lines().next().and_then(subject_line).is_some();
-        labelled && !is_a_postscript(inside) && inside.split_whitespace().count() >= 8
-    });
+    let last = last.trim();
+    let inside = last.trim_matches(['*', '_', '(', ')', ' ']);
+    let goodbye = above.trim_end().rsplit("\n\n").next().and_then(|paragraph| paragraph.trim().lines().next());
+    let set_apart = !last.starts_with(|c: char| c.is_alphanumeric()) || goodbye.is_some_and(|line| line.trim_end().ends_with(',') && has_few_words(line));
+    let label = inside.lines().next().and_then(subject_line).map(|(label, _)| normalize(label));
+    let their_own = label.as_ref().is_some_and(|label| format!(" {} ", normalize(asked.message)).contains(&format!(" {} ", label.trim())));
+    let a_remark = label.is_some() && !their_own && set_apart && !is_a_postscript(inside) && inside.split_whitespace().count() >= 8;
     if a_remark && above.chars().any(char::is_alphanumeric) { above.trim_end() } else { body }
 }
 
@@ -183,7 +186,10 @@ fn greets(email: &str, to: &str) -> bool {
 /// the email the user asked for]" with little around it.
 fn is_a_blank_to_fill(email: &str) -> bool {
     let (first, body) = email.split_once('\n').unwrap_or((email, ""));
-    let only_a_greeting = !body.trim().contains('\n') && has_few_words(body.trim()) && body.trim_end().ends_with(',');
+    // "Hola Hugo,", also with "Saludos," and a name under it.
+    let lines: Vec<&str> = body.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    let no_text = |lines: &[&str]| !lines.is_empty() && lines.iter().all(|line| line.ends_with(',') && has_few_words(line));
+    let only_a_greeting = no_text(&lines) || lines.split_last().is_some_and(|(name, above)| above.len() >= 2 && no_text(above) && name.split_whitespace().count() <= 3);
     if only_a_greeting || subject_line(first).is_some_and(|(_, subject)| subject.starts_with('[') && subject.ends_with(']')) {
         return true;
     }
@@ -633,7 +639,9 @@ mod tests {
         assert_eq!(why("Subject: Permit\n\nHi Rosa,\n\nThe permit is here. Put a short subject on yours too.", None), None);
         assert_eq!(why("Subject: Permit\n\nThe permit for [street and number, please] is here, and you can come for it on Monday.", None), None);
         assert_eq!(why("I cannot send emails.", Some(("Permit", "Hi."))), None, "the card there keeps its text");
-        assert!(why("Subject: Permit\n\nHi Rosa,", None).is_some());
+        for no_text in ["Hi Rosa,", "Hi Rosa,\n\n\nBest regards,", "Hi Rosa,\n\nBest regards,\nTom Reed"] {
+            assert!(why(&format!("Subject: Permit\n\n{no_text}"), None).is_some());
+        }
         assert_eq!(why("Subject: Permit\n\nHi,\n\nIt came.\n\nBest,", None), None);
         assert!(why("Subject: [Earlier subject]\n\nHi Rosa,\n\nThe permit is here.", None).is_some());
     }
@@ -668,6 +676,13 @@ mod tests {
     fn a_remark_to_the_person_is_not_sent() {
         let email = "Subject: Boat\n\nDear Irene,\n\nThe boat leaves at 6.\n\nBest regards,";
         assert_eq!(new(&format!("{email}\n\n(Note: I do not know your name, so there is none under it.)")), email);
+        for remark in ["*(Note: this was written from what you asked for before, so check it.)*", "*Note: This email is based on the previous request, so check it.*", "Note: This email is based on the previous request, so check it."] {
+            assert_eq!(new(&format!("{email}\n\n{remark}")), email);
+        }
+        let theirs = format!("{email}\n\n*Note: bring a coat, it will be cold out there at night.*");
+        assert_eq!(ready(&theirs, &Asked { message: "add a note: bring a coat", said: "", given: "", before: None, own_name: None }), theirs);
+        let in_the_text = "Subject: Boat\n\nDear Irene,\n\nThe boat leaves at 6.\n\nNote: the last one back is at nine, so do not be late.";
+        assert_eq!(new(in_the_text), in_the_text);
         for kept in ["(PS: bring a coat, it will be cold out there at night.)", "(Phone: ask at the desk)", "(It leaves at 7 if the wind is as strong as it was last week.)"] {
             let whole = format!("{email}\n\n{kept}");
             assert_eq!(new(&whole), whole);
