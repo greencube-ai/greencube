@@ -36935,6 +36935,11 @@ fn names_code_plainly(prompt: &str) -> bool {
     .any(|w| plain.contains(w))
 }
 
+/// Few enough words to be about what stands on screen, and none of them about code.
+fn short_and_not_about_code(prompt: &str) -> bool {
+    prompt.split_whitespace().count() <= 14 && !names_code_plainly(prompt)
+}
+
 fn site_in_this_chat(prompt: &str) -> bool {
     // A search is no site: "busca en internet" became "search the web for hazme un resumen…", and "web" + "hazme" built
     // a webpage.
@@ -51957,6 +51962,8 @@ pub fn send_message_streaming(
     let turn = turn::Turn::new(&state, &app, conversation_id.as_deref(), &prompt, &typed_prompt);
     let ready_replies::Ready { refused, done: agent_done, sources_again, reply: subscriptions_reply, last_asked_about } = turn.ready(which_inbox.is_some());
     let (mail_block, scam_reply) = turn.material(which_inbox.is_some(), subscriptions_reply.is_some() || refused, last_asked_about);
+    // "Add a yearly column" is said about the table above it, and stood over "Open it in Code".
+    let about_the_table_here = short_and_not_about_code(&prompt) && turn.last_answer().is_some_and(|answer| !crate::chat_table::tables(answer).is_empty());
     let subscriptions_reply = subscriptions_reply.or(scam_reply);
     let mail_turn = mail_block.is_some();
     let writes_email_unaddressed = tell_about_email(&state, &typed_prompt, mail_turn);
@@ -52270,8 +52277,7 @@ pub fn send_message_streaming(
         let image_offered = std::cell::Cell::new(false);
         // A short follow-up about the drawing on screen is no project: "add that as another
         // branch" under a flowchart got "Open it in Code" (v155, d26, 11-11).
-        let about_a_drawing_here = prompt.split_whitespace().count() <= 14
-            && !names_code_plainly(&prompt)
+        let about_a_drawing_here = short_and_not_about_code(&prompt)
             && db_arc
                 .lock()
                 .ok()
@@ -52280,7 +52286,7 @@ pub fn send_message_streaming(
                 .unwrap_or(false);
         // An email is no project and no picture, whatever it is about: "Open it in Code" stood under one.
         let an_email = writes_email || writes_email_unaddressed;
-        if !an_email && code_offer_applies(&prompt, prompt_flavor, folder_path.is_some()) && !about_a_drawing_here && !site_in_this_chat(&prompt) && crate::tool_pages::tool_asked(&prompt).is_none() && !drawn_or_taught(&prompt) {
+        if !an_email && code_offer_applies(&prompt, prompt_flavor, folder_path.is_some()) && !about_a_drawing_here && !about_the_table_here && !site_in_this_chat(&prompt) && crate::tool_pages::tool_asked(&prompt).is_none() && !drawn_or_taught(&prompt) {
             app.emit("code-offer", ()).ok();
         } else if !an_email && (image_offer_applies(&prompt, prompt_flavor, folder_path.is_some()) || (crate::image_gen::machine_can_make_pictures() && code_offer_context(&prompt, prompt_flavor, folder_path.is_some()) && crate::routing::asks_for_a_drawing(&prompt) && !crate::routing::asks_for_labels(&prompt))) && !drawn_or_taught(&prompt) {
             // A diagram is drawn by code with labels that are right; the
@@ -53201,7 +53207,7 @@ pub fn send_message_streaming(
             // now says CODE or IMAGE, make it here.
             if !an_email && code_offer_context(&prompt, prompt_flavor, folder_path.is_some()) {
                 match engine_route {
-                    Some((_, crate::routing::Route::Code)) => {
+                    Some((_, crate::routing::Route::Code)) if !about_the_table_here => {
                         app.emit("code-offer", ()).ok();
                     }
                     Some((_, crate::routing::Route::Image)) if !drawn_or_taught(&prompt) && !crate::routing::asks_for_labels(&prompt) && !maths_to_work_out(&prompt) => {
