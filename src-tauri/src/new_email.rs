@@ -54,7 +54,7 @@ pub fn next_to(message: &str) -> Option<Vec<String>> {
 }
 
 /// How sure an address has to be said in the email rather than one it goes to. A wrong guess leaves somebody out.
-const SAID_FLOOR: f32 = 0.75;
+const SAID_FLOOR: f32 = 0.7;
 
 /// The addresses typed without those the email only says: "tell zoe@… she can reach me at nico@…" went to both, and
 /// the one email for two people got no card.
