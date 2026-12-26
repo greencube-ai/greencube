@@ -25,7 +25,7 @@ pub fn to_the_card(message: &str) -> Reply {
     let heard = crate::embed_router::for_classifier(message).map_or_else(|| by_words(message), |vector| from(&vector));
     // An address drowns the words around it: of 22 changes with one in them, 8 were heard. "Say he should write to
     // office@…" sounded like "send it".
-    if heard != Reply::Change && about_the_address(message, IN_TEXT_BIAS, &IN_TEXT_WEIGHTS, IN_TEXT_FLOOR) {
+    if heard != Reply::Change && says_an_address(message) {
         return Reply::Change;
     }
     heard
@@ -34,6 +34,11 @@ pub fn to_the_card(message: &str) -> Reply {
 /// How sure an address has to be meant for the text of the email. A wrong guess rewrites the waiting email, a missed one
 /// is answered in the chat.
 const IN_TEXT_FLOOR: f32 = 0.8;
+
+/// Whether the address typed is to stand in the text of the waiting email: "mention he can ask at studio@…".
+pub fn says_an_address(message: &str) -> bool {
+    message.split_whitespace().count() <= MOST_WORDS && about_the_address(message, IN_TEXT_BIAS, &IN_TEXT_WEIGHTS, IN_TEXT_FLOOR)
+}
 
 /// Whether a message with an address in it means what these weights were trained on. Nothing is guessed at without the
 /// meaning model.
@@ -150,11 +155,12 @@ fn after_the_address(message: &str) -> &str {
 pub fn card_reply(prompt: String, goes_to: Option<String>, state: tauri::State<'_, crate::commands::AppState>) -> (&'static str, Option<String>) {
     let addresses = crate::mail_agent::addresses_in(&prompt);
     if let Some(to) = goes_to.and_then(|goes_to| another_address(&addresses, &goes_to)) {
-        if moves_it(&prompt) {
-            return ("to_another", Some(to));
-        }
+        // First the copy: "send it to Ana the same way" sounds like both, and moved, the email no longer goes to the first.
         if copies_it(&prompt) {
             return ("copy_to", Some(to));
+        }
+        if moves_it(&prompt) {
+            return ("to_another", Some(to));
         }
     }
     let own = state.db.lock().ok().and_then(|db| crate::commands::address_mail_is_sent_from(&db));

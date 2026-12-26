@@ -56248,10 +56248,12 @@ pub fn send_message_streaming(
                             let left_out = crate::email_ready::address_left_out(&plain, &asked);
                             let why = why.or_else(|| Some(("the change left the address out", format!("(The email has to say {}.)", left_out?))));
                             let answers = in_the_chat.iter().filter(|m| m.role == "assistant").map(|m| m.content.as_str());
-                            let theirs = why.as_ref().and_then(|_| crate::email_ready::theirs_in_the_chat(answers, &asked, &new_email_goes_to));
+                            // "Now Hugo's" is the one they read above, "now Hugo's, but shorter" is not.
+                            let as_it_is = why.is_some() || crate::card_reply::to_the_card(&typed_prompt) != crate::card_reply::Reply::Change;
+                            let theirs = crate::email_ready::theirs_in_the_chat(answers, &asked, &new_email_goes_to).filter(|_| as_it_is);
                             if let Some(theirs) = theirs {
                                 log::info!("[mail] the chat has the email for them already");
-                                plain = theirs;
+                                plain = crate::email_ready::ready(&plain_email_text(&theirs), &asked);
                             } else if let Some((why, note)) = why {
                                 log::info!("[mail] {why}: asked once more");
                                 let stopped = || !generation_is_current() || stop_flag.load(Ordering::Relaxed);

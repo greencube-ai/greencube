@@ -14,8 +14,9 @@ impl Turn<'_> {
         let scam_reply = block.as_deref().and_then(|block| block.strip_prefix(SCAM_WARNING_MARK)).map(str::to_string);
         // "vale ahora añade al final que le pago los 200 con el alquiler de diciembre" under a reply card read the
         // lease and rewrote the contract: an edit of a waiting card reads nothing. With an address typed it may be the next
-        // email: "and one to ana@example.com" is no change of the one before.
-        let next_email = block.as_deref().is_some_and(is_an_email_order) && (!mail_agent::addresses_in(self.prompt).is_empty() || self.one_of_several().is_some());
+        // email: "and one to ana@example.com" is no change of the one before, "mention he can ask at ana@example.com" is.
+        let for_somebody = !mail_agent::addresses_in(self.prompt).is_empty() && !crate::card_reply::says_an_address(self.typed);
+        let next_email = block.as_deref().is_some_and(is_an_email_order) && (for_somebody || self.one_of_several().is_some());
         let card = if next_email { None } else { card_being_edited(self.state, self.conversation_id, self.stored.as_ref().map_or(0, Vec::len), self.prompt) };
         if let Some(card) = card {
             log_activity("mail", "an edit of the card on screen: nothing else read".to_string());

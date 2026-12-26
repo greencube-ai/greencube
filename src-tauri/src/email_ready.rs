@@ -188,11 +188,33 @@ pub fn without_the_order(email: String, asked: &Asked, order: &str) -> String {
 /// The email the chat has for `to` already, when the message only names them: Marta's and Hugo's were written in one answer,
 /// and asked for "now Hugo's", Gemma E2B wrote Marta's again. `answers` are the engine's, the oldest first.
 pub fn theirs_in_the_chat<'a>(answers: impl DoubleEndedIterator<Item = &'a str>, asked: &Asked, to: &str) -> Option<String> {
-    if asked.before.is_some() || addresses_in(to).len() != 1 || !addresses_in(asked.message).is_empty() {
+    let people = addresses_in(asked.said);
+    // Their own address, for "email me that", was never typed.
+    if asked.before.is_some() || addresses_in(to).len() != 1 || !addresses_in(asked.message).is_empty() || !people.iter().any(|address| address == to) {
         return None;
     }
-    let theirs = |answer: &'a str| emails(from_its_subject(answer)).into_iter().rev().find(|email| is_an_email(email) && !is_a_blank_to_fill(email) && greets(email, to));
-    answers.rev().find_map(theirs).map(|email| email.trim_end().to_string())
+    let others: Vec<&String> = people.iter().filter(|address| *address != to).collect();
+    let theirs = |answer: &'a str| {
+        let own = |email: &str| only_theirs(email, to, &others).filter(|email| is_an_email(email) && !is_a_blank_to_fill(email));
+        emails(from_its_subject(answer)).into_iter().rev().find_map(own)
+    };
+    answers.rev().find_map(theirs)
+}
+
+/// The part of an answer that is for `to`, from their greeting to that of one of the others: Gemma E4B wrote "Hi Nadia," and
+/// "Hi Felix," under one subject. None when nobody is greeted alone.
+fn only_theirs(email: &str, to: &str, others: &[&String]) -> Option<String> {
+    let (subject, body) = email.split_once('\n')?;
+    let greets = |line: &&str| has_few_words(line) && line.trim_end().ends_with([',', '!', ':', '，', '：']);
+    let names = |line: &str, address: &str| who_is_named(line, address) == Named::All;
+    let lines: Vec<&str> = body.lines().collect();
+    let start = lines.iter().position(|line| greets(line) && names(line, to))?;
+    if others.iter().any(|other| names(lines[start], other)) {
+        return None;
+    }
+    let next = lines[start + 1..].iter().position(|line| greets(line) && others.iter().any(|other| names(line, other)));
+    let end = next.map_or(lines.len(), |next| start + 1 + next);
+    Some(format!("{subject}\n\n{}", lines[start..end].join("\n").trim_end()))
 }
 
 /// Whether an email greets everybody it goes to by name. One the chat has already, "Hola Hugo," and all, is Hugo's: written
@@ -705,11 +727,18 @@ mod tests {
     #[test]
     fn an_email_written_next_to_another_is_found_again() {
         let both = "Subject: Class\n\nHi Rosa,\n\nThe class is off.\n\nSubject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?";
-        let found = |message: &str, to: &str| theirs_in_the_chat(["Of course.", both, "Subject: Class\n\nHi Rosa,\n\nThe class is off."].into_iter(), &Asked { message, said: "", given: "", before: None, own_name: None }, to);
+        let said = "one to rosa@example.org, the class is off, and one to hugo@example.org about the chairs";
+        let found_in = |answers: &[&str], message: &str, to: &str| theirs_in_the_chat(answers.iter().copied(), &Asked { message, said, given: "", before: None, own_name: None }, to);
+        let found = |message: &str, to: &str| found_in(&["Of course.", both, "Subject: Class\n\nHi Rosa,\n\nThe class is off."], message, to);
         assert_eq!(found("and now his", "hugo@example.org").as_deref(), Some("Subject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?"));
         assert_eq!(found("and now hers", "rosa@example.org").as_deref(), Some("Subject: Class\n\nHi Rosa,\n\nThe class is off."));
         assert_eq!(found("one for hugo@example.org, thank him", "hugo@example.org"), None, "a new one");
         assert_eq!(found("and now the third", "leo@example.org"), None);
+        let one_subject = "Subject: Class and chairs\n\nHi Rosa,\nThe class is off.\n\nHi Hugo,\nCan you bring the chairs?";
+        assert_eq!(found_in(&[one_subject], "only hers", "rosa@example.org").as_deref(), Some("Subject: Class and chairs\n\nHi Rosa,\nThe class is off."));
+        assert_eq!(found_in(&[one_subject], "now his", "hugo@example.org").as_deref(), Some("Subject: Class and chairs\n\nHi Hugo,\nCan you bring the chairs?"));
+        assert_eq!(found_in(&["Subject: Class\n\nHi Rosa and Hugo,\n\nThe class is off."], "now his", "hugo@example.org"), None, "one for both");
+        assert_eq!(found_in(&["Subject: Class\n\nHi Leo,\n\nThe class is off."], "email me that", "leo@example.org"), None, "their own address");
     }
 
     #[test]
