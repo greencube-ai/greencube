@@ -1000,9 +1000,40 @@ fn read_token_sidecar(path: &std::path::Path) -> Option<Vec<LlamaToken>> {
     Some(out)
 }
 
+/// The saved instructions this launch loaded or wrote. Every start needs them again.
+static INSTRUCTIONS_IN_USE: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+fn note_instructions_in_use(path: &std::path::Path) {
+    if let Ok(mut kept) = INSTRUCTIONS_IN_USE.lock() {
+        if !kept.iter().any(|known| known == path) {
+            kept.push(path.to_path_buf());
+        }
+    }
+}
+
+/// A saved state on disk: where, its bytes, when it was last used.
+type SavedState = (std::path::PathBuf, u64, std::time::SystemTime);
+
+/// What has to go so that the rest fits in `limit`: the oldest first, the instructions
+/// in use last. By age alone they went before the chats saved after them, and an engine
+/// with big states (Qwen3.5 4B, 74 MB each) read them again at every start, 7 to 8 s.
+fn states_to_drop(mut saved: Vec<SavedState>, in_use: &[std::path::PathBuf], limit: u64) -> Vec<std::path::PathBuf> {
+    let mut total: u64 = saved.iter().map(|state| state.1).sum();
+    saved.sort_by_key(|state| (in_use.contains(&state.0), state.2));
+    let mut dropped = Vec::new();
+    for (path, bytes, _) in saved {
+        if total <= limit {
+            break;
+        }
+        total -= bytes;
+        dropped.push(path);
+    }
+    dropped
+}
+
 fn prune_disk_cache(dir: &std::path::Path) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = rd
+    let saved = rd
         .flatten()
         .filter_map(|e| {
             let p = e.path();
@@ -1010,22 +1041,12 @@ fn prune_disk_cache(dir: &std::path::Path) {
                 return None;
             }
             let meta = e.metadata().ok()?;
-            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            Some((p, meta.len(), mtime))
+            Some((p, meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)))
         })
         .collect();
-    let mut total: u64 = entries.iter().map(|e| e.1).sum();
-    if total <= DISK_CACHE_MAX_TOTAL_BYTES {
-        return;
-    }
-    entries.sort_by_key(|e| e.2); // oldest first
-    for (p, sz, _) in entries {
-        if total <= DISK_CACHE_MAX_TOTAL_BYTES {
-            break;
-        }
-        if std::fs::remove_file(&p).is_ok() {
-            total = total.saturating_sub(sz);
-        }
+    let in_use = INSTRUCTIONS_IN_USE.lock().map(|kept| kept.clone()).unwrap_or_default();
+    for path in states_to_drop(saved, &in_use, DISK_CACHE_MAX_TOTAL_BYTES) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -1084,6 +1105,9 @@ fn try_load_disk_instr(
                 bytes as f64 / 1_048_576.0,
                 t0.elapsed().as_millis()
             );
+            note_instructions_in_use(&path);
+            // Used now: for another engine's chats, it is not the oldest any more.
+            let _ = std::fs::File::options().write(true).open(&path).and_then(|file| file.set_modified(std::time::SystemTime::now()));
             true
         }
         Ok(_) => {
@@ -1106,6 +1130,7 @@ fn save_disk_instr(ctx: &LlamaContext, model: &LlamaModel, quantized_kv: bool, t
         return;
     }
     if let Some(path) = disk_instr_path(model, quantized_kv, tokens) {
+        note_instructions_in_use(&path);
         atomic_save_seq_file(ctx, &path, tokens, DISK_CACHE_MAX_CHAT_BYTES);
     }
 }
@@ -5645,6 +5670,26 @@ mod forced_artifact_grammar_tests {
         let b = vec![LlamaToken(1), LlamaToken(2), LlamaToken(4)];
         assert_ne!(hash_tokens(&a), hash_tokens(&b));
         assert_eq!(hash_tokens(&a), hash_tokens(&a));
+    }
+
+    /// Three chats saved after the instructions pushed them out of the 256 MB, on every
+    /// engine with states of 65 MB and more (Qwen3.5 4B, 26 Dec).
+    #[test]
+    fn the_instructions_in_use_outlast_the_saved_chats() {
+        let at = |seconds: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let state = |name: &str, megabytes: u64, seconds: u64| (std::path::PathBuf::from(name), megabytes, at(seconds));
+        let names = |dropped: Vec<std::path::PathBuf>| dropped.iter().map(|path| path.display().to_string()).collect::<Vec<_>>();
+        let saved = vec![state("instr", 74, 1), state("chat0", 80, 2), state("chat1", 82, 3), state("chat2", 78, 4)];
+        let in_use = vec![std::path::PathBuf::from("instr")];
+        assert_eq!(names(super::states_to_drop(saved.clone(), &in_use, 256)), ["chat0"]);
+        // Everything fits: nothing goes.
+        assert!(super::states_to_drop(saved.clone(), &in_use, 314).is_empty());
+        // Another engine's instructions go by their age, like the chats.
+        let mut two = saved;
+        two.push(state("other instr", 60, 0));
+        assert_eq!(names(super::states_to_drop(two, &in_use, 256)), ["other instr", "chat0"]);
+        // The limit holds, also when the instructions alone are over it.
+        assert_eq!(names(super::states_to_drop(vec![state("instr", 300, 1), state("chat0", 10, 2)], &in_use, 256)), ["chat0", "instr"]);
     }
 
     #[test]
