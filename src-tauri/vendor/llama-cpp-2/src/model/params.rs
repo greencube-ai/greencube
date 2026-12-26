@@ -428,6 +428,43 @@ impl LlamaModelParams {
             n_ctx: cparams.context_params.n_ctx,
         })
     }
+
+    /// Pin all routed MoE expert tensors (`.ffn_{up,down,gate,gate_up}_[ch]exps`) to host
+    /// CPU RAM (matching `llama-cli --cpu-moe` / `-cmoe`), freeing GPU VRAM for the
+    /// dynamic LRFU MoE expert cache (`with_moe_cache_size`). Returns `false` if no CPU
+    /// backend device is registered.
+    pub fn set_cpu_moe_experts(mut self: Pin<&mut Self>) -> bool {
+        static PATTERN: &[u8] = b"\\.ffn_(up|down|gate|gate_up)_(ch|)exps\0";
+        let cpu_dev = unsafe {
+            llama_cpp_sys_2::ggml_backend_dev_by_type(
+                llama_cpp_sys_2::GGML_BACKEND_DEVICE_TYPE_CPU,
+            )
+        };
+        if cpu_dev.is_null() {
+            return false;
+        }
+        let cpu_buft = unsafe { llama_cpp_sys_2::ggml_backend_dev_buffer_type(cpu_dev) };
+        if cpu_buft.is_null() {
+            return false;
+        }
+        self.buft_overrides = vec![
+            llama_cpp_sys_2::llama_model_tensor_buft_override {
+                pattern: PATTERN.as_ptr().cast(),
+                buft: cpu_buft,
+            },
+            llama_cpp_sys_2::llama_model_tensor_buft_override {
+                pattern: std::ptr::null(),
+                buft: std::ptr::null_mut(),
+            },
+        ];
+        self.params.tensor_buft_overrides = self.buft_overrides.as_ptr();
+        true
+    }
+
+    /// Update `n_gpu_layers` in place on a pinned `LlamaModelParams`.
+    pub fn set_n_gpu_layers(mut self: Pin<&mut Self>, n_gpu_layers: u32) {
+        self.params.n_gpu_layers = i32::try_from(n_gpu_layers).unwrap_or(i32::MAX);
+    }
 }
 
 impl LlamaModelParams {

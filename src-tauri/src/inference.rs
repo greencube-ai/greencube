@@ -283,6 +283,8 @@ fn model_identity_tokens(filename: &str) -> (Option<&'static str>, Option<String
         || lower.contains("lfm-25")
     {
         Some("lfm2.5")
+    } else if lower.contains("muse-glimmer") || lower.contains("muse_glimmer") || lower.contains("glimmer") {
+        Some("muse-glimmer")
     } else if lower.contains("inkling-2") || lower.contains("inkling2") {
         Some("inkling2")
     } else if lower.contains("ornith") {
@@ -2236,12 +2238,11 @@ pub(crate) fn use_compact_swa() -> bool {
 }
 
 /// Device LRFU MoE expert cache size in bytes when routed experts live in system
-/// RAM (`experts_run_from_memory() == true`). Overridable via
-/// `GREENCUBE_MOE_CACHE_MIB` (0 = disabled). Automatically allocates a safe
-/// Optional LRFU MoE expert cache size in bytes. Kept strictly opt-in via
-/// `GREENCUBE_MOE_CACHE_MIB` until dedicated-GPU 3-run medians prove a gain.
+/// RAM (`experts_run_from_memory() == true`). Explicit `GREENCUBE_MOE_CACHE_MIB`
+/// (`0` = disabled) takes precedence over the runtime auto-sized cache.
 fn moe_cache_bytes_for(
     env_mib: Option<&str>,
+    auto_cache_mib: u32,
     _experts_in_memory: bool,
     _processor_only: bool,
     _integrated: bool,
@@ -2251,6 +2252,9 @@ fn moe_cache_bytes_for(
         if let Ok(mib) = raw.trim().parse::<usize>() {
             return mib.saturating_mul(1024 * 1024);
         }
+    }
+    if auto_cache_mib > 0 {
+        return (auto_cache_mib as usize).saturating_mul(1024 * 1024);
     }
     0
 }
@@ -2430,6 +2434,7 @@ pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContext
 
     let moe_cache = moe_cache_bytes_for(
         std::env::var("GREENCUBE_MOE_CACHE_MIB").ok().as_deref(),
+        crate::runtime::auto_moe_cache_mib(),
         crate::runtime::experts_run_from_memory(),
         is_processor_only_context(),
         graphics_is_integrated(),
@@ -2437,6 +2442,11 @@ pub(crate) fn context_params_at(window: u32, quantized_kv: bool) -> LlamaContext
     );
     if moe_cache > 0 {
         params = params.with_moe_cache_size(moe_cache);
+        if std::env::var_os("GREENCUBE_UBATCH").is_none() {
+            params = params
+                .with_n_batch(safe_ctx.min(4096))
+                .with_n_ubatch(safe_ctx.min(2048));
+        }
     }
 
     if quantized_kv {
@@ -4846,12 +4856,12 @@ where
             // accidental 4-gram matches on general Q&A), copy the words that followed
             // there instead of running the MTP drafter, as long as that is the faster
             // of the two for this text.
-            let mut pld_draft = if pld_on && rem_after > 0 {
+            let block_active = block_gate.as_ref().is_some_and(|g| !g.is_resting());
+            let mut pld_draft = if pld_on && rem_after > 0 && !block_active {
                 prompt_lookup_draft(&read_tokens, next_token, 5, 6, rem_after.min(PROMPT_LOOKUP_DRAFT))
             } else {
                 Vec::new()
             };
-            let block_active = block_gate.as_ref().is_some_and(|g| !g.is_resting());
             let using_pld = !pld_draft.is_empty()
                 && !block_active
                 && (fixed_depth || copied.preferred_to(&depth));
@@ -6086,13 +6096,15 @@ mod forced_artifact_grammar_tests {
     fn moe_cache_is_opt_in_until_dedicated_gpu_benchmark() {
         use super::moe_cache_bytes_for;
         const MIB: usize = 1024 * 1024;
-        // Default OFF on every machine until dedicated-GPU medians verify a gain.
-        assert_eq!(moe_cache_bytes_for(None, true, false, false, 1_536), 0);
-        assert_eq!(moe_cache_bytes_for(None, true, false, false, 768), 0);
-        assert_eq!(moe_cache_bytes_for(Some("0"), true, false, false, 1_536), 0);
-        // Explicit opt-in via GREENCUBE_MOE_CACHE_MIB still works cleanly.
-        assert_eq!(moe_cache_bytes_for(Some("512"), true, false, false, 1_536), 512 * MIB);
-        assert_eq!(moe_cache_bytes_for(Some("1024"), false, false, false, 0), 1024 * MIB);
+        // Default OFF when neither env nor runtime auto-fit populated a budget.
+        assert_eq!(moe_cache_bytes_for(None, 0, true, false, false, 1_536), 0);
+        assert_eq!(moe_cache_bytes_for(None, 0, true, false, false, 768), 0);
+        assert_eq!(moe_cache_bytes_for(Some("0"), 4096, true, false, false, 1_536), 0);
+        // Runtime auto-fit cache budget applies cleanly when populated.
+        assert_eq!(moe_cache_bytes_for(None, 5151, true, false, false, 1_536), 5151 * MIB);
+        // Explicit opt-in via GREENCUBE_MOE_CACHE_MIB still overrides cleanly.
+        assert_eq!(moe_cache_bytes_for(Some("512"), 4096, true, false, false, 1_536), 512 * MIB);
+        assert_eq!(moe_cache_bytes_for(Some("1024"), 0, false, false, false, 0), 1024 * MIB);
     }
 
     #[test]
@@ -6168,6 +6180,16 @@ mod forced_artifact_grammar_tests {
             speculative_companion_path(&lfm3_target.to_string_lossy(), true),
             Some(lfm3_dflash2_q4)
         );
+        // Muse Glimmer 1.5 30B matches its Unsloth DFlash helper on GPU.
+        let glimmer_target = root.join("Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf");
+        let glimmer_dflash = root.join("dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf");
+        std::fs::write(&glimmer_target, b"stub").unwrap();
+        std::fs::write(&glimmer_dflash, b"stub").unwrap();
+        assert_eq!(
+            speculative_companion_path(&glimmer_target.to_string_lossy(), true),
+            Some(glimmer_dflash)
+        );
+        assert_eq!(speculative_companion_path(&glimmer_target.to_string_lossy(), false), None);
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -332,6 +332,59 @@ static FIT_KV_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::n
 static FIT_RUNG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static FIT_MARGIN_MIB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static GPU_MTP_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static AUTO_MOE_CACHE_FIT_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static AUTO_MOE_CACHE_MIB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn auto_moe_cache_mib() -> u32 {
+    AUTO_MOE_CACHE_MIB.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn moe_cache_fit_enabled() -> bool {
+    std::env::var("GREENCUBE_MOE_CACHE_FIT")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+}
+
+/// Pure VRAM budget formula for the dynamic LRFU MoE expert cache when routed
+/// experts are pinned to host RAM (`-cmoe`) on a discrete GPU.
+fn compute_auto_moe_cache_mib(free_vram_mib: u64, reserve_mib: u64) -> u32 {
+    const MIN_CACHE_MIB: u64 = 256;
+    const MAX_CACHE_MIB: u64 = 12_288;
+    if free_vram_mib < reserve_mib.saturating_add(MIN_CACHE_MIB) {
+        return 0;
+    }
+    (free_vram_mib - reserve_mib).clamp(MIN_CACHE_MIB, MAX_CACHE_MIB) as u32
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn size_auto_moe_cache_after_load(model_path: &str) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !AUTO_MOE_CACHE_FIT_ACTIVE.load(Relaxed) {
+        return;
+    }
+    let free_vram_bytes: u64 = llama_cpp_2::list_llama_ggml_backend_devices()
+        .into_iter()
+        .filter(|d| d.device_type == llama_cpp_2::LlamaBackendDeviceType::Gpu)
+        .map(|d| d.memory_free as u64)
+        .sum();
+    let free_vram_mib = free_vram_bytes / (1024 * 1024);
+    // Reserve ~2.5 GiB for KV cache + compute buffers + 1 GiB safety margin
+    // (plus drafter weights if a discrete-GPU speculative companion is allowed).
+    let mut reserve_mib: u64 = 2_560;
+    if gpu_mtp_allowed() {
+        let drafter_mib = crate::inference::speculative_companion_path(model_path, true)
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len() / (1024 * 1024))
+            .unwrap_or(0);
+        if drafter_mib > 0 {
+            reserve_mib = reserve_mib.saturating_add(drafter_mib + 256);
+        }
+    }
+    let cache_mib = compute_auto_moe_cache_mib(free_vram_mib, reserve_mib);
+    AUTO_MOE_CACHE_MIB.store(cache_mib, Relaxed);
+    log::info!(
+        "Auto MoE expert cache: {cache_mib} MiB (free VRAM after load: {free_vram_mib} MiB, reserved: {reserve_mib} MiB)"
+    );
+}
 
 pub fn fit_kv_mode() -> FitKvMode {
     FitKvMode::from_u8(FIT_KV_MODE.load(std::sync::atomic::Ordering::Relaxed))
@@ -369,6 +422,8 @@ fn reset_fit_state(allow_gpu_mtp: bool) {
     FIT_RUNG.store(FitRung::None as u8, Relaxed);
     FIT_MARGIN_MIB.store(0, Relaxed);
     GPU_MTP_ALLOWED.store(allow_gpu_mtp, Relaxed);
+    AUTO_MOE_CACHE_FIT_ACTIVE.store(false, Relaxed);
+    AUTO_MOE_CACHE_MIB.store(0, Relaxed);
 }
 
 #[allow(dead_code)]
@@ -1583,7 +1638,19 @@ fn fitted_gpu_params(path: &str) -> Option<(std::pin::Pin<Box<LlamaModelParams>>
     });
 
     match winner {
-        Some(win) => {
+        Some(mut win) => {
+            if win.experts_in_memory
+                && !crate::inference::graphics_is_integrated()
+                && moe_cache_fit_enabled()
+                && win.params.as_mut().set_cpu_moe_experts()
+            {
+                win.params.as_mut().set_n_gpu_layers(999);
+                win.fitted_layers = 999;
+                AUTO_MOE_CACHE_FIT_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+                log::info!(
+                    "Auto-Fit MoE Cache Fit active: routed experts pinned to host RAM (-cmoe), attention layers on GPU"
+                );
+            }
             if let Some(key) = cache_key {
                 save_cached_fit_hint(
                     key,
@@ -1825,13 +1892,20 @@ fn load_model_inner(path: &str, allow_gpu: bool) -> Result<LoadedLlama> {
                     // trained for less than `GOOD_FIT_CONTEXT` keeps its own limit.
                     FIT_WINDOW.fetch_min(model.n_ctx_train(), std::sync::atomic::Ordering::Relaxed);
                     crate::inference::decide_step_back_room(backend, &model, path);
+                    size_auto_moe_cache_after_load(path);
                     // Loaded, and no room left beside it for even the smallest
                     // conversation: every answer would come back empty. LFM2.5
                     // 24B (14.5 GB) filled a laptop's built-in graphics this way
                     // and gave five empty answers, where the processor answered
                     // all five (2026-10-14). Any engine too big for the card goes
                     // to the processor instead.
-                    if crate::inference::new_side_context(backend, &model, 1_024).is_err() {
+                    let mut side_ok = crate::inference::new_side_context(backend, &model, 1_024).is_ok();
+                    if !side_ok && auto_moe_cache_mib() > 0 {
+                        log::warn!("Auto MoE expert cache did not fit beside the context; disabling MoE cache and retrying");
+                        AUTO_MOE_CACHE_MIB.store(0, std::sync::atomic::Ordering::Relaxed);
+                        side_ok = crate::inference::new_side_context(backend, &model, 1_024).is_ok();
+                    }
+                    if !side_ok {
                         log::warn!("No room on the graphics card for a conversation beside this engine; loading it on the processor");
                         NO_ROOM_ON_CARD.store(true, std::sync::atomic::Ordering::Relaxed);
                         drop(model);
@@ -3333,5 +3407,19 @@ mod launch_memory_tests {
         assert_eq!(tight.rung, FitRung::Rung1Ideal);
         assert_eq!(tight.margin_bytes, IDEAL_MARGIN_BYTES);
         assert!(!tight.gpu_mtp_allowed);
+    }
+
+    #[test]
+    fn auto_moe_cache_budget_reserves_headroom_and_clamps_safely() {
+        use super::compute_auto_moe_cache_mib;
+        // Tight VRAM below reserve + 256 MiB floor disables cache safely.
+        assert_eq!(compute_auto_moe_cache_mib(2_048, 2_560), 0);
+        assert_eq!(compute_auto_moe_cache_mib(2_815, 2_560), 0);
+        // 12 GB card after -cmoe loads ~2.4 GB attention/shared -> ~8.7 GB free -> ~6.1 GB LRFU cache.
+        assert_eq!(compute_auto_moe_cache_mib(8_700, 2_560), 6_140);
+        // 8 GB card after -cmoe -> ~5.5 GB free -> ~2.9 GB LRFU cache.
+        assert_eq!(compute_auto_moe_cache_mib(5_500, 2_560), 2_940);
+        // Large card clamps at 12 GiB ceiling.
+        assert_eq!(compute_auto_moe_cache_mib(20_000, 2_560), 12_288);
     }
 }
