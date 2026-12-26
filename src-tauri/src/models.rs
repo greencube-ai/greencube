@@ -795,6 +795,13 @@ pub fn speculative_companion_asset(
             sha256: None,
             requires_discrete_gpu: false,
         },
+        "gemma4-26b-moe" if has_discrete_gpu => SpeculativeCompanionAsset {
+            filename: "gemma4-26b-a4b-it-dflash-Q4_K_M.gguf",
+            hf_url: "https://huggingface.co/Anbeeld/gemma-4-26B-A4B-it-DFlash-GGUF/resolve/main/gemma4-26b-a4b-it-dflash-Q4_K_M.gguf",
+            size_bytes: 267_271_136,
+            sha256: Some("8fbc00b801a41cad25f1fd9e0edaef2258acd6eb16b9ff90dac8422cff076f39"),
+            requires_discrete_gpu: true,
+        },
         "gemma4-26b-moe" => SpeculativeCompanionAsset {
             filename: "mtp-gemma-4-26B-A4B-it-Q8_0.gguf",
             hf_url: "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf",
@@ -807,6 +814,13 @@ pub fn speculative_companion_asset(
             hf_url: "https://huggingface.co/Anbeeld/Qwen3.5-4B-DFlash-GGUF/resolve/main/qwen35-4b-dflash-Q8_0.gguf",
             size_bytes: 685_133_504,
             sha256: Some("9b6ffdd36bd9cb88a694461fe0aef68f6983ea1c3a79d63e0da552b326013a02"),
+            requires_discrete_gpu: true,
+        },
+        "qwen4-35b-a3b" => SpeculativeCompanionAsset {
+            filename: "dflash-Qwen4-35B-A3B-Q8_0.gguf",
+            hf_url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf",
+            size_bytes: 431_124_544,
+            sha256: Some("641fb7844ce537112ac48b6a73d24dc5069eddb206e8a4f9e2fe21511640546c"),
             requires_discrete_gpu: true,
         },
         _ => return None,
@@ -2523,24 +2537,36 @@ mod tests {
 
     #[test]
     fn speculative_companion_catalog_gates_dflash_to_discrete_gpus() {
-        // CPU-only / integrated laptops must not waste 685 MB downloading GPU-only DFlash.
+        // CPU-only / integrated laptops must not waste bandwidth downloading GPU-only DFlash.
         assert_eq!(speculative_companion_asset("qwen3.5-4b", false), None);
         assert_eq!(mtp_companion_asset("qwen3.5-4b"), None);
+        assert_eq!(speculative_companion_asset("qwen4-35b-a3b", false), None);
+        assert_eq!(mtp_companion_asset("qwen4-35b-a3b"), None);
 
-        // Discrete GPU PCs receive the verified Qwen 3.5 4B DFlash companion with exact LFS hash.
-        let qwen = speculative_companion_asset("qwen3.5-4b", true)
-            .expect("qwen3.5-4b DFlash companion on discrete GPU");
-        assert_eq!(qwen.filename, "qwen35-4b-dflash-Q8_0.gguf");
-        assert_eq!(qwen.size_bytes, 685_133_504);
-        assert!(qwen.requires_discrete_gpu);
-        let sha = qwen.sha256.expect("sha256 required for DFlash asset");
-        assert_eq!(sha.len(), 64);
-        assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()));
+        // Discrete GPU PCs receive verified DFlash companions with exact LFS hashes.
+        for (id, fname, bytes) in [
+            ("qwen3.5-4b", "qwen35-4b-dflash-Q8_0.gguf", 685_133_504u64),
+            ("qwen4-35b-a3b", "dflash-Qwen4-35B-A3B-Q8_0.gguf", 431_124_544u64),
+            ("gemma4-26b-moe", "gemma4-26b-a4b-it-dflash-Q4_K_M.gguf", 267_271_136u64),
+        ] {
+            let asset = speculative_companion_asset(id, true)
+                .unwrap_or_else(|| panic!("{id} DFlash companion on discrete GPU"));
+            assert_eq!(asset.filename, fname);
+            assert_eq!(asset.size_bytes, bytes);
+            assert!(asset.requires_discrete_gpu);
+            let sha = asset.sha256.expect("sha256 required for DFlash asset");
+            assert_eq!(sha.len(), 64);
+            assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()));
+        }
 
-        // Gemma 4 MTP companions remain available on both CPU and discrete GPU.
+        // Gemma 4 MTP companions remain available on CPU/iGPU (and 26B uses MTP on CPU, DFlash on GPU).
         for id in ["gemma4-e2b", "gemma4-e4b", "gemma4-12b", "gemma4-26b-moe"] {
             assert!(speculative_companion_asset(id, false).is_some());
             assert!(speculative_companion_asset(id, true).is_some());
         }
+        assert_eq!(
+            speculative_companion_asset("gemma4-26b-moe", false).unwrap().filename,
+            "mtp-gemma-4-26B-A4B-it-Q8_0.gguf"
+        );
     }
 }
