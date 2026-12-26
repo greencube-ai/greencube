@@ -33,7 +33,7 @@ pub fn ready(email: &str, asked: &Asked) -> String {
     // Without its subject line it is no email yet, and the screen leaves it in the chat.
     let Some((first, body)) = email.split_once('\n') else { return email.to_string() };
     let Some((label, subject)) = subject_line(first) else { return email.to_string() };
-    let body = without_address_as_name(without_a_remark(body, asked));
+    let body = without_address_as_name(without_a_remark(without_a_last_mark(body), asked));
     let body = without_made_up_name(&body, asked);
     let body = asked.before.and_then(|(_, old_body)| with_the_addition_inside(&body, old_body)).unwrap_or(body);
     let body = if asked.before.is_none() { without_an_earlier_person(body, asked) } else { body };
@@ -221,14 +221,35 @@ fn only_theirs(email: &str, to: &str, others: &[&String]) -> Option<String> {
     let (subject, body) = email.split_once('\n')?;
     let greets = |line: &&str| has_few_words(line) && line.trim_end().ends_with([',', '!', '，']);
     let names = |line: &str, address: &str| who_is_named(line, address) == Named::All;
+    let to_another = |line: &str| others.iter().any(|other| names(line, other));
     let lines: Vec<&str> = body.lines().collect();
     let start = lines.iter().position(|line| greets(line) && names(line, to))?;
-    if others.iter().any(|other| names(lines[start], other)) {
+    if to_another(lines[start]) {
         return None;
     }
-    let next = lines[start + 1..].iter().position(|line| greets(line) && others.iter().any(|other| names(line, other)));
-    let end = next.map_or(lines.len(), |next| start + 1 + next);
-    Some(format!("{subject}\n\n{}", lines[start..end].join("\n").trim_end()))
+    // The other email begins at its greeting, or above it at "For ivan@…:" or a subject line of its own.
+    let label = subject_line(subject).map(|(label, _)| label.to_lowercase());
+    let a_subject = |line: &&str| subject_line(line).is_some_and(|(other, _)| label.as_ref() == Some(&other.to_lowercase()));
+    let begins = |line: &&str| {
+        a_subject(line) || (greets(line) && to_another(line)) || line.split_once(':').is_some_and(|(label, _)| has_few_words(label) && to_another(label))
+    };
+    let next = lines[start + 1..].iter().position(|line| begins(line));
+    let own = &lines[start..next.map_or(lines.len(), |next| start + 1 + next)];
+    // "Felix, when do you land?" in the middle of hers: the two are not to be told apart, and the engine writes it.
+    if own.iter().any(|line| line.split_once(',').is_some_and(|(name, _)| name.split_whitespace().count() == 1 && to_another(name))) {
+        return None;
+    }
+    let subject = lines[..start].iter().copied().rfind(a_subject).unwrap_or(subject);
+    Some(format!("{subject}\n\n{}", without_a_last_mark(&own.join("\n"))))
+}
+
+/// The text without a line of nothing but Markdown's marks at its end: "*" stood under the goodbye.
+fn without_a_last_mark(text: &str) -> &str {
+    let mut text = text.trim_end();
+    while let Some((above, _)) = text.rsplit_once('\n').filter(|(_, last)| last.trim().chars().all(|c| matches!(c, '*' | '_' | '-' | '=' | '#' | ' '))) {
+        text = above.trim_end();
+    }
+    text
 }
 
 /// Whether an email greets everybody it goes to by name. One the chat has already, "Hola Hugo," and all, is Hugo's: written
@@ -752,6 +773,13 @@ mod tests {
         assert_eq!(found_in(&[one_subject], "only hers", "rosa@example.org").as_deref(), Some("Subject: Class and chairs\n\nHi Rosa,\nThe class is off."));
         assert_eq!(found_in(&[one_subject], "now his", "hugo@example.org").as_deref(), Some("Subject: Class and chairs\n\nHi Hugo,\nCan you bring the chairs?"));
         assert_eq!(found_in(&["Subject: Class\n\nHi Rosa and Hugo,\n\nThe class is off."], "now his", "hugo@example.org"), None, "one for both");
+        let for_him = "Subject: Class\n\nHi Rosa,\n\nThe class is off.\n\nBest,\n\nFor hugo@example.org:\n\nSubject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?\n\n*";
+        assert_eq!(found_in(&[for_him], "only hers", "rosa@example.org").as_deref(), Some("Subject: Class\n\nHi Rosa,\n\nThe class is off.\n\nBest,"));
+        assert_eq!(found_in(&[for_him], "now his", "hugo@example.org").as_deref(), Some("Subject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?"));
+        let close = "Subject: Class\nHi Rosa,\n\nThe class is off.\n\nSubject: Chairs\nHi Hugo,\n\nCan you bring the chairs?";
+        assert_eq!(found_in(&[close], "only hers", "rosa@example.org").as_deref(), Some("Subject: Class\n\nHi Rosa,\n\nThe class is off."));
+        assert_eq!(found_in(&[close], "now his", "hugo@example.org").as_deref(), Some("Subject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?"));
+        assert_eq!(found_in(&["Subject: Class\n\nHi Rosa,\n\nThe class is off.\n\nHugo, can you bring the chairs?"], "only hers", "rosa@example.org"), None, "not to be told apart");
         let labelled = "Subject: Class and chairs\n\nTo Rosa: The class is off.\n\nTo Hugo:\nCan you bring the chairs?";
         assert_eq!(found_in(&[labelled], "now his", "hugo@example.org"), None, "the engine may write it better");
         let under = |to: &str| theirs_in_the_chat([labelled].into_iter(), &Asked { message: "that one", said, given: "", before: None, own_name: None }, to, true);

@@ -96,11 +96,19 @@ pub fn theirs_of(message: &str, people: &[String]) -> Option<String> {
     if named.next().is_some() {
         return None;
     }
-    let wanted = match crate::embed_router::for_classifier(&said) {
-        Some(vector) => says_yes(THEIRS_BIAS, &THEIRS_WEIGHTS, &vector),
+    let sure = |text: &str| crate::embed_router::for_classifier(text).map(|vector| 1.0 / (1.0 + (-score(THEIRS_BIAS, &THEIRS_WEIGHTS, &vector)).exp()));
+    let wanted = match sure(&said) {
+        // "Ivan's, but friendlier": what he is to get drowns that it is his, and the email to Lola was made friendlier.
+        Some(whole) => whole >= 0.5 || (whole >= 0.35 && sure(up_to_the_name(&said)).is_some_and(|name| name >= 0.9)),
         None => said.split_whitespace().count() <= 5,
     };
     wanted.then(|| address.clone())
+}
+
+/// The message up to the name in it, as `with_address_for_name` writes it.
+fn up_to_the_name(said: &str) -> &str {
+    const NAME: &str = "ana@example.com";
+    said.find(NAME).map_or(said, |at| &said[..at + NAME.len()])
 }
 
 /// The message with the address the examples had where it says the name; None when it does not say it.
@@ -220,6 +228,7 @@ mod tests {
         assert_eq!(theirs_of("only Nora's", &people), None, "nobody of them");
         assert_eq!(theirs_of("only Laia's", &people[..1]), None, "one person: the email has its card");
         assert_eq!(theirs_of("Laia", &[]), None);
+        assert_eq!(up_to_the_name("el de ana@example.com pero mas amable"), "el de ana@example.com");
         assert_eq!(with_address_for_name("l'email d'Oná, sisplau", "ona").as_deref(), Some("l'email d'ana@example.com, sisplau"));
     }
 
