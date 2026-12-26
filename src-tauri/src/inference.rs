@@ -826,6 +826,7 @@ fn prime_instructions_with(backend: &LlamaBackend, model: &LlamaModel, prompts: 
         }
         // Only here: a state restored from disk never ran on the card.
         crate::cuda_check::engine_worked();
+        crate::hip_check::engine_worked();
         save_disk_instr(&ctx, model, quantized_kv, instr_slice);
     }
     let state = ctx
@@ -1900,6 +1901,7 @@ fn pass_failed(pass: &str, error: impl std::fmt::Display) -> anyhow::Error {
     forget_prefix_cache();
     if !is_processor_only_context() {
         crate::cuda_check::engine_failed();
+        crate::hip_check::engine_failed();
     }
     anyhow::anyhow!("Failed to run {pass}: {error}")
 }
@@ -5222,6 +5224,7 @@ where
     };
 
     crate::cuda_check::engine_worked();
+    crate::hip_check::engine_worked();
 
     // Persist the active conversation's warmed KV state to SSD so reopening the app
     // resumes this chat without re-reading thousands of tokens.

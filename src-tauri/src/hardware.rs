@@ -502,6 +502,103 @@ fn nvidia_adapter_present_inner() -> bool {
     false
 }
 
+/// An AMD Radeon graphics adapter is present (PCI vendor 0x1002).
+pub fn amd_adapter_present() -> bool {
+    amd_adapter_name().is_some()
+}
+
+/// Display description of the first AMD Radeon adapter on this machine, if any.
+/// Used by `hip_check` to allowlist RDNA 2/3/3.5/4 while keeping Polaris / RDNA 1 on Vulkan.
+pub fn amd_adapter_name() -> Option<String> {
+    static AMD: OnceLock<Option<String>> = OnceLock::new();
+    AMD.get_or_init(amd_adapter_name_inner).clone()
+}
+
+#[cfg(windows)]
+fn amd_adapter_name_inner() -> Option<String> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    const AMD_VENDOR_ID: u32 = 0x1002;
+
+    let factory = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }.ok()?;
+    let mut best: Option<(u64, String)> = None;
+    for i in 0u32.. {
+        let Ok(adapter) = (unsafe { factory.EnumAdapters(i) }) else {
+            break;
+        };
+        let Ok(desc) = (unsafe { adapter.GetDesc() }) else {
+            continue;
+        };
+        if desc.VendorId != AMD_VENDOR_ID {
+            continue;
+        }
+        let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+        let name = String::from_utf16_lossy(&desc.Description[..end]).trim().to_string();
+        let vram = desc.DedicatedVideoMemory as u64;
+        if best.as_ref().map_or(true, |(b_vram, _)| vram > *b_vram) {
+            best = Some((vram, name));
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+#[cfg(target_os = "linux")]
+fn amd_adapter_name_inner() -> Option<String> {
+    let entries = std::fs::read_dir("/sys/class/drm").ok()?;
+    for entry in entries.flatten() {
+        let vendor_path = entry.path().join("device/vendor");
+        if let Ok(v) = std::fs::read_to_string(&vendor_path) {
+            if v.trim().eq_ignore_ascii_case("0x1002") {
+                let name = std::fs::read_to_string(entry.path().join("device/product_name"))
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "AMD Radeon".to_string());
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn amd_adapter_name_inner() -> Option<String> {
+    None
+}
+
+/// A Qualcomm Snapdragon Adreno GPU on Windows ARM64, eligible for the compact
+/// `ggml-opencl` Adreno hardware pack (`16.9 MB`).
+pub fn snapdragon_adreno_adapter_present() -> bool {
+    static ADRENO: OnceLock<bool> = OnceLock::new();
+    *ADRENO.get_or_init(snapdragon_adreno_adapter_present_inner)
+}
+
+#[cfg(all(windows, target_arch = "aarch64"))]
+fn snapdragon_adreno_adapter_present_inner() -> bool {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    const QUALCOMM_VENDOR_IDS: [u32; 2] = [0x5143, 0x4D4F];
+
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return false;
+    };
+    (0u32..)
+        .map_while(|i| unsafe { factory.EnumAdapters(i) }.ok())
+        .any(|adapter| {
+            unsafe { adapter.GetDesc() }.is_ok_and(|desc| {
+                if QUALCOMM_VENDOR_IDS.contains(&desc.VendorId) {
+                    return true;
+                }
+                let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+                let name = String::from_utf16_lossy(&desc.Description[..end]).to_ascii_lowercase();
+                name.contains("adreno") || name.contains("qualcomm")
+            })
+        })
+}
+
+#[cfg(not(all(windows, target_arch = "aarch64")))]
+fn snapdragon_adreno_adapter_present_inner() -> bool {
+    false
+}
+
 #[cfg(windows)]
 fn gpu_adapter_present_inner() -> bool {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};

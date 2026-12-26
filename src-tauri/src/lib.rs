@@ -1038,6 +1038,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 terminal::close_all();
                 cuda_check::app_closing();
+                hip_check::app_closing();
             }
         });
 }

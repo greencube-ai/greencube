@@ -68,9 +68,71 @@ impl CudaPack {
     }
 }
 
+/// Folder name for the portable AMD ROCm 10.0 / HIP pack matching this llama-cpp-sys-2 ABI.
+pub const HIP_PACK_FOLDER: &str = "rocm-10.0-llama-cpp-sys-2-0.1.162-b13604";
+
+/// Folder name for the Snapdragon X Windows ARM64 OpenCL Adreno pack matching this ABI.
+pub const OPENCL_ADRENO_PACK_FOLDER: &str = "opencl-adreno-arm64-llama-cpp-sys-2-0.1.162-b13604";
+
+#[cfg(all(feature = "dynamic-backends", windows))]
+const HIP_LIB_NAME: &str = "ggml-hip.dll";
+#[cfg(all(feature = "dynamic-backends", target_os = "linux"))]
+const HIP_LIB_NAME: &str = "libggml-hip.so";
+#[cfg(all(feature = "dynamic-backends", not(any(windows, target_os = "linux"))))]
+const HIP_LIB_NAME: &str = "libggml-hip.dylib";
+
+#[cfg(all(feature = "dynamic-backends", windows))]
+const OPENCL_LIB_NAME: &str = "ggml-opencl.dll";
+#[cfg(all(feature = "dynamic-backends", target_os = "linux"))]
+const OPENCL_LIB_NAME: &str = "libggml-opencl.so";
+#[cfg(all(feature = "dynamic-backends", not(any(windows, target_os = "linux"))))]
+const OPENCL_LIB_NAME: &str = "libggml-opencl.dylib";
+
+/// Optional on-demand vendor engine pack (AMD HIP or Snapdragon Adreno OpenCL).
+/// Stays `None` until the signed/verified zip is hosted on `models.greencube.app/engines/`.
+/// Pre-placed packs under `models/engines/<folder>/` (or `GREENCUBE_HIP_PACK_DIR` /
+/// `GREENCUBE_OPENCL_PACK_DIR`) still load automatically when the hardware allowlist passes.
+pub struct VendorPack {
+    pub label: &'static str,
+    pub folder: &'static str,
+    pub lib_name: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
+}
+
+impl VendorPack {
+    pub fn url(&self) -> String {
+        format!("https://models.greencube.app/engines/{}.zip", self.folder)
+    }
+
+    pub fn dir(&self) -> PathBuf {
+        crate::models::models_dir().join("engines").join(self.folder)
+    }
+
+    pub fn installed(&self) -> bool {
+        self.dir().join(self.lib_name).is_file()
+    }
+}
+
+pub static HIP_PACK: Option<VendorPack> = None;
+pub static OPENCL_ADRENO_PACK: Option<VendorPack> = None;
+
+#[cfg(feature = "dynamic-backends")]
+fn installed_pack_dir(env_override: &str, folder: &str, lib_name: &str) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(env_override).map(PathBuf::from) {
+        if dir.join(lib_name).is_file() {
+            return Some(dir);
+        }
+    }
+    let dir = crate::models::models_dir().join("engines").join(folder);
+    dir.join(lib_name).is_file().then_some(dir)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuEngine {
     Cuda,
+    Hip,
+    OpenCl,
     Vulkan,
 }
 
@@ -78,6 +140,8 @@ impl GpuEngine {
     pub fn label(self) -> &'static str {
         match self {
             Self::Cuda => "CUDA",
+            Self::Hip => "HIP",
+            Self::OpenCl => "OpenCL",
             Self::Vulkan => "Vulkan",
         }
     }
@@ -139,6 +203,41 @@ fn load() -> Option<GpuEngine> {
                 }
                 log::warn!("The CUDA engine found no card it can use; using Vulkan");
             }
+        }
+    }
+
+    if crate::hardware::amd_adapter_present() {
+        let folder = HIP_PACK.as_ref().map_or(HIP_PACK_FOLDER, |p| p.folder);
+        if let Some(hip_dir) = installed_pack_dir("GREENCUBE_HIP_PACK_DIR", folder, HIP_LIB_NAME) {
+            if let Err(why) = crate::hip_check::runs_here() {
+                log::info!("Not using the AMD HIP engine: {why}; using Vulkan");
+            } else if crate::hip_check::pack_keeps_failing() {
+                log::warn!("Not using the AMD HIP engine: recent starts crashed or failed before an answer; using Vulkan");
+            } else {
+                crate::hip_check::while_loading(|| {
+                    crate::hip_check::preload_windows_hip_dlls(&hip_dir);
+                    load_with_dependencies_from(&hip_dir);
+                });
+                if has_device("ROCm") || has_device("HIP") {
+                    log::info!("Graphics engine: AMD HIP ({})", hip_dir.display());
+                    return Some(GpuEngine::Hip);
+                }
+                log::warn!("The AMD HIP engine found no supported card; using Vulkan");
+            }
+        }
+    }
+
+    if crate::hardware::snapdragon_adreno_adapter_present() {
+        let folder = OPENCL_ADRENO_PACK
+            .as_ref()
+            .map_or(OPENCL_ADRENO_PACK_FOLDER, |p| p.folder);
+        if let Some(ocl_dir) = installed_pack_dir("GREENCUBE_OPENCL_PACK_DIR", folder, OPENCL_LIB_NAME) {
+            load_with_dependencies_from(&ocl_dir);
+            if has_device("OpenCL") {
+                log::info!("Graphics engine: Snapdragon OpenCL ({})", ocl_dir.display());
+                return Some(GpuEngine::OpenCl);
+            }
+            log::warn!("The OpenCL Adreno engine found no supported GPU; falling back");
         }
     }
 
@@ -223,6 +322,83 @@ fn fetch_if_it_runs_here(pack: &'static CudaPack) {
     }
 }
 
+/// On an allowlisted AMD RDNA 2/3/3.5/4 or Snapdragon X ARM64 machine, fetch the
+/// matching hosted hardware pack once in the background (when configured), verified
+/// by exact SHA-256 and byte length before atomic staging into `models/engines/`.
+pub fn fetch_vendor_pack_in_background() {
+    if !cfg!(feature = "dynamic-backends") {
+        return;
+    }
+    if crate::hardware::amd_adapter_present() {
+        if let Some(pack) = HIP_PACK.as_ref() {
+            if !pack.installed() && !crate::hip_check::pack_keeps_failing() {
+                static TRIED_HIP: std::sync::Once = std::sync::Once::new();
+                TRIED_HIP.call_once(|| {
+                    std::thread::spawn(move || {
+                        if let Err(why) = crate::hip_check::runs_here() {
+                            log::info!("No AMD HIP pack for this computer: {why}; staying on Vulkan");
+                            return;
+                        }
+                        match fetch_vendor_pack(pack) {
+                            Ok(()) => log::info!(
+                                "{} engine ready in {}; used from the next start",
+                                pack.label,
+                                pack.dir().display()
+                            ),
+                            Err(e) => log::warn!("{} engine download failed ({e:#}); staying on Vulkan", pack.label),
+                        }
+                    });
+                });
+            }
+        }
+    }
+    if crate::hardware::snapdragon_adreno_adapter_present() {
+        if let Some(pack) = OPENCL_ADRENO_PACK.as_ref() {
+            if !pack.installed() {
+                static TRIED_OCL: std::sync::Once = std::sync::Once::new();
+                TRIED_OCL.call_once(|| {
+                    std::thread::spawn(move || match fetch_vendor_pack(pack) {
+                        Ok(()) => log::info!(
+                            "{} engine ready in {}; used from the next start",
+                            pack.label,
+                            pack.dir().display()
+                        ),
+                        Err(e) => log::warn!("{} engine download failed ({e:#}); staying on Vulkan/CPU", pack.label),
+                    });
+                });
+            }
+        }
+    }
+}
+
+fn fetch_vendor_pack(pack: &VendorPack) -> anyhow::Result<()> {
+    use anyhow::Context;
+
+    if crate::first_run::engine_disk_free().is_some_and(|free| free < pack.bytes * DISK_FOR_PACK) {
+        anyhow::bail!("not enough free disk space");
+    }
+    let engines = pack.dir().parent().context("engines folder")?.to_path_buf();
+    std::fs::create_dir_all(&engines)?;
+    let zip_path = engines.join(format!("{}.zip.part", pack.folder));
+    let staging = engines.join(format!("{}.part", pack.folder));
+    let _ = std::fs::remove_dir_all(&staging);
+    let result = download_and_unpack_pack(
+        pack.label,
+        &pack.url(),
+        pack.bytes,
+        pack.sha256,
+        pack.lib_name,
+        &pack.dir(),
+        &zip_path,
+        &staging,
+    );
+    let _ = std::fs::remove_file(&zip_path);
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result
+}
+
 /// The zip, the unpacked files (about twice its size) and some air.
 const DISK_FOR_PACK: u64 = 4;
 
@@ -237,7 +413,16 @@ fn fetch(pack: &CudaPack) -> anyhow::Result<()> {
     let zip_path = engines.join(format!("{}.zip.part", pack.folder));
     let staging = engines.join(format!("{}.part", pack.folder));
     let _ = std::fs::remove_dir_all(&staging);
-    let result = download_and_unpack(pack, &zip_path, &staging);
+    let result = download_and_unpack_pack(
+        "CUDA",
+        &pack.url(),
+        pack.bytes,
+        pack.sha256,
+        CUDA_LIB_NAME,
+        &pack.dir(),
+        &zip_path,
+        &staging,
+    );
     let _ = std::fs::remove_file(&zip_path);
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&staging);
@@ -245,16 +430,26 @@ fn fetch(pack: &CudaPack) -> anyhow::Result<()> {
     result
 }
 
-fn download_and_unpack(pack: &CudaPack, zip_path: &std::path::Path, staging: &std::path::Path) -> anyhow::Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn download_and_unpack_pack(
+    label: &str,
+    url: &str,
+    expected_bytes: u64,
+    expected_sha256: &str,
+    entry_lib_name: &str,
+    final_dir: &std::path::Path,
+    zip_path: &std::path::Path,
+    staging: &std::path::Path,
+) -> anyhow::Result<()> {
     use anyhow::bail;
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
 
-    log::info!("Downloading the CUDA engine ({:.0} MB)", pack.bytes as f64 / 1e6);
+    log::info!("Downloading the {label} engine ({:.0} MB)", expected_bytes as f64 / 1e6);
     let mut response = reqwest::blocking::Client::builder()
         .timeout(None::<std::time::Duration>)
         .build()?
-        .get(pack.url())
+        .get(url)
         .send()?
         .error_for_status()?;
     let mut file = std::fs::File::create(zip_path)?;
@@ -272,8 +467,8 @@ fn download_and_unpack(pack: &CudaPack, zip_path: &std::path::Path, staging: &st
     }
     drop(file);
     let digest = format!("{:x}", hasher.finalize());
-    if total != pack.bytes || !digest.eq_ignore_ascii_case(pack.sha256) {
-        bail!("got {total} bytes with SHA-256 {digest}, expected {} bytes and {}", pack.bytes, pack.sha256);
+    if total != expected_bytes || !digest.eq_ignore_ascii_case(expected_sha256) {
+        bail!("got {total} bytes with SHA-256 {digest}, expected {expected_bytes} bytes and {expected_sha256}");
     }
 
     let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
@@ -290,11 +485,11 @@ fn download_and_unpack(pack: &CudaPack, zip_path: &std::path::Path, staging: &st
         let mut out = std::fs::File::create(staging.join(name))?;
         std::io::copy(&mut entry, &mut out)?;
     }
-    if !staging.join(CUDA_LIB_NAME).is_file() {
-        bail!("the pack has no {CUDA_LIB_NAME}");
+    if !staging.join(entry_lib_name).is_file() {
+        bail!("the pack has no {entry_lib_name}");
     }
-    let _ = std::fs::remove_dir_all(pack.dir());
-    std::fs::rename(staging, pack.dir())?;
+    let _ = std::fs::remove_dir_all(final_dir);
+    std::fs::rename(staging, final_dir)?;
     Ok(())
 }
 
@@ -414,5 +609,20 @@ mod tests {
             .expect("llama-cpp-sys-2 in Cargo.lock");
         assert!(pack.folder.ends_with(&format!("llama-cpp-sys-2-{version}")), "{} was built for another llama-cpp-sys-2 than {version}", pack.folder);
         assert_eq!(pack.sha256.len(), 64);
+    }
+
+    #[test]
+    fn hip_and_opencl_pack_folders_match_this_llama_cpp_and_labels_are_distinct() {
+        let lock = include_str!("../Cargo.lock").replace("\r\n", "\n");
+        let version = lock
+            .split_once("name = \"llama-cpp-sys-2\"\nversion = \"")
+            .and_then(|(_, rest)| rest.split('"').next())
+            .expect("llama-cpp-sys-2 in Cargo.lock");
+        assert!(HIP_PACK_FOLDER.ends_with(&format!("llama-cpp-sys-2-{version}")));
+        assert!(OPENCL_ADRENO_PACK_FOLDER.ends_with(&format!("llama-cpp-sys-2-{version}")));
+        assert_eq!(GpuEngine::Cuda.label(), "CUDA");
+        assert_eq!(GpuEngine::Hip.label(), "HIP");
+        assert_eq!(GpuEngine::OpenCl.label(), "OpenCL");
+        assert_eq!(GpuEngine::Vulkan.label(), "Vulkan");
     }
 }
