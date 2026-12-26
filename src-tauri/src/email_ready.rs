@@ -82,6 +82,14 @@ pub fn why_again(email: &str, asked: &Asked, order: &str) -> Option<&'static str
     }
 }
 
+/// The address a change was to put in the email, when it is still not there: asked to add that he can write to office@…,
+/// Gemma E2B wrote the same email again. One the email had before is on its way out.
+pub fn address_left_out(email: &str, asked: &Asked) -> Option<String> {
+    let (_, old_body) = asked.before?;
+    let (old, new) = (addresses_in(old_body), addresses_in(email));
+    addresses_in(asked.message).into_iter().find(|address| !old.contains(address) && !new.contains(address))
+}
+
 /// Whether a text says the app's own order: asked to forward "the same thing", Gemma E4B took the order for that thing, and
 /// it stood on the card. Eight words in a row are nobody's by chance.
 pub fn repeats_the_order(text: &str, order: &str) -> bool {
@@ -532,6 +540,16 @@ mod tests {
             assert_eq!(new(none), none);
             assert!(!is_an_email(none));
         }
+    }
+
+    #[test]
+    fn an_address_to_be_added_is_missed() {
+        let left_out = |message: &str, old: &str, new: &str| address_left_out(new, &Asked { message, said: "", given: "", before: Some(("Keys", old)), own_name: None });
+        let add = "say he can write to desk@example.org";
+        assert_eq!(left_out(add, "The keys are here.", "Subject: Keys\n\nThe keys are here.").as_deref(), Some("desk@example.org"));
+        assert_eq!(left_out(add, "The keys are here.", "Subject: Keys\n\nThe keys are here. Write to desk@example.org."), None);
+        assert_eq!(left_out("take desk@example.org out", "Write to desk@example.org.", "Subject: Keys\n\nWrite."), None);
+        assert_eq!(left_out("shorter", "The keys are here.", "Subject: Keys\n\nKeys here."), None);
     }
 
     #[test]

@@ -5903,8 +5903,8 @@ fn plain_email_text(reply: &str) -> String {
                 None => line,
             }
         })
-        // "[Your Name]" alone on a line would go out as it is.
-        .filter(|line| !(line.starts_with('[') && line.ends_with(']') && line.chars().count() <= 32 && !line[1..].contains('[')))
+        // "[Your Name]" alone on a line would go out as it is, and so would "[The name is not given, so I leave it out.]".
+        .filter(|line| !(line.starts_with('[') && line.ends_with(']') && (line.chars().count() <= 32 || line.ends_with(".]")) && !line[1..].contains('[')))
         .collect();
     lines.join("\n").trim().to_string()
 }
@@ -56242,12 +56242,15 @@ pub fn send_message_streaming(
                             let asked = crate::email_ready::Asked { message: &typed_prompt, said: &said, given: &full_prompt, before, own_name: own_name.as_deref() };
                             plain = crate::email_ready::ready(&plain, &asked);
                             // No email, the app's own order, or the email before word for word: asked once more. The same again is what they want.
-                            if let Some(why) = crate::email_ready::why_again(&plain, &asked, WRITE_A_NEW_EMAIL) {
+                            let why = crate::email_ready::why_again(&plain, &asked, WRITE_A_NEW_EMAIL).map(|why| (why, NEW_EMAIL_NOTE.to_string()));
+                            let left_out = |email: &str| crate::email_ready::address_left_out(email, &asked);
+                            let why = why.or_else(|| Some(("the change left the address out", format!("(The email has to say {}.)", left_out(&plain)?))));
+                            if let Some((why, note)) = why {
                                 log::info!("[mail] {why}: asked once more");
                                 let stopped = || !generation_is_current() || stop_flag.load(Ordering::Relaxed);
-                                let again = crate::inference::generate_with_cancel(&ls.inner.backend, &ls.inner.model, &with_note(NEW_EMAIL_NOTE), 900, ls.context_size, stopped);
+                                let again = crate::inference::generate_with_cancel(&ls.inner.backend, &ls.inner.model, &with_note(&note), 900, ls.context_size, stopped);
                                 let again = again.map(|again| crate::email_ready::ready(&plain_email_text(&again), &asked)).unwrap_or_default();
-                                if !stopped() && crate::new_email::opens_with_a_subject(&again) && !crate::email_ready::repeats_the_order(&again, WRITE_A_NEW_EMAIL) {
+                                if !stopped() && crate::new_email::opens_with_a_subject(&again) && !crate::email_ready::repeats_the_order(&again, WRITE_A_NEW_EMAIL) && left_out(&again).is_none() {
                                     plain = again;
                                 }
                             }
