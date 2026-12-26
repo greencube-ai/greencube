@@ -61,4 +61,8 @@ for (const other of ["a <b>bold</b> b", "a <script>alert(1)</script> b", 'a <br 
 }
 
 assert.equal(withoutLineBreakTags("| a <br> b<br/>c | `<br>` |"), "| a b c | `<br>` |");
+// A number with a space between its thousands is a number, and a price before another keeps its dollar sign.
+const wide = drawn("| Planet | km |\n| --- | --- |\n| Earth | $12 756$ |\n| Jupiter | $142 984,5$ |");
+assert.ok(wide.includes("<td>12 756</td>") && wide.includes("<td>142 984,5</td>"), wide);
+assert.ok(drawn("From $12 756 to $13 100.").includes("From $12 756 to $13 100."));
 console.log("line breaks: ok");

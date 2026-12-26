@@ -306,6 +306,8 @@ export function promoteInlineMath(text: string): string {
     // Digits already written with their own subscripts are text: "$1001₂$" showed its
     // dollars (E2B, robot, 2026-11-04), and the subscript reads as it is.
     .replace(/(?<![\\$])\$([\d.,A-Fa-f]+[₀-₉]+)\$(?!\$)/g, "$1")
+    // A number with a space between its thousands keeps the space, which maths would drop: "$12 756$" showed its dollars.
+    .replace(/(?<![\\$])\$(-?\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?)\$(?![$\d])/g, "$1")
     // A "$" right before a digit opens a price and closes nothing: "| $68.40 | $820.80 |" showed "$$68.40".
     // An escaped dollar is a dollar: engines write "\\$3 y \\$15", and its backslash
     // read as LaTeX showed "$$3 y $$15" (E2B, robot, 2026-11-02).
