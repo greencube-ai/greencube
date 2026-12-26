@@ -56236,7 +56236,8 @@ pub fn send_message_streaming(
                             let own_name = known_user_name();
                             // Who they are may have been said some messages ago.
                             let mut said = typed_prompt.clone();
-                            for earlier in db_arc.lock().ok().and_then(|db| db.load_messages(&conv_id_thread).ok()).unwrap_or_default().iter().filter(|m| m.role == "user") {
+                            let in_the_chat = db_arc.lock().ok().and_then(|db| db.load_messages(&conv_id_thread).ok()).unwrap_or_default();
+                            for earlier in in_the_chat.iter().filter(|m| m.role == "user") {
                                 said.push('\n');
                                 said.push_str(&earlier.content);
                             }
@@ -56246,7 +56247,12 @@ pub fn send_message_streaming(
                             let why = crate::email_ready::why_again(&plain, &asked, WRITE_A_NEW_EMAIL, &new_email_goes_to).map(|why| (why, NEW_EMAIL_NOTE.to_string()));
                             let left_out = crate::email_ready::address_left_out(&plain, &asked);
                             let why = why.or_else(|| Some(("the change left the address out", format!("(The email has to say {}.)", left_out?))));
-                            if let Some((why, note)) = why {
+                            let answers = in_the_chat.iter().filter(|m| m.role == "assistant").map(|m| m.content.as_str());
+                            let theirs = why.as_ref().and_then(|_| crate::email_ready::theirs_in_the_chat(answers, &asked, &new_email_goes_to));
+                            if let Some(theirs) = theirs {
+                                log::info!("[mail] the chat has the email for them already");
+                                plain = theirs;
+                            } else if let Some((why, note)) = why {
                                 log::info!("[mail] {why}: asked once more");
                                 let stopped = || !generation_is_current() || stop_flag.load(Ordering::Relaxed);
                                 let again = crate::inference::generate_with_cancel(&ls.inner.backend, &ls.inner.model, &with_note(&note), 900, ls.context_size, stopped);

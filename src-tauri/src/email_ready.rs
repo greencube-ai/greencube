@@ -79,6 +79,16 @@ fn without_an_earlier_person(body: String, asked: &Asked) -> String {
     if now.is_empty() || earlier.is_empty() {
         return body;
     }
+    // Nor signed by them: "Dan" stood under the email to Kate, once meant for Dan. A name said outside an address may be
+    // the person's own ("im kim").
+    let without_addresses = asked.said.split_whitespace().filter(|word| !word.contains('@')).collect::<Vec<_>>().join(" ");
+    let said = format!(" {} ", normalize(&without_addresses));
+    let signed_by_them = body.trim_end().rsplit_once('\n').filter(|(_, last)| {
+        let last = normalize(last);
+        let theirs = earlier.iter().filter_map(|address| first_name(address)).any(|name| name == last.trim());
+        theirs && !said.contains(&format!(" {} ", last.trim())) && !asked.own_name.is_some_and(|own| normalize(own).split_whitespace().next() == Some(last.trim()))
+    });
+    let body = signed_by_them.map_or(body.as_str(), |(text, _)| text.trim_end());
     let text = body.trim_start();
     let above = body[..body.len() - text.len()].to_string();
     above + &email_for_another(text.to_string(), earlier.join(", "))
@@ -173,6 +183,16 @@ pub fn without_the_order(email: String, asked: &Asked, order: &str) -> String {
         Some((subject, body)) => format!("Subject: {subject}\n\n{body}"),
         None => email.lines().filter(|line| !repeats_the_order(line, order)).collect::<Vec<_>>().join("\n").trim_end().to_string(),
     }
+}
+
+/// The email the chat has for `to` already, when the message only names them: Marta's and Hugo's were written in one answer,
+/// and asked for "now Hugo's", Gemma E2B wrote Marta's again. `answers` are the engine's, the oldest first.
+pub fn theirs_in_the_chat<'a>(answers: impl DoubleEndedIterator<Item = &'a str>, asked: &Asked, to: &str) -> Option<String> {
+    if asked.before.is_some() || addresses_in(to).len() != 1 || !addresses_in(asked.message).is_empty() {
+        return None;
+    }
+    let theirs = |answer: &'a str| emails(from_its_subject(answer)).into_iter().rev().find(|email| is_an_email(email) && !is_a_blank_to_fill(email) && greets(email, to));
+    answers.rev().find_map(theirs).map(|email| email.trim_end().to_string())
 }
 
 /// Whether an email greets everybody it goes to by name. One the chat has already, "Hola Hugo," and all, is Hugo's: written
@@ -674,6 +694,22 @@ mod tests {
         assert_eq!(written("one to office@example.org for gus", "Hi Gus,"), "Hi Gus,");
         assert_eq!(written("another to gus@example.org", "Hi Gus,"), "Hi Gus,");
         assert_eq!(written("now that one", "Hi Gus,"), "Hi Gus,");
+        let signed = |own_name| {
+            let asked = Asked { message: "to rosa@example.org instead, shorter", said: "tell gus@example.org the hall is shut", given: "Gus", before: None, own_name };
+            ready("Subject: Hall\n\nHi,\n\nIt is shut.\n\nGus", &asked)
+        };
+        assert_eq!(signed(None), "Subject: Hall\n\nHi,\n\nIt is shut.");
+        assert!(signed(Some("Gus Hall")).ends_with("Gus"), "the person has the same name");
+    }
+
+    #[test]
+    fn an_email_written_next_to_another_is_found_again() {
+        let both = "Subject: Class\n\nHi Rosa,\n\nThe class is off.\n\nSubject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?";
+        let found = |message: &str, to: &str| theirs_in_the_chat(["Of course.", both, "Subject: Class\n\nHi Rosa,\n\nThe class is off."].into_iter(), &Asked { message, said: "", given: "", before: None, own_name: None }, to);
+        assert_eq!(found("and now his", "hugo@example.org").as_deref(), Some("Subject: Chairs\n\nHi Hugo,\n\nCan you bring the chairs?"));
+        assert_eq!(found("and now hers", "rosa@example.org").as_deref(), Some("Subject: Class\n\nHi Rosa,\n\nThe class is off."));
+        assert_eq!(found("one for hugo@example.org, thank him", "hugo@example.org"), None, "a new one");
+        assert_eq!(found("and now the third", "leo@example.org"), None);
     }
 
     #[test]

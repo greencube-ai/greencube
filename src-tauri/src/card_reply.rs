@@ -23,8 +23,9 @@ pub fn to_the_card(message: &str) -> Reply {
         return Reply::Other;
     }
     let heard = crate::embed_router::for_classifier(message).map_or_else(|| by_words(message), |vector| from(&vector));
-    // An address drowns the words around it: of 22 changes with one in them, 8 were heard.
-    if heard == Reply::Other && about_the_address(message, IN_TEXT_BIAS, &IN_TEXT_WEIGHTS, IN_TEXT_FLOOR) {
+    // An address drowns the words around it: of 22 changes with one in them, 8 were heard. "Say he should write to
+    // office@…" sounded like "send it".
+    if heard != Reply::Change && about_the_address(message, IN_TEXT_BIAS, &IN_TEXT_WEIGHTS, IN_TEXT_FLOOR) {
         return Reply::Change;
     }
     heard
