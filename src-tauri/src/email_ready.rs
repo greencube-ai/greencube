@@ -23,6 +23,7 @@ pub struct Asked<'a> {
 }
 
 pub fn ready(email: &str, asked: &Asked) -> String {
+    let email = from_its_subject(email);
     // A change to the card may add an email to the one there: both stay.
     let email = if asked.before.is_some() { email } else { without_earlier_emails(email, asked) };
     // Two new ones: they stay as they are, and the screen makes no card of them (`more_than_one`).
@@ -45,8 +46,71 @@ pub fn ready(email: &str, asked: &Asked) -> String {
 
 /// Whether the engine wrote the new email it was asked for, a subject line and a text, and not "Done, I have sent it".
 pub fn is_an_email(answer: &str) -> bool {
-    let Some((first, body)) = answer.trim_start().split_once('\n') else { return false };
+    let Some((first, body)) = from_its_subject(answer).trim_start().split_once('\n') else { return false };
     subject_line(first).is_some() && body.chars().any(char::is_alphanumeric)
+}
+
+/// The answer from the email's subject line on: "Assuming you want the same for Elena, here it is:" is said to the person,
+/// and with that above it there was no card. An answer without such an email stays whole.
+fn from_its_subject(answer: &str) -> &str {
+    if answer.trim_start().lines().next().and_then(subject_line).is_some() {
+        return answer;
+    }
+    let mut at = 0;
+    let mut own_paragraph = false;
+    for line in answer.split_inclusive('\n') {
+        if own_paragraph && opens_with_a_subject(&answer[at..]) {
+            return &answer[at..];
+        }
+        own_paragraph = line.trim().is_empty();
+        at += line.len();
+    }
+    answer
+}
+
+/// Why the engine is asked once more for a new email, if it has to be; `order` is what it was told to do.
+pub fn why_again(email: &str, asked: &Asked, order: &str) -> Option<&'static str> {
+    if asked.before.is_some() {
+        None
+    } else if repeats_the_order(email, order) {
+        Some("the new email has the app's own order in it")
+    } else if !is_an_email(email) || is_a_blank_to_fill(email) {
+        // "What should I tell her?" is a fair answer.
+        (!email.trim_end().ends_with(['?', '？', '؟'])).then_some("no new email was written")
+    } else {
+        repeats_the_last(email, asked).then_some("the new email is one the chat has")
+    }
+}
+
+/// Whether a text says the app's own order: asked to forward "the same thing", Gemma E4B took the order for that thing, and
+/// it stood on the card. Eight words in a row are nobody's by chance.
+pub fn repeats_the_order(text: &str, order: &str) -> bool {
+    const IN_A_ROW: usize = 8;
+    let text = format!(" {} ", normalize(text).split_whitespace().collect::<Vec<_>>().join(" "));
+    let order = normalize(order);
+    let order: Vec<&str> = order.split_whitespace().collect();
+    order.windows(IN_A_ROW).any(|words| text.contains(&format!(" {} ", words.join(" "))))
+}
+
+/// An email that says the order all the same goes on no card with it: a change is not made, and of a new one the lines that
+/// say it go.
+pub fn without_the_order(email: String, asked: &Asked, order: &str) -> String {
+    if !repeats_the_order(&email, order) {
+        return email;
+    }
+    match asked.before {
+        Some((subject, body)) => format!("Subject: {subject}\n\n{body}"),
+        None => email.lines().filter(|line| !repeats_the_order(line, order)).collect::<Vec<_>>().join("\n").trim_end().to_string(),
+    }
+}
+
+/// Whether the text of an email is one "[Content of the email the user asked for]" with little around it.
+fn is_a_blank_to_fill(email: &str) -> bool {
+    let body = email.split_once('\n').map_or("", |(_, body)| body);
+    let Some((before, rest)) = body.split_once('[') else { return false };
+    let Some((blank, after)) = rest.split_once(']') else { return false };
+    let words = |text: &str| text.split_whitespace().count();
+    words(blank) >= 4 && words(before) + words(after) <= 6
 }
 
 /// The emails in an answer, each from its subject line on.
@@ -453,6 +517,38 @@ mod tests {
         for as_it_is in ["Hi,\n\nPablo has the key.", "Pablo knows where the key is, so please ask him.", "Hola Marta,\n\nHola.", ""] {
             assert_eq!(moved(as_it_is, "pablo@example.org"), as_it_is);
         }
+    }
+
+    #[test]
+    fn what_is_said_to_the_person_is_not_the_email() {
+        let email = "Subject: Piano lesson\n\nHola,\n\nLa clase es a las 6.";
+        assert_eq!(new(&format!("The file only names Rosa.\n\nAssuming you want the same for her:\n\n{email}")), email);
+        assert_eq!(new(&format!("Note: I took the same text.\n\n{email}")), format!("Note: I took the same text.\n\n{email}"));
+        assert!(is_an_email(&format!("Here it is.\n\n{email}")));
+        // The text's own headings are no subject.
+        let with_heading = "Subject: Trip\n\nWe meet early.\n\nPlace: the station\n\nSee you.";
+        assert_eq!(new(&format!("Here it is.\n\n{with_heading}")), with_heading);
+        for none in ["I cannot send emails.", "One thing first.\n\nWho is Rosa?", ""] {
+            assert_eq!(new(none), none);
+            assert!(!is_an_email(none));
+        }
+    }
+
+    #[test]
+    fn an_answer_that_is_no_email_is_asked_for_once_more() {
+        let order = "Write the email they want, in the words they use. Put a short subject on the first line and nothing else.";
+        let why = |email: &str, before| why_again(email, &Asked { message: "the same to Rosa", said: "", given: "", before, own_name: None }, order);
+        let copied = "Subject: Forwarded\n\nWrite the email they want, in the words they use. Put a short subject on the first line.";
+        assert!(why(copied, None).is_some_and(|why| why.contains("order")));
+        assert!(why("I cannot send emails.", None).is_some());
+        assert!(why("Subject: Permit\n\n[Content of the email the user asked for]\n\nThanks,", None).is_some());
+        let left = |before| without_the_order(copied.to_string(), &Asked { message: "", said: "", given: "", before, own_name: None }, order);
+        assert_eq!(left(None), "Subject: Forwarded");
+        assert_eq!(left(Some(("Permit", "It is here."))), "Subject: Permit\n\nIt is here.");
+        assert_eq!(why("What should I tell her?", None), None);
+        assert_eq!(why("Subject: Permit\n\nHi Rosa,\n\nThe permit is here. Put a short subject on yours too.", None), None);
+        assert_eq!(why("Subject: Permit\n\nThe permit for [street and number, please] is here, and you can come for it on Monday.", None), None);
+        assert_eq!(why("I cannot send emails.", Some(("Permit", "Hi."))), None, "the card there keeps its text");
     }
 
     #[test]

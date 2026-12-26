@@ -5816,11 +5816,13 @@ fn mail_new_attached(state: &State<AppState>, app: &AppHandle, to: &[String]) ->
     Some(new_email_file(to, to_themselves))
 }
 
+const WRITE_A_NEW_EMAIL: &str = "Write the email the person asked for, in the language they wrote in. First line: \"Subject:\" and a short subject. Then only the email itself, ready to send, with nothing said to the person before or after it. Sign it with the person's name if you know it; never write a placeholder such as [Your Name].";
+
 /// What the engine is given to write a new email with. One to themselves is a note: it began "Dear [Recipient Name]".
 fn new_email_file(to: &[String], to_themselves: bool) -> String {
     let note = if to_themselves { " (their own address: a note to themselves, with no greeting and no signature)" } else { "" };
     format!(
-        "<file name=\"{}\">\nTo: {}{note}\nWrite the email the person asked for, in the language they wrote in. First line: \"Subject:\" and a short subject. Then only the email itself, ready to send, with nothing said to the person before or after it. Sign it with the person's name if you know it; never write a placeholder such as [Your Name].\n</file>",
+        "<file name=\"{}\">\nTo: {}{note}\n{WRITE_A_NEW_EMAIL}\n</file>",
         crate::new_email::ORDER,
         to.join(", ")
     )
@@ -5833,6 +5835,8 @@ fn is_an_email_order(block: &str) -> bool {
 /// Where the forwarded email begins on a card, under the person's note.
 const FORWARDED: &str = "---------- Forwarded message ----------";
 
+const CHANGE_THE_EMAIL: &str = "Write it again whole with the change the person asks for and nothing else changed, in the same language unless they ask for another. First line: \"Subject:\" and the subject. Then only the email itself, with nothing said to the person before or after it.";
+
 /// The app's words in the order to change an email, by which that turn is known.
 const CHANGED_EMAIL: &str = "This email is not sent yet.";
 
@@ -5842,7 +5846,7 @@ fn changed_email_file(card: &serde_json::Value) -> Option<String> {
     let text = |key: &str| card[key].as_str().unwrap_or_default();
     (text("kind") == "mail").then(|| {
         format!(
-            "<file name=\"{}\">\nTo: {}\nSubject: {}\n\n{}\n\n{CHANGED_EMAIL} Write it again whole with the change the person asks for and nothing else changed, in the same language unless they ask for another. First line: \"Subject:\" and the subject. Then only the email itself, with nothing said to the person before or after it.\n</file>",
+            "<file name=\"{}\">\nTo: {}\nSubject: {}\n\n{}\n\n{CHANGED_EMAIL} {CHANGE_THE_EMAIL}\n</file>",
             crate::new_email::ORDER,
             text("to"),
             text("subject"),
@@ -56237,16 +56241,18 @@ pub fn send_message_streaming(
                             }
                             let asked = crate::email_ready::Asked { message: &typed_prompt, said: &said, given: &full_prompt, before, own_name: own_name.as_deref() };
                             plain = crate::email_ready::ready(&plain, &asked);
-                            // The email before, word for word, for somebody else: asked once more. The same again is what they want.
-                            if crate::email_ready::repeats_the_last(&plain, &asked) {
-                                log::info!("[mail] the new email is one the chat has: asked once more");
+                            // No email, the app's own order, or the email before word for word: asked once more. The same again is what they want.
+                            if let Some(why) = crate::email_ready::why_again(&plain, &asked, WRITE_A_NEW_EMAIL) {
+                                log::info!("[mail] {why}: asked once more");
                                 let stopped = || !generation_is_current() || stop_flag.load(Ordering::Relaxed);
                                 let again = crate::inference::generate_with_cancel(&ls.inner.backend, &ls.inner.model, &with_note(NEW_EMAIL_NOTE), 900, ls.context_size, stopped);
                                 let again = again.map(|again| crate::email_ready::ready(&plain_email_text(&again), &asked)).unwrap_or_default();
-                                if !stopped() && crate::new_email::opens_with_a_subject(&again) {
+                                if !stopped() && crate::new_email::opens_with_a_subject(&again) && !crate::email_ready::repeats_the_order(&again, WRITE_A_NEW_EMAIL) {
                                     plain = again;
                                 }
                             }
+                            let order = if before.is_some() { CHANGE_THE_EMAIL } else { WRITE_A_NEW_EMAIL };
+                            plain = crate::email_ready::without_the_order(plain, &asked, order);
                         }
                         if plain != full_response[start..] {
                             rewrite_answer(&app, chat_generation_id, &mut full_response, start, &plain);
