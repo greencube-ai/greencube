@@ -1680,6 +1680,8 @@
   "A popular model for writing code. Needs a big graphics card or plenty of memory.": "Un modelo popular para escribir código. Necesita una tarjeta gráfica grande o mucha memoria.",
   "OpenAI's open model. It always thinks a little before it answers.": "El modelo abierto de OpenAI. Siempre piensa un poco antes de responder.",
   "The big Ornith. For PCs with a 24 GB graphics card or lots of memory.": "El Ornith grande. Para PCs con una tarjeta gráfica de 24 GB o mucha memoria.",
+  "Meta's 30B in a smaller file. Strong at coding, for 16 GB graphics cards.": "El 30B de Meta en un archivo más pequeño. Fuerte en código, para tarjetas gráficas de 16 GB.",
+  "Meta's 30B. Strong at coding, for 24 GB graphics cards.": "El 30B de Meta. Fuerte en código, para tarjetas gráficas de 24 GB.",
   "Couldn't upgrade to {engine}. Your current engine was kept. Try again.": "No se pudo cambiar a {engine}. Se ha mantenido tu motor actual. Inténtalo de nuevo.",
   "Upgrade & replace ({size})": "Actualizar y reemplazar ({size})",
   "Keep both": "Quedarme con los dos",

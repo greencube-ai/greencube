@@ -14698,13 +14698,13 @@ fn build_chat_system_block(
     // - Gemma 4 enables chain-of-thought only when `<|think|>` opens the system
     //   prompt, and ignores `/no_think` (so never waste tokens sending it).
     // - Qwen3/ChatML engines accept `/no_think` on the fast path.
-    let is_gemma = local_model_path
-        .is_some_and(|path| models::ChatFormat::for_model_path(path).is_gemma());
-    if is_gemma {
+    // - Muse Glimmer is told by the address of its message (`answer_at_once`), so nothing goes here.
+    let format = local_model_path.map(models::ChatFormat::for_model_path);
+    if format == Some(models::ChatFormat::Gemma4) {
         if allow_thinking {
             system.insert_str(0, "<|think|>\n");
         }
-    } else if !allow_thinking {
+    } else if !allow_thinking && format != Some(models::ChatFormat::Muse) {
         system.push_str("\n\n/no_think");
     }
 
@@ -14901,6 +14901,18 @@ pub(crate) fn wants_empty_think_block(model: Option<&LlamaModel>, model_path: &s
     closes_think_block(template.as_deref(), model_path, prompt)
 }
 
+const EMPTY_THINK_BLOCK: &str = "<think>\n\n</think>\n\n";
+
+/// Ends a prompt so the engine answers without thinking first, whichever way its template thinks.
+pub(crate) fn answer_at_once(model: Option<&LlamaModel>, model_path: &str, prompt: &mut String) {
+    if wants_empty_think_block(model, model_path, prompt) {
+        prompt.push_str(EMPTY_THINK_BLOCK);
+    } else {
+        let address = models::answer_address(model, model_path, prompt);
+        prompt.push_str(address);
+    }
+}
+
 /// The template decides when there is one. A name alone says too much: Qwen3-Coder does not think, and after an empty
 /// think block it answered every message with nothing.
 fn closes_think_block(template: Option<&str>, model_path: &str, prompt: &str) -> bool {
@@ -15028,8 +15040,8 @@ fn apply_model_template(
 
     // Qwen3/LFM reasoning variants accept an empty closed think block directly
     // after their assistant opening. The embedded template supplies that opening.
-    if !allow_thinking && wants_empty_think_block(model, model_path, &prompt) {
-        prompt.push_str("<think>\n\n</think>\n\n");
+    if !allow_thinking {
+        answer_at_once(model, model_path, &mut prompt);
     }
     prompt
 }
@@ -35061,9 +35073,7 @@ fn engine_does_not_know_the_name(
         return false;
     };
     // A thinking engine spent its 4 words on "<think>" and never answered.
-    if wants_empty_think_block(Some(model), model_path, &rendered) {
-        rendered.push_str("<think>\n\n</think>\n\n");
-    }
+    answer_at_once(Some(model), model_path, &mut rendered);
     crate::inference::generate_with(backend, model, &rendered, 4, context_size.min(2_048))
         .is_ok_and(|said| said.trim().to_uppercase().starts_with("UNKNOWN"))
 }
@@ -35142,13 +35152,7 @@ fn engine_short_answer(backend: &LlamaBackend, model: &LlamaModel, model_path: &
     else {
         return "ERROR".to_string();
     };
-    if wants_empty_think_block(Some(model), model_path, &rendered) {
-        rendered.push_str("<think>
-
-</think>
-
-");
-    }
+    answer_at_once(Some(model), model_path, &mut rendered);
     crate::inference::generate_with(backend, model, &rendered, 3, 2_048).unwrap_or_default().trim().to_string()
 }
 
@@ -35464,9 +35468,7 @@ fn name_check_two_step(backend: &LlamaBackend, model: &LlamaModel, model_path: &
             // An engine that thinks in <think> blocks answers at once after an empty one: Qwen spent its 4 words on
             // "<think>" and the check never answered.
             .map(|mut rendered| {
-                if wants_empty_think_block(Some(model), model_path, &rendered) {
-                    rendered.push_str("<think>\n\n</think>\n\n");
-                }
+                answer_at_once(Some(model), model_path, &mut rendered);
                 rendered
             })
             .and_then(|rendered| crate::inference::generate_with(backend, model, &rendered, tokens, 2_048).ok())
@@ -38857,9 +38859,7 @@ fn render_instruction_no_think(model: &LlamaModel, model_path: &str, instruction
     let mut prompt = models::render_chat_prompt(Some(model), model_path, &system, &[], instruction)
         .or_else(|_| models::render_chat_prompt(None, model_path, &system, &[], instruction))
         .map_err(anyhow::Error::msg)?;
-    if wants_empty_think_block(Some(model), model_path, &prompt) {
-        prompt.push_str("<think>\n\n</think>\n\n");
-    }
+    answer_at_once(Some(model), model_path, &mut prompt);
     Ok(prompt)
 }
 
@@ -51791,9 +51791,11 @@ fn title_conversation(app: &tauri::AppHandle, conversation_id: &str) {
                 "Conversation:\nPerson: {}\nAssistant: {reply}\n\nTitle:",
                 subject.chars().take(400).collect::<String>()
             );
-            let prompt = crate::models::render_chat_prompt(Some(ls.model()), ls.path(), system, &[], &user)
+            let mut prompt = crate::models::render_chat_prompt(Some(ls.model()), ls.path(), system, &[], &user)
                 .or_else(|_| crate::models::render_chat_prompt(None, ls.path(), system, &[], &user))
                 .ok()?;
+            let address = crate::models::answer_address(Some(ls.model()), ls.path(), &prompt);
+            prompt.push_str(address);
             let raw = crate::inference::generate_with(ls.backend(), ls.model(), &prompt, 20, 1_024).ok()?;
             let mut line = crate::commands::strip_leaked_reasoning(&raw)
                 .lines()
@@ -54461,10 +54463,12 @@ pub fn send_message_streaming(
                     None => full_prompt.clone(),
                 }
             };
+            // The app opens the card itself, so what follows is already the answer.
+            let address = models::answer_address(Some(&ls.inner.model), &ls.path, &full_prompt);
             let generation_prompt = if let Some(item) = &one_item {
-                format!("{}{artifact_start}", with_note(&item.note))
+                format!("{}{address}{artifact_start}", with_note(&item.note))
             } else if opens_a_card {
-                format!("{full_prompt}{artifact_start}")
+                format!("{full_prompt}{address}{artifact_start}")
             } else if let Some(alone) = translation {
                 log::info!("[card] the text translated on its own");
                 alone
@@ -55051,7 +55055,7 @@ pub fn send_message_streaming(
                                 let Some(start) = serde_json::to_string(&so_far).ok().and_then(|d| deck_so_far(&d)) else { break };
                                 let message = prompt.trim();
                                 let Some(at) = full_prompt.rfind(message).filter(|_| !message.is_empty()).map(|at| at + message.len()) else { break };
-                                let asked_again = format!("{}\n\n{DIFFERENT_ITEMS_NOTE}{}{start}", &full_prompt[..at], &full_prompt[at..]);
+                                let asked_again = format!("{}\n\n{DIFFERENT_ITEMS_NOTE}{}{address}{start}", &full_prompt[..at], &full_prompt[at..]);
                                 let grammar = crate::inference::forced_more_items_grammar("slides", Some(missing));
                                 let Ok(written) = crate::inference::generate_form(&ls.inner.backend, &ls.inner.model, &asked_again, ls.context_size, &grammar, missing as u32 * 260) else { break };
                                 let mut known = old_slides.clone();
@@ -55085,7 +55089,7 @@ pub fn send_message_streaming(
                                 let Some(start) = set_so_far(kind, &set) else { break };
                                 let message = prompt.trim();
                                 let Some(at) = full_prompt.rfind(message).filter(|_| !message.is_empty()).map(|at| at + message.len()) else { break };
-                                let asked_again = format!("{}\n\n{DIFFERENT_ITEMS_NOTE}{}{start}", &full_prompt[..at], &full_prompt[at..]);
+                                let asked_again = format!("{}\n\n{DIFFERENT_ITEMS_NOTE}{}{address}{start}", &full_prompt[..at], &full_prompt[at..]);
                                 let grammar = crate::inference::forced_more_items_grammar(kind, Some(missing));
                                 let Ok(written) = crate::inference::generate_form(&ls.inner.backend, &ls.inner.model, &asked_again, ls.context_size, &grammar, missing as u32 * 220) else { break };
                                 let Some(more) = added_items_written(kind, &set, &format!("<greencube_artifact>{{\"{field}\":[{written}")) else { break };

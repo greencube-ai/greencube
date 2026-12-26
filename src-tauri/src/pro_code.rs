@@ -616,8 +616,8 @@ pub fn code_thinking() -> bool {
 /// Decided from the engine's own chat template, so it covers any engine that
 /// thinks, not a list of names.
 fn close_thinking_for_code(model: &llama_cpp_2::model::LlamaModel, model_path: &str, prompt: &mut String) {
-    if !code_thinking() && crate::commands::wants_empty_think_block(Some(model), model_path, prompt) {
-        prompt.push_str("<think>\n\n</think>\n\n");
+    if !code_thinking() {
+        crate::commands::answer_at_once(Some(model), model_path, prompt);
     }
 }
 

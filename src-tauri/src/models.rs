@@ -671,6 +671,46 @@ pub static MODELS: &[ModelEntry] = &[
         vision_action: false,
         mmproj_filename: None,
     },
+    // Muse Glimmer 1.5 30B, Meta, Apache-2.0 (26 Dec 2026). Text only here so far: its picture file (2 GB) is not
+    // wired up. The smaller file is the ISTA lab's 3-bit one: its word table, 2.7 GB of it, stays in system memory.
+    ModelEntry {
+        id: "muse-glimmer-1.5-30b-compact",
+        blurb: "Meta's 30B in a smaller file. Strong at coding, for 16 GB graphics cards.",
+        name: "Muse Glimmer 1.5 30B Compact (12.6 GB)",
+        display_name: "Muse Glimmer 30B Compact",
+        filename: "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf",
+        legacy_filenames: &[],
+        repo: "ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF",
+        size_bytes: 12_627_774_976,
+        min_ram_gb: 20,
+        min_vram_gb: 16,
+        context_size: 1_048_576,
+        reasoning_pair_id: None,
+        coding_specialist: false,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
+    ModelEntry {
+        id: "muse-glimmer-1.5-30b",
+        blurb: "Meta's 30B. Strong at coding, for 24 GB graphics cards.",
+        name: "Muse Glimmer 1.5 30B (15.7 GB)",
+        display_name: "Muse Glimmer 30B",
+        filename: "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
+        legacy_filenames: &[],
+        repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+        size_bytes: 15_686_273_120,
+        min_ram_gb: 24,
+        min_vram_gb: 20,
+        context_size: 1_048_576,
+        reasoning_pair_id: None,
+        coding_specialist: false,
+        agent_coding_over: None,
+        vision_captioner: false,
+        vision_action: false,
+        mmproj_filename: None,
+    },
 ];
 
 /// Platform-aware models directory.
@@ -809,6 +849,8 @@ pub fn only_to_try(model: &ModelEntry) -> bool {
             | "qwen3-coder-30b-a3b"
             | "gpt-oss-20b"
             | "ornith1.5-35b-a3b"
+            | "muse-glimmer-1.5-30b-compact"
+            | "muse-glimmer-1.5-30b"
     )
 }
 
@@ -949,6 +991,7 @@ pub enum ChatFormat {
     Llama3,
     Phi4,
     ChatMl,
+    Muse,
 }
 
 impl ChatFormat {
@@ -967,6 +1010,8 @@ impl ChatFormat {
             ChatFormat::Llama3
         } else if lower.contains("phi-4") || lower.contains("phi4") {
             ChatFormat::Phi4
+        } else if lower.contains("muse-glimmer") || lower.contains("muse_glimmer") {
+            ChatFormat::Muse
         } else {
             ChatFormat::ChatMl
         }
@@ -981,6 +1026,25 @@ impl ChatFormat {
     }
 }
 
+/// Muse Glimmer addresses every message it writes: `to=self` is its thinking, `to=user` the answer. Its template leaves
+/// the turn open before the address, so the engine chooses.
+const MUSE_TURN_OPEN: &str = "<|start|>assistant";
+const MUSE_TO_USER: &str = " to=user<|message|>";
+
+/// What to add to a prompt so the engine answers the person right away, for a template that leaves the address of the
+/// next message to the engine (see `MUSE_TURN_OPEN`). Empty for every other template, and for a prompt already inside
+/// a message.
+pub fn answer_address(model: Option<&LlamaModel>, model_path: &str, prompt: &str) -> &'static str {
+    if !prompt.ends_with(MUSE_TURN_OPEN) {
+        return "";
+    }
+    let addressed = match model.and_then(|model| model.chat_template(None).ok()).and_then(|template| template.to_string().ok()) {
+        Some(template) => template.contains("assistant to=self"),
+        None => ChatFormat::for_model_path(model_path) == ChatFormat::Muse,
+    };
+    if addressed { MUSE_TO_USER } else { "" }
+}
+
 fn fallback_turn(format: ChatFormat, role: &str, content: &str) -> String {
     match format {
         ChatFormat::Gemma4 => {
@@ -992,6 +1056,8 @@ fn fallback_turn(format: ChatFormat, role: &str, content: &str) -> String {
         }
         ChatFormat::Phi4 => format!("<|{role}|>\n{content}<|end|>\n"),
         ChatFormat::ChatMl => format!("<|im_start|>{role}\n{content}<|im_end|>\n"),
+        ChatFormat::Muse if role == "assistant" => format!("{MUSE_TURN_OPEN}{MUSE_TO_USER}{content}<|eot|>"),
+        ChatFormat::Muse => format!("<|start|>{role}<|message|>{content}<|eot|>"),
     }
 }
 
@@ -1001,7 +1067,50 @@ fn fallback_assistant_open(format: ChatFormat) -> &'static str {
         ChatFormat::Llama3 => "<|start_header_id|>assistant<|end_header_id|>\n\n",
         ChatFormat::Phi4 => "<|assistant|>\n",
         ChatFormat::ChatMl => "<|im_start|>assistant\n",
+        ChatFormat::Muse => MUSE_TURN_OPEN,
     }
+}
+
+/// How much an engine with thinking levels thinks when a chat message asks it to, for templates that read
+/// `reasoning_effort`. GREENCUBE_REASONING_EFFORT: another level, for measuring.
+fn chat_reasoning_effort() -> String {
+    std::env::var("GREENCUBE_REASONING_EFFORT").ok().filter(|level| !level.trim().is_empty()).unwrap_or_else(|| "medium".to_string())
+}
+
+/// The prompt as the model's own Jinja template writes it, through llama.cpp's full template engine (the one the local
+/// server uses). `apply_chat_template` below is the short way: it knows a fixed list of formats and refuses the rest.
+fn render_with_jinja(
+    model: &LlamaModel,
+    model_path: &str,
+    system: &str,
+    history: &[(String, String)],
+    user: &str,
+) -> Result<String, String> {
+    use llama_cpp_2::chat_oai::{ChatTemplates, OaiChat};
+    // Read once per loaded model: a prompt is rendered several times while it is fitted to the window.
+    static TEMPLATES: Mutex<Option<(String, usize, ChatTemplates)>> = Mutex::new(None);
+    let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
+    messages.extend(history.iter().map(|(role, content)| serde_json::json!({ "role": role, "content": content })));
+    messages.push(serde_json::json!({ "role": "user", "content": user }));
+    // Thinking off, for templates with that switch: they would open a thought here that nobody asked for.
+    let mut request = serde_json::json!({ "messages": messages, "enable_thinking": false, "reasoning_effort": chat_reasoning_effort() });
+
+    let mut templates = TEMPLATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let key = model.identity_key();
+    if !templates.as_ref().is_some_and(|(path, loaded, _)| path == model_path && *loaded == key) {
+        *templates = Some((model_path.to_string(), key, ChatTemplates::new(model)?));
+    }
+    let (_, _, read) = templates.as_ref().ok_or("no chat template")?;
+    let (_, rendered) = OaiChat::new(read, model, &request.to_string()).or_else(|_| {
+        // A template may refuse a level it does not have.
+        request.as_object_mut().map(|fields| fields.remove("reasoning_effort"));
+        OaiChat::new(read, model, &request.to_string())
+    })?;
+    serde_json::from_str::<serde_json::Value>(&rendered)
+        .ok()
+        .and_then(|info| info.get("prompt").and_then(|prompt| prompt.as_str()).map(str::to_string))
+        .filter(|prompt| !prompt.is_empty())
+        .ok_or_else(|| "the template wrote no prompt".to_string())
 }
 
 /// Render a normal system/history/user prompt. Prefer the GGUF's embedded
@@ -1033,9 +1142,16 @@ pub fn render_chat_prompt(
             LlamaChatMessage::new("user".to_string(), user.to_string())
                 .map_err(|error| format!("Invalid user message: {error}"))?,
         );
-        let rendered = model
-            .apply_chat_template(&template, &messages, true)
-            .map_err(|error| format!("Could not apply embedded chat template: {error}"))?;
+        let rendered = match model.apply_chat_template(&template, &messages, true) {
+            Ok(rendered) => rendered,
+            // Gemma 4 keeps the adapter it was measured with (the caller falls back to it). For every other format the
+            // short way does not know, the ChatML adapter would be the wrong language: the model's own template is.
+            Err(error) if ChatFormat::for_model_path(model_path).is_gemma() => {
+                return Err(format!("Could not apply embedded chat template: {error}"));
+            }
+            Err(_) => render_with_jinja(model, model_path, system, history, user)
+                .map_err(|error| format!("Could not apply embedded chat template: {error}"))?,
+        };
         // GreenCube's inference entry points add BOS while tokenizing. Publisher
         // Jinja templates commonly render it themselves, so strip only a known
         // leading textual BOS marker to avoid double-BOS tokenization.
@@ -1079,6 +1195,8 @@ pub fn render_continuation_prompt(
     let mut prompt = fallback_turn(format, "system", system);
     prompt.push_str(&fallback_turn(format, "user", user));
     prompt.push_str(fallback_assistant_open(format));
+    let address = answer_address(None, model_path, &prompt);
+    prompt.push_str(address);
     prompt.push_str(assistant_tail);
     prompt
 }
@@ -1780,6 +1898,8 @@ pub fn legal_profile(model_id: &str) -> Option<ModelLegalProfile> {
         | "qwen3-coder-30b-a3b"
         | "minicpm5-2b"
         | "gpt-oss-20b"
+        | "muse-glimmer-1.5-30b-compact"
+        | "muse-glimmer-1.5-30b"
         | "qwen25-vl-3b-action"
         | "qwen25-vl-7b-action"
         | "gemma4-e2b"
@@ -2460,6 +2580,17 @@ mod tests {
             .expect("ChatML adapter");
         assert!(qwen.starts_with("<|im_start|>system\n"));
         assert!(qwen.ends_with("<|im_start|>assistant\n"));
+
+        let file = "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf";
+        let muse = render_chat_prompt(None, file, "System", &history, "User").expect("Muse adapter");
+        assert!(muse.starts_with("<|start|>system<|message|>System<|eot|>"));
+        assert!(muse.contains("<|start|>assistant to=user<|message|>Earlier answer<|eot|>"));
+        assert!(muse.ends_with("<|start|>user<|message|>User<|eot|><|start|>assistant"));
+        // The engine chooses whom to write to, unless the prompt does; a cut-off answer goes on inside its message.
+        assert_eq!(answer_address(None, file, &muse), " to=user<|message|>");
+        assert_eq!(answer_address(None, file, "<|start|>assistant to=user<|message|>Half"), "");
+        assert_eq!(answer_address(None, "gpt-oss-20b-MXFP4.gguf", "<|start|>assistant"), "");
+        assert!(render_continuation_prompt(file, "S", "U", "Half").ends_with("<|start|>assistant to=user<|message|>Half"));
     }
 
     #[test]

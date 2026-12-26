@@ -3178,6 +3178,17 @@ impl SamplingProfile {
                 presence_penalty: 0.0,
                 greedy: false,
             }
+        } else if arch.contains("muse") {
+            // Meta's own settings, also written in its files (general.sampling.*).
+            Self {
+                temp: 1.0,
+                top_k: 64,
+                top_p: 0.95,
+                min_p: 0.0,
+                repeat_penalty: 1.0,
+                presence_penalty: 0.0,
+                greedy: false,
+            }
         } else {
             // Balanced default for any unseen GGUF (Llama, Phi, LFM, Nanbeige, Granite...).
             Self {
@@ -3720,9 +3731,11 @@ fn route_prompt_split(
     // The model's own chat format, exactly as the chat wraps a message — with
     // the same fallback for engines whose embedded template llama.cpp cannot
     // render (Gemma 4, see apply_chat_template_fitted).
-    let rendered = crate::models::render_chat_prompt(Some(model), model_path, &system, &[], ROUTE_MESSAGE_SLOT)
+    let mut rendered = crate::models::render_chat_prompt(Some(model), model_path, &system, &[], ROUTE_MESSAGE_SLOT)
         .or_else(|_| crate::models::render_chat_prompt(None, model_path, &system, &[], ROUTE_MESSAGE_SLOT))
         .map_err(|e| anyhow::anyhow!("could not format the routing prompt: {e}"))?;
+    let address = crate::models::answer_address(Some(model), model_path, &rendered);
+    rendered.push_str(address);
     let at = rendered
         .find(ROUTE_MESSAGE_SLOT)
         .ok_or_else(|| anyhow::anyhow!("the chat format dropped the message"))?;
@@ -4159,6 +4172,8 @@ where
 /// `<think> ... </think>`: the chat folds it away, and a reply that is only thinking is asked again. The channel's tags
 /// are single tokens, so they are put in that form here, where every engine's words pass. Until 14 Dec the chat looked
 /// for tags Gemma does not write, and its thinking was shown as the answer. An empty channel leaves nothing.
+/// Muse Glimmer addresses its messages instead: ` to=self<|message|> ... <|eom|><|start|>assistant to=user<|message|>`,
+/// then the answer. Its prompt ends before the first address, so a reply may start inside one (`at_start`).
 #[derive(PartialEq)]
 enum ThoughtChannel {
     Closed,
@@ -4170,6 +4185,21 @@ enum ThoughtChannel {
 }
 
 impl ThoughtChannel {
+    /// Where a reply to this prompt starts: in the text, or in the name of a message the prompt left open.
+    fn at_start(prompt: &str) -> Self {
+        if prompt.ends_with("<|start|>assistant") {
+            ThoughtChannel::Named(String::new())
+        } else {
+            ThoughtChannel::Closed
+        }
+    }
+
+    /// Whether a message with this name or address is for the person. One with neither is.
+    fn is_answer(name: &str) -> bool {
+        let name = name.trim_start().trim_start_matches("<|start|>").trim_start_matches("assistant").trim();
+        name.is_empty() || name.starts_with("final") || (name.starts_with("to=") && name != "to=self")
+    }
+
     fn in_think_tags(&mut self, piece: String) -> String {
         match (piece.as_str(), &*self) {
             ("<|channel>" | "<|channel|>", _) => {
@@ -4177,13 +4207,18 @@ impl ThoughtChannel {
                 String::new()
             }
             ("<|message|>", ThoughtChannel::Named(name)) => {
-                *self = if name.trim_start().starts_with("final") { ThoughtChannel::Closed } else { ThoughtChannel::Empty };
+                *self = if Self::is_answer(name) { ThoughtChannel::Closed } else { ThoughtChannel::Empty };
                 String::new()
             }
-            ("<|end|>", ThoughtChannel::Open | ThoughtChannel::Empty) => {
+            ("<|end|>" | "<|eom|>", ThoughtChannel::Open | ThoughtChannel::Empty) => {
                 let close = if *self == ThoughtChannel::Open { "\n</think>\n\n" } else { "" };
                 *self = ThoughtChannel::Named(String::new());
                 close.to_string()
+            }
+            // One message for the person is over and another follows.
+            ("<|eom|>", ThoughtChannel::Closed) => {
+                *self = ThoughtChannel::Named(String::new());
+                "\n\n".to_string()
             }
             ("<channel|>", state) => {
                 let close = if *state == ThoughtChannel::Open { "\n</think>\n\n" } else { "" };
@@ -4228,7 +4263,7 @@ where
     // A client reads the reply with the template's own reader, which knows the
     // engine's thinking marks: it gets the words exactly as written.
     let raw = client.is_some();
-    let mut thought = ThoughtChannel::Closed;
+    let mut thought = ThoughtChannel::at_start(prompt);
     let mut on_token = move |piece: String| if raw { on_token(piece) } else { on_token(thought.in_think_tags(piece)) };
     let keep_going = stops.map(|(check, _)| check);
     // Every generation in the app funnels through here, which makes this the
@@ -5106,6 +5141,25 @@ mod tests {
         assert_eq!(said(&["Use ", "<|end|>", " here"]), "Use <|end|> here", "no channel is open");
         assert_eq!(said(&["A thought", "\n", "on its own"]), "A thought\non its own");
         assert_eq!(said(&["<think>", "x", "</think>", "y"]), "<think>x</think>y", "other engines as they are");
+    }
+
+    #[test]
+    fn addressed_messages_come_out_as_thinking_and_answer() {
+        let said = |prompt: &str, pieces: &[&str]| {
+            let mut channel = super::ThoughtChannel::at_start(prompt);
+            pieces.iter().map(|p| channel.in_think_tags(p.to_string())).collect::<String>()
+        };
+        let open = "<|start|>user<|message|>Hi<|eot|><|start|>assistant";
+        let both = [" to", "=self", "<|message|>", "2 and 2", "\nis 4", "<|eom|>", "<|start|>", "assistant", " to", "=user", "<|message|>", "Four", "."];
+        assert_eq!(said(open, &both), "<think>\n2 and 2\nis 4\n</think>\n\nFour.");
+        assert_eq!(said(open, &both[8..]), "Four.", "straight to the answer");
+        assert_eq!(said(open, &["<|message|>", "Four."]), "Four.", "no address is the person's");
+        assert_eq!(said(open, &both[..4]), "<think>\n2 and 2", "stopped while it thinks");
+        let update = [" to", "=commentary", "<|message|>", "Looking.", "<|eom|>", "<|start|>", "assistant", " to", "=user", "<|message|>", "Four."];
+        assert_eq!(said(open, &update), "Looking.\n\nFour.", "a word on the way, then the answer");
+        assert_eq!(said(&format!("{open} to=user<|message|>"), &["Four", "."]), "Four.", "addressed by the prompt");
+        let gpt_oss = ["<|channel|>", "analysis", "<|message|>", "2 and 2", "<|end|>", "<|start|>", "assistant", "<|channel|>", "final", "<|message|>", "Four."];
+        assert_eq!(said(open, &gpt_oss), "<think>\n2 and 2\n</think>\n\nFour.", "gpt-oss opens the same way");
     }
 
     /// Only a prompt that closed thinking forbids reopening it.

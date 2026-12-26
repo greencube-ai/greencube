@@ -960,6 +960,9 @@ fn wrap_chat_prompt(model_path: &str, system: &str, user: &str, force_close_thin
     let lower = model_path.to_ascii_lowercase();
     if force_close_think && (lower.contains("qwen3") || lower.contains("lfm")) {
         prompt.push_str("<think>\n\n</think>\n\n");
+    } else if force_close_think {
+        let address = crate::models::answer_address(None, model_path, &prompt);
+        prompt.push_str(address);
     }
     prompt
 }

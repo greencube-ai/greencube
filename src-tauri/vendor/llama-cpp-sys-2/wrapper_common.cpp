@@ -543,6 +543,9 @@ extern "C" llama_rs_status llama_rs_chat_oai_init(
         if (request.contains("enable_thinking") && request.at("enable_thinking").is_boolean()) {
             inputs.enable_thinking = request.at("enable_thinking").get<bool>();
         }
+        if (request.contains("reasoning_effort") && request.at("reasoning_effort").is_string()) {
+            inputs.chat_template_kwargs["reasoning_effort"] = request.at("reasoning_effort").dump();
+        }
         inputs.reasoning_format      = COMMON_REASONING_FORMAT_AUTO;
         inputs.add_generation_prompt = true;
         inputs.use_jinja             = true;

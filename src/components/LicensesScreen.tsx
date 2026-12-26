@@ -153,6 +153,14 @@ const MODELS: ModelLicense[] = [
     governance: msg("GreenCube Direct"),
   },
   {
+    name: "Muse Glimmer 1.5 30B",
+    author: "Meta",
+    license: "Apache License 2.0",
+    licenseUrl: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/README.md",
+    modelUrl: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+    governance: msg("GreenCube Direct"),
+  },
+  {
     name: "MiniCPM5 2B",
     author: "OpenBMB",
     license: "Apache License 2.0",

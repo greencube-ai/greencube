@@ -8,6 +8,8 @@ const DOWNLOADS_30_DAYS: Record<string, number> = {
   "qwen4-35b-a3b": 99_568_925,
   "qwen3.8-27b": 45_197_618,
   "inkling2-mini": 14_765_366,
+  "muse-glimmer-1.5-30b": 11_820_126,
+  "muse-glimmer-1.5-30b-compact": 11_820_126,
   "qwen3.5-9b": 11_529_247,
   "qwen3.6-35b-a3b": 9_737_230,
   "gemma4-26b-moe": 6_981_381,

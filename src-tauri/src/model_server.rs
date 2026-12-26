@@ -454,6 +454,24 @@ fn enable_thinking_for_request(request: &Value, model_path: &str) -> bool {
     has_tools && is_gemma4 && tool_loop_needs_recovery(request)
 }
 
+/// How much an engine that thinks by levels does it here: the client's own level, the lowest when thinking is off (it
+/// cannot be switched off while there are tools to choose from), and its maker's default otherwise. Only for the engine
+/// this was measured on; the others keep on and off.
+fn thinking_level(request: &Value, model_path: &str, enable_thinking: bool) -> Option<String> {
+    if crate::models::ChatFormat::for_model_path(model_path) != crate::models::ChatFormat::Muse {
+        return None;
+    }
+    if !enable_thinking {
+        return Some("low".to_string());
+    }
+    request
+        .get("reasoning_effort")
+        .or_else(|| request.pointer("/reasoning/effort"))
+        .and_then(Value::as_str)
+        .filter(|level| matches!(*level, "low" | "medium" | "high" | "xhigh"))
+        .map(str::to_string)
+}
+
 fn sampling_asked(request: &Value) -> ClientSampling {
     let number = |key: &str| request.get(key).and_then(Value::as_f64).map(|v| v as f32);
     ClientSampling {
@@ -582,6 +600,9 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
     let mut for_template_map = base_template.clone();
     let enable_thinking = enable_thinking_for_request(request, &path);
     for_template_map.insert("enable_thinking".to_string(), Value::Bool(enable_thinking));
+    if let Some(level) = thinking_level(request, &path, enable_thinking) {
+        for_template_map.insert("reasoning_effort".to_string(), json!(level));
+    }
     let for_template = Value::Object(for_template_map).to_string();
     let mut templates = TEMPLATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if templates.as_ref().map_or(true, |(for_path, _)| *for_path != path) {
@@ -598,7 +619,13 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
     };
     drop(templates);
     let rendered: Value = serde_json::from_str(&rendered).unwrap_or_default();
-    let prompt = rendered.get("prompt").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut prompt = rendered.get("prompt").and_then(Value::as_str).unwrap_or_default().to_string();
+    let next_request_at = next_request_parts_at(&prompt, rendered.get("generation_prompt").and_then(Value::as_str).unwrap_or_default()).map(str::to_string);
+    // Thinking off and no tools to choose from: the message is addressed to the person from the start. The template's
+    // own reader reads the address too, so it is the first thing it gets.
+    let has_tools = request.get("tools").and_then(Value::as_array).is_some_and(|tools| !tools.is_empty());
+    let address = if enable_thinking || has_tools { "" } else { crate::models::answer_address(Some(model), &path, &prompt) };
+    prompt.push_str(address);
     let mut stops = strings(rendered.get("stops"));
     stops.extend(strings(request.get("stop")));
     let grammar = rendered.get("grammar").and_then(Value::as_str).filter(|g| !g.trim().is_empty()).map(|grammar| ClientGrammar {
@@ -641,12 +668,12 @@ fn reply(served: &Served, request: &Value, base_template: &Map<String, Value>, s
         events.send(&chunk(json!({ "role": "assistant", "content": "" }), None));
     }
 
-    if let Some(head) = next_request_parts_at(&prompt, rendered.get("generation_prompt").and_then(Value::as_str).unwrap_or_default()) {
-        inference::next_message_parts_after(head.to_string());
+    if let Some(head) = next_request_at {
+        inference::next_message_parts_after(head);
     }
 
     let alive = AtomicBool::new(true);
-    let mut text = String::new();
+    let mut text = address.to_string();
     let mut written = 0usize;
     let mut sent = Sent::default();
     let result = inference::generate_for_client(
@@ -774,6 +801,17 @@ mod tests {
         assert_eq!(next_request_parts_at(prompt, "<start_of_turn>model\n"), None);
         // A template that reported no opening gives none either: the whole prompt is no parting point.
         assert_eq!(next_request_parts_at(prompt, ""), None);
+    }
+
+    #[test]
+    fn thinking_levels_go_only_to_the_engine_that_has_them() {
+        let glimmer = "C:/models/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf";
+        assert_eq!(thinking_level(&json!({}), glimmer, false).as_deref(), Some("low"));
+        assert_eq!(thinking_level(&json!({ "reasoning_effort": "high" }), glimmer, true).as_deref(), Some("high"));
+        assert_eq!(thinking_level(&json!({ "reasoning": { "effort": "medium" } }), glimmer, true).as_deref(), Some("medium"));
+        // A level its template refuses is left to the template's own default.
+        assert_eq!(thinking_level(&json!({ "reasoning_effort": "max" }), glimmer, true), None);
+        assert_eq!(thinking_level(&json!({ "reasoning_effort": "high" }), "C:/models/Qwen3.5-4B-Q4_K_M.gguf", true), None);
     }
 
     #[test]
