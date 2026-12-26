@@ -30,8 +30,9 @@ pub fn to_the_card(message: &str) -> Reply {
     heard
 }
 
-/// How sure an address has to be meant for the text of the email.
-const IN_TEXT_FLOOR: f32 = 0.6;
+/// How sure an address has to be meant for the text of the email. A wrong guess rewrites the waiting email, a missed one
+/// is answered in the chat.
+const IN_TEXT_FLOOR: f32 = 0.75;
 
 /// Whether a message with an address in it means what these weights were trained on. Nothing is guessed at without the
 /// meaning model.
