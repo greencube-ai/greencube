@@ -5,7 +5,7 @@
 
 use crate::mail_agent;
 use crate::new_email_weights::{
-    ABOUT_BIAS, ABOUT_WEIGHTS, NEXT_BIAS, NEXT_WEIGHTS, OTHER_BIAS, OTHER_WEIGHTS, SELF_BIAS, SELF_WEIGHTS, SEND_BIAS, SEND_WEIGHTS,
+    ABOUT_BIAS, ABOUT_WEIGHTS, NEXT_BIAS, NEXT_WEIGHTS, OTHER_BIAS, OTHER_WEIGHTS, SAID_BIAS, SAID_WEIGHTS, SELF_BIAS, SELF_WEIGHTS, SEND_BIAS, SEND_WEIGHTS,
     THEIRS_BIAS, THEIRS_WEIGHTS,
 };
 
@@ -34,7 +34,7 @@ pub fn asked(message: &str) -> Option<To> {
     if to.is_empty() {
         says_yes(SELF_BIAS, &SELF_WEIGHTS, &vector).then_some(To::Themselves)
     } else {
-        says_yes(SEND_BIAS, &SEND_WEIGHTS, &vector).then_some(To::Addresses(to))
+        says_yes(SEND_BIAS, &SEND_WEIGHTS, &vector).then(|| To::Addresses(who_it_goes_to(message, to)))
     }
 }
 
@@ -50,7 +50,36 @@ pub fn next_to(message: &str) -> Option<Vec<String>> {
         Some(vector) => says_yes(NEXT_BIAS, &NEXT_WEIGHTS, &vector),
         None => message.split_whitespace().count() <= 6,
     };
-    asked.then_some(to)
+    asked.then(|| who_it_goes_to(message, to))
+}
+
+/// How sure an address has to be said in the email rather than one it goes to. A wrong guess leaves somebody out.
+const SAID_FLOOR: f32 = 0.75;
+
+/// The addresses typed without those the email only says: "tell zoe@… she can reach me at nico@…" went to both, and
+/// the one email for two people got no card.
+fn who_it_goes_to(message: &str, typed: Vec<String>) -> Vec<String> {
+    if typed.len() < 2 {
+        return typed;
+    }
+    let is_said = |address: &String| {
+        crate::embed_router::for_classifier(&asking_about(message, address)).is_some_and(|vector| 1.0 / (1.0 + (-score(SAID_BIAS, &SAID_WEIGHTS, &vector)).exp()) >= SAID_FLOOR)
+    };
+    let to: Vec<String> = typed.iter().filter(|address| !is_said(address)).cloned().collect();
+    if to.is_empty() { typed } else { to }
+}
+
+/// The message as the examples had it: one address the same in all of them, any other a name.
+fn asking_about(message: &str, address: &str) -> String {
+    message
+        .split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let there = mail_agent::addresses_in(word);
+            there.iter().fold(if there.is_empty() { word.to_string() } else { word.to_lowercase() }, |word, one| {
+                word.replace(one.as_str(), if one == address { "ana@example.com" } else { "Bob" })
+            })
+        })
+        .collect()
 }
 
 /// Emails for several people were asked for (`people`, their addresses) and the message wants the one of them it names:
@@ -161,7 +190,11 @@ pub(crate) fn with_one_address(message: &str) -> String {
 
 /// A logistic at its half: more likely than not.
 fn says_yes(bias: f32, weights: &[f32; 768], vector: &[f32]) -> bool {
-    bias + weights.iter().zip(vector).map(|(w, x)| w * x).sum::<f32>() >= 0.0
+    score(bias, weights, vector) >= 0.0
+}
+
+fn score(bias: f32, weights: &[f32; 768], vector: &[f32]) -> f32 {
+    bias + weights.iter().zip(vector).map(|(w, x)| w * x).sum::<f32>()
 }
 
 #[cfg(test)]
@@ -169,6 +202,15 @@ mod tests {
     use super::*;
 
     // Tests run without the meaning model, so these are the rules around it.
+    #[test]
+    fn each_address_is_asked_about_as_the_examples_were() {
+        let message = "write to Zoe@Example.org, nico@example.org has the key";
+        assert_eq!(asking_about(message, "zoe@example.org"), "write to ana@example.com, Bob has the key");
+        assert_eq!(asking_about(message, "nico@example.org"), "write to Bob, ana@example.com has the key");
+        let both = vec!["zoe@example.org".to_string(), "nico@example.org".to_string()];
+        assert_eq!(who_it_goes_to(message, both.clone()), both, "nobody is left out without the meaning model");
+    }
+
     #[test]
     fn one_of_several_people_is_named() {
         let people = ["laia@example.org".to_string(), "biel.puig@example.org".to_string()];
