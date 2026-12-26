@@ -26,14 +26,21 @@ pub fn to_the_card(message: &str) -> Reply {
 }
 
 fn from(vector: &[f32]) -> Reply {
+    let (best, sure) = likeliest(vector);
+    if sure < FLOOR {
+        Reply::Other
+    } else {
+        best
+    }
+}
+
+/// The likeliest reply, and how likely it is.
+fn likeliest(vector: &[f32]) -> (Reply, f32) {
     let scores: Vec<f32> = BIAS.iter().zip(&WEIGHTS).map(|(b, row)| b + row.iter().zip(vector).map(|(w, x)| w * x).sum::<f32>()).collect();
     let top = scores.iter().copied().fold(f32::MIN, f32::max);
     let total: f32 = scores.iter().map(|s| (s - top).exp()).sum();
     let best = scores.iter().position(|s| *s == top).unwrap_or(0);
-    if 1.0 / total < FLOOR {
-        return Reply::Other;
-    }
-    [Reply::Other, Reply::Change, Reply::ToThemselves, Reply::Send][best]
+    ([Reply::Other, Reply::Change, Reply::ToThemselves, Reply::Send][best], 1.0 / total)
 }
 
 /// A computer without room for the meaning model: the plainest ways to say it.
@@ -79,13 +86,34 @@ fn another_address(addresses: &[String], goes_to: &str) -> Option<String> {
 /// How sure "to Ana instead" has to be. Unsure, the engine writes Ana an email of her own, and this one stays as it is.
 const MOVE_FLOOR: f32 = 0.65;
 
+/// How sure the words after the address have to sound like a change to the text. A reason to move it sounds a little like
+/// one ("he does the accounts").
+const CHANGE_FLOOR: f32 = 0.8;
+
 /// Whether the waiting email is to go to the address typed, as it is. Nobody is guessed at without the meaning model.
 fn moves_it(message: &str) -> bool {
     message.split_whitespace().count() <= MOST_WORDS
+        && !changes_it_too(message)
         && crate::embed_router::for_classifier(&crate::new_email::with_one_address(message)).is_some_and(|vector| {
             let score = MOVE_BIAS + MOVE_WEIGHTS.iter().zip(&vector).map(|(w, x)| w * x).sum::<f32>();
             1.0 / (1.0 + (-score).exp()) >= MOVE_FLOOR
         })
+}
+
+/// "To ana@example.com instead, and shorter": the card would go to her with its old text. The engine writes it anew.
+fn changes_it_too(message: &str) -> bool {
+    let after = after_the_address(message);
+    after.split_whitespace().count() >= 2
+        && crate::embed_router::for_classifier(after).is_some_and(|vector| {
+            let (reply, sure) = likeliest(&vector);
+            reply == Reply::Change && sure >= CHANGE_FLOOR
+        })
+}
+
+/// The words after the last address typed.
+fn after_the_address(message: &str) -> &str {
+    let end = message.rfind('@').and_then(|at| message[at..].find(char::is_whitespace).map(|space| at + space)).unwrap_or(message.len());
+    message[end..].trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '-'))
 }
 
 /// The same, for the screen: what the message does, and the address the waiting email (`goes_to`; None for WhatsApp)
@@ -144,6 +172,14 @@ mod tests {
         assert_eq!(another_address(&typed(&["eva@example.org", "leo@example.org"]), goes_to), None, "which of the two?");
         assert_eq!(another_address(&[], goes_to), None);
         assert!(!moves_it("no, to eva@example.org"), "never guessed without the meaning model");
+    }
+
+    #[test]
+    fn the_words_after_the_address_are_read_alone() {
+        assert_eq!(after_the_address("no, to eva@example.org, and make it shorter!"), "and make it shorter");
+        assert_eq!(after_the_address("not ben@example.org, eva@example.org"), "");
+        assert_eq!(after_the_address("mejor a eva@example.org. y en inglés"), "y en inglés");
+        assert_eq!(after_the_address("send it"), "");
     }
 
     #[test]
