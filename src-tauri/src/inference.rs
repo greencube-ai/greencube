@@ -1298,7 +1298,8 @@ fn helper_on_card(model: &LlamaModel) -> bool {
 /// Take a step of each size once, on a small conversation that is thrown away, right after
 /// the launch and while nobody waits. A message stops it, for good: made ready between
 /// answers, it held the next message back up to 9 s (Gemma E4B, 26 Dec). What is not ready
-/// then is made in the answer that needs it. Done once per computer (`steps_note`).
+/// then is made in the answer that needs it. Done once per computer (`steps_note`); the
+/// launches after that only read a short message (`read_like_a_message`).
 pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel) {
     let on_vulkan = crate::engine_backends::gpu_engine() == Some(crate::engine_backends::GpuEngine::Vulkan) && !is_processor_only_context();
     if !on_vulkan {
@@ -1309,6 +1310,10 @@ pub(crate) fn prepare_step_sizes(backend: &LlamaBackend, model: &LlamaModel) {
     let longest = if guesses { STEP_SIZES } else { 1 };
     let note = steps_note(model);
     if note.as_ref().is_some_and(|note| note.exists()) {
+        match read_like_a_message(backend, model) {
+            Ok(took) => log::info!("First message made ready, ms {took:?}"),
+            Err(error) => log::info!("First message not made ready: {error}"),
+        }
         return;
     }
     let started = std::time::Instant::now();
@@ -1390,6 +1395,45 @@ fn prepare_reading(backend: &LlamaBackend, model: &LlamaModel) -> bool {
     }
     log::info!("Reading made ready, ms {took:?} (messages of {MESSAGE_SIZES:?} words)");
     true
+}
+
+/// What the driver does not keep: llama.cpp makes some programs new in every process, at
+/// the first reading. After the instructions came from the disk that was the first message,
+/// 1 to 1.7 s longer (Core Ultra 5, 26 Dec). So a short one is read here as a real one is,
+/// after the kept instructions, in three pieces; a message goes first between two of them.
+fn read_like_a_message(backend: &LlamaBackend, model: &LlamaModel) -> Result<Vec<u128>> {
+    // A first message is about 100 words long; shorter ones have a program each up to 64 and 32.
+    const PIECES: [usize; 3] = [100, 48, 24];
+    let mut took = Vec::new();
+    if someone_waits() {
+        return Ok(took);
+    }
+    let kept = checkpoint().lock().map_err(|_| anyhow::anyhow!("the kept instructions are locked"))?;
+    let key = model.identity_key();
+    let instructions = kept.instructions.iter().find(|saved| saved.model_key == key).context("no instructions kept")?;
+    let mut at = instructions.tokens.len();
+    let window = (at + PIECES.iter().sum::<usize>() + 1).next_multiple_of(256) as u32;
+    let mut ctx = model
+        .new_context(backend, context_params_at(window, should_use_quantized_kv(model)))
+        .context("no room for a small conversation")?;
+    ctx.state_seq_set(&instructions.state, 0).map_err(|error| anyhow::anyhow!("the instructions do not load: {error}"))?;
+    drop(kept);
+    let word = *model.str_to_token("ok", AddBos::Never)?.first().context("no words")?;
+    for size in PIECES {
+        if someone_waits() {
+            break;
+        }
+        let started = std::time::Instant::now();
+        let mut batch = LlamaBatch::new(size, 1);
+        for i in 0..size {
+            batch.add(word, (at + i) as i32, &[0], i + 1 == size)?;
+        }
+        ctx.decode(&mut batch)?;
+        ctx.synchronize();
+        at += size;
+        took.push(started.elapsed().as_millis());
+    }
+    Ok(took)
 }
 
 /// The helper, when it is on the card. False when a message is waiting.
