@@ -28,6 +28,20 @@ for (const alone of ["Fold it.\n<br>\n**Then** pack it.", "Fold it.\n<br>\n<br/>
 }
 assert.ok(drawn("```html\n<p>a</p>\n<br>\n<p>b</p>\n```").includes("&lt;br&gt;"));
 
+// A price keeps its one dollar sign: beside another price, in bold, and between maths marks.
+const words = (html: string) => html.replace(/<annotation[\s\S]*?<\/annotation>/g, "").replace(/<[^>]+>/g, "");
+for (const [written, shown] of [
+  ["| Item | Month | Year |\n|---|---|---|\n| Rent | $310.20 | $3,722.40 |", "$310.20$3,722.40"],
+  ["From **$7.10** to **$9.30** a kilo.", "From $7.10 to $9.30 a kilo."],
+  ["Total = $12 + $30 = $42", "Total = $12 + $30 = $42"],
+  ["It is ($\\$61$) against ($\\$75$).", "It is ($61) against ($75)."],
+]) {
+  assert.ok(words(drawn(written)).includes(shown), words(drawn(written)));
+}
+const sum = drawn("Left: $\\$70 - \\$25 = \\$45$.");
+assert.ok(sum.includes("katex") && !words(sum).includes("$$"), sum);
+assert.ok(drawn("so $x = 4$ and $P(A|B)$").match(/class="katex"/g)?.length === 2);
+
 // An answer that cannot be drawn stands as it was written, until there is new text to try.
 const answer = new PlainIfItFails({ text: "a **b**", children: "drawn" });
 assert.equal(answer.render(), "drawn");
