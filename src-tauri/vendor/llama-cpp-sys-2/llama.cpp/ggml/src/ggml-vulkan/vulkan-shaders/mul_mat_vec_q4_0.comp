@@ -1,0 +1,202 @@
+#version 450
+
+#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+#include "mul_mat_vec_base.glsl"
+
+// Alias binding 0 as 32-bit words so 8 consecutive Q4_0 blocks (8 * 18 = 144 bytes = 36 uint32)
+// are fetched via contiguous cache-line aligned 32-bit bursts instead of scattered 16-bit loads.
+layout (binding = 0) readonly buffer A_U32 { uint32_t data_a_u32[]; };
+
+layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+
+FLOAT_TYPE temp[NUM_COLS][NUM_ROWS];
+
+uint32_t shuffle_144(const uint32_t w0, const uint32_t w1, const uint32_t w2, const uint sg_base, const uint idx) {
+    // All 3 subgroupShuffles execute unconditionally in uniform control flow across all 16 lanes.
+    const uint32_t s0 = subgroupShuffle(w0, sg_base + (idx & 15u));
+    const uint32_t s1 = subgroupShuffle(w1, sg_base + ((idx - 16u) & 15u));
+    const uint32_t s2 = subgroupShuffle(w2, sg_base + ((idx - 32u) & 3u));
+    return idx < 16u ? s0 : (idx < 32u ? s1 : s2);
+}
+
+void calc_superblock(
+    const uint a_offset,
+    const uint b_offset,
+    const uint itid,
+    const uint sg_base,
+    const bool is_odd,
+    const uint idx_d,
+    const uint idx_a,
+    const uint idx_b,
+    const uint idx_c,
+    const uint y_local,
+    const uint sb_idx,
+    const uint num_blocks_per_row,
+    const uint first_row,
+    const uint num_rows,
+    const uint row_stride,
+    const uint col0
+) {
+    const uint y_base = sb_idx * 256u + y_local;
+
+    [[unroll]] for (uint n = 0; n < NUM_ROWS; ++n) {
+        const uint row_idx = first_row + min(n, num_rows - 1u) * row_stride;
+        const uint ib_block = a_offset + row_idx * num_blocks_per_row + sb_idx * 8u;
+        const uint u32_base = (ib_block >> 1) * 9u;
+
+        // 16 lanes fetch 144 contiguous bytes (36 uint32) with zero scatter gaps.
+        const uint32_t w0 = data_a_u32[u32_base + itid];
+        const uint32_t w1 = data_a_u32[u32_base + 16u + itid];
+        const uint32_t w2 = itid < 4u ? data_a_u32[u32_base + 32u + itid] : 0u;
+
+        const uint32_t wd = shuffle_144(w0, w1, w2, sg_base, idx_d);
+        const uint32_t wa = shuffle_144(w0, w1, w2, sg_base, idx_a);
+        const uint32_t wb = shuffle_144(w0, w1, w2, sg_base, idx_b);
+        const uint32_t wc = shuffle_144(w0, w1, w2, sg_base, idx_c);
+
+        const vec2 dh = unpackHalf2x16(wd);
+        const FLOAT_TYPE d = FLOAT_TYPE(is_odd ? dh.y : dh.x);
+
+        const uint32_t q0 = is_odd ? wa : ((wa >> 16) | (wb << 16));
+        const uint32_t q1 = is_odd ? wb : ((wb >> 16) | (wc << 16));
+
+        const vec4 q0_lo = vec4(unpack8( q0       & 0x0F0F0F0Fu));
+        const vec4 q0_hi = vec4(unpack8((q0 >> 4) & 0x0F0F0F0Fu));
+        const vec4 q1_lo = vec4(unpack8( q1       & 0x0F0F0F0Fu));
+        const vec4 q1_hi = vec4(unpack8((q1 >> 4) & 0x0F0F0F0Fu));
+
+        [[unroll]] for (uint j = col0; j < min(col0 + COL_CHUNK, NUM_COLS); ++j) {
+            const uint y_v4 = (j * p.batch_stride_b + b_offset + y_base) >> 2;
+            const vec4 b0_lo = load_b_vec4(y_v4);
+            const vec4 b1_lo = load_b_vec4(y_v4 + 1u);
+            const vec4 b0_hi = load_b_vec4(y_v4 + 4u);
+            const vec4 b1_hi = load_b_vec4(y_v4 + 5u);
+
+            const FLOAT_TYPE sum_q = FLOAT_TYPE(
+                dot(q0_lo, b0_lo) + dot(q0_hi, b0_hi) +
+                dot(q1_lo, b1_lo) + dot(q1_hi, b1_hi)
+            );
+            const vec4 b_sum = b0_lo + b0_hi + b1_lo + b1_hi;
+            const FLOAT_TYPE sum_b = FLOAT_TYPE(b_sum.x + b_sum.y + b_sum.z + b_sum.w);
+            temp[j][n] = fma(d, fma(FLOAT_TYPE(-8.0), sum_b, sum_q), temp[j][n]);
+        }
+    }
+}
+
+void compute_outputs_fallback(
+    const uint a_offset,
+    const uint b_offset,
+    const uint d_offset,
+    const uint32_t first_row,
+    const uint32_t num_rows,
+    const uint tid
+) {
+    const uint num_blocks_per_row = p.ncols / QUANT_K;
+    [[unroll]] for (uint c = 0; c < NUM_COLS; c += COL_CHUNK) {
+        for (uint ib = tid; ib < num_blocks_per_row; ib += gl_WorkGroupSize.x) {
+            const uint y_block = ib * 32u;
+            [[unroll]] for (uint n = 0; n < NUM_ROWS; ++n) {
+                const uint row_idx = first_row + min(n, num_rows - 1u);
+                const uint bidx = a_offset + row_idx * num_blocks_per_row + ib;
+                const FLOAT_TYPE d = FLOAT_TYPE(data_a_packed16[bidx].d);
+                [[unroll]] for (uint j = c; j < min(c + COL_CHUNK, NUM_COLS); ++j) {
+                    FLOAT_TYPE acc_q = FLOAT_TYPE(0);
+                    FLOAT_TYPE acc_b = FLOAT_TYPE(0);
+                    [[unroll]] for (uint k = 0; k < 4u; ++k) {
+                        const uint32_t q = uint32_t(data_a_packed16[bidx].qs[k * 2u])
+                                         | (uint32_t(data_a_packed16[bidx].qs[k * 2u + 1u]) << 16);
+                        const vec4 q_lo = vec4(unpack8( q       & 0x0F0F0F0Fu));
+                        const vec4 q_hi = vec4(unpack8((q >> 4) & 0x0F0F0F0Fu));
+                        const uint y_v4 = (j * p.batch_stride_b + b_offset + y_block + k * 4u) >> 2;
+                        const vec4 b_lo = load_b_vec4(y_v4);
+                        const vec4 b_hi = load_b_vec4(y_v4 + 4u);
+                        acc_q += FLOAT_TYPE(dot(q_lo, b_lo) + dot(q_hi, b_hi));
+                        const vec4 bs = b_lo + b_hi;
+                        acc_b += FLOAT_TYPE(bs.x + bs.y + bs.z + bs.w);
+                    }
+                    temp[j][n] = fma(d, fma(FLOAT_TYPE(-8.0), acc_b, acc_q), temp[j][n]);
+                }
+            }
+        }
+    }
+    reduce_result(temp, d_offset, first_row, num_rows, tid);
+}
+
+void compute_outputs(const uint32_t first_row, const uint32_t num_rows) {
+    uint a_offset, b_offset, d_offset;
+    get_offsets(a_offset, b_offset, d_offset);
+
+    const uint tid = gl_LocalInvocationID.x;
+
+    [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
+        [[unroll]] for (uint i = 0; i < NUM_ROWS; ++i) {
+            temp[j][i] = FLOAT_TYPE(0);
+        }
+    }
+
+    // Coalesced 144-byte fast path requires ncols % 256 == 0 and even Q4_0 block start offset.
+    if ((p.ncols & 255u) != 0u || (a_offset & 1u) != 0u) {
+        compute_outputs_fallback(a_offset, b_offset, d_offset, first_row, num_rows, tid);
+        return;
+    }
+
+    const uint num_blocks_per_row = p.ncols / QUANT_K;
+    const uint num_superblocks = p.ncols / 256u;
+
+    const uint it_size = gl_WorkGroupSize.x / 16u;
+    const uint itid = tid & 15u;
+    const uint ix = tid >> 4;
+    const uint sg_base = gl_SubgroupInvocationID & ~15u;
+
+    const uint b = itid >> 1;
+    const uint h = itid & 1u;
+    const uint pair = b >> 1;
+    const uint p0 = pair * 9u;
+    const bool is_odd = (b & 1u) != 0u;
+
+    const uint idx_d = p0 + (is_odd ? 4u : 0u);
+    const uint idx_a = p0 + (is_odd ? (5u + 2u * h) : (2u * h));
+    const uint idx_b = idx_a + 1u;
+    const uint idx_c = idx_a + 2u;
+    const uint y_local = b * 32u + h * 8u;
+
+    const uint row_groups = mmv_row_groups(num_superblocks, it_size, num_rows);
+    if (row_groups > 1u) {
+        const uint rs = ix / num_superblocks;
+        [[unroll]] for (uint c = 0; c < NUM_COLS; c += COL_CHUNK) {
+            calc_superblock(
+                a_offset, b_offset, itid, sg_base, is_odd, idx_d, idx_a, idx_b, idx_c, y_local,
+                ix % num_superblocks, num_blocks_per_row, first_row + rs, NUM_ROWS / row_groups, row_groups, c
+            );
+        }
+        reduce_result_row_groups(temp, row_groups, rs, d_offset, first_row, tid);
+        return;
+    }
+
+    [[unroll]] for (uint c = 0; c < NUM_COLS; c += COL_CHUNK) {
+        [[unroll]] for (uint i = ix; i < num_superblocks; i += it_size) {
+            calc_superblock(
+                a_offset, b_offset, itid, sg_base, is_odd, idx_d, idx_a, idx_b, idx_c, y_local,
+                i, num_blocks_per_row, first_row, num_rows, 1u, c
+            );
+        }
+    }
+
+    reduce_result(temp, d_offset, first_row, num_rows, tid);
+}
+
+void main() {
+    const uint first_row = NUM_ROWS * (gl_WorkGroupID.x + gl_NumWorkGroups.x * gl_WorkGroupID.z);
+
+    if (first_row + NUM_ROWS <= p.stride_d) {
+        compute_outputs(first_row, NUM_ROWS);
+    } else {
+        if (first_row >= p.stride_d) {
+            return;
+        }
+        compute_outputs(first_row, p.stride_d - first_row);
+    }
+}

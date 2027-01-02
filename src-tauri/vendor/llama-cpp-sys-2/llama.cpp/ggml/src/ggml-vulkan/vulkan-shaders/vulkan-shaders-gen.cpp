@@ -575,7 +575,8 @@ void process_shaders() {
             std::map<std::string, std::string> sub_dict;
             if (sub_sfx == "_subgroup") sub_dict["USE_SUBGROUP_ADD"] = "1";
             if (sub_sfx == "_subgroup_no_shmem") sub_dict["USE_SUBGROUP_ADD_NO_SHMEM"] = "1";
-            string_to_spv(std::string("mul_mat_vec") + (id ? "_id" : "") + "_" + tname + "_" + b_sfx + "_" + d_sfx + variant_suffix + sub_sfx, shader,
+            const std::string src_shader = (variant_suffix == "_coalesced" && tname == "q4_0") ? "mul_mat_vec_q4_0.comp" : shader;
+            string_to_spv(std::string("mul_mat_vec") + (id ? "_id" : "") + "_" + tname + "_" + b_sfx + "_" + d_sfx + variant_suffix + sub_sfx, src_shader,
                           merge_maps(merge_maps(merge_maps(merge_maps(base_dict, d_dict), dict), b_dict), sub_dict));
         };
 
@@ -589,6 +590,8 @@ void process_shaders() {
                         dmmv_spv(b_sfx, d_sfx, sub_sfx, b_dict, false, "_ocp");
                     } else if (tname == "f8_e4m3" || tname == "bf16") {
                         dmmv_spv(b_sfx, d_sfx, sub_sfx, b_dict, false, "_native");
+                    } else if (tname == "q4_0") {
+                        dmmv_spv(b_sfx, d_sfx, sub_sfx, b_dict, false, "_coalesced");
                     }
                 }
             }
@@ -600,6 +603,8 @@ void process_shaders() {
                     dmmv_spv("f32", d_sfx, sub_sfx, {{"B_TYPE", "float"}, {"B_TYPEV2", "vec2"}, {"B_TYPEV4", "vec4"}}, true, "_ocp");
                 } else if (tname == "f8_e4m3" || tname == "bf16") {
                     dmmv_spv("f32", d_sfx, sub_sfx, {{"B_TYPE", "float"}, {"B_TYPEV2", "vec2"}, {"B_TYPEV4", "vec4"}}, true, "_native");
+                } else if (tname == "q4_0") {
+                    dmmv_spv("f32", d_sfx, sub_sfx, {{"B_TYPE", "float"}, {"B_TYPEV2", "vec2"}, {"B_TYPEV4", "vec4"}}, true, "_coalesced");
                 }
             }
         }
@@ -1225,6 +1230,10 @@ void write_output_files(const char * header, const char * source) {
             write_mat_vec_shaders(tname, "f32", false, "_native");
             write_mat_vec_shaders(tname, "f16", false, "_native");
             write_mat_vec_shaders(tname, "f32", true, "_native");
+        } else if (tname == "q4_0") {
+            write_mat_vec_shaders(tname, "f32", false, "_coalesced");
+            write_mat_vec_shaders(tname, "f16", false, "_coalesced");
+            write_mat_vec_shaders(tname, "f32", true, "_coalesced");
         }
     }
     hdr.close();
